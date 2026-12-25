@@ -21,7 +21,7 @@ export async function within(seconds, name, run) {
     }
 }
 
-export function conversationHost(page, out = built) {
+export function conversationHost(page, out = built, { holdSignals = false } = {}) {
     const origin = 'https://sample.example.test'
     const space = { id: randomUUID(), role: 'owner', kind: 'team', name: 'Sample team', slug: 'sample' }
     const user = { userId: randomUUID(), email: 'sample@example.test', displayName: 'Sample owner', spaces: [space] }
@@ -109,6 +109,9 @@ export function conversationHost(page, out = built) {
             id: randomUUID(), query: request.postDataJSON().query, searchedAt: '2026-12-22T12:00:00Z' })
         if (endpoint.endsWith('/skill-proposals')) return reply({ proposals: [] })
         if (endpoint.endsWith('/dreams')) return reply({ dreams: [] })
+        // A closed signal stream triggers an inbox refresh. Keep a quiet connection
+        // pending until the page closes when a check counts its own inbox reads.
+        if (endpoint === '/stream' && holdSignals) return
         if (endpoint === '/stream' || endpoint.endsWith('/events')) return route.fulfill({
             contentType: 'text/event-stream', body: ': sample\n\n' })
         if (endpoint === '/voice/options') return reply({

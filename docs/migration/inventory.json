@@ -5327,6 +5327,8 @@
       "sources": [
         "client/src/App.tsx",
         "client/src/Feedback.tsx",
+        "client/src/Jump.tsx",
+        "client/src/jumpSearch.ts",
         "client/src/Modal.tsx",
         "client/src/Modal.linux.tsx",
         "client/src/Modal.windows.tsx",
@@ -5339,7 +5341,9 @@
         "client/src/ui.tsx"
       ],
       "tests": [
-        "client/tests/androidBackStack.test.mjs"
+        "client/tests/androidBackStack.test.mjs",
+        "client/tests/jump.test.mjs",
+        "client/browser/jump.mjs"
       ],
       "evidence": [
         "pr1858-apps",

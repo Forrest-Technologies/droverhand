@@ -69,6 +69,8 @@ import type { ReadingPosition } from './reading'
 import Chat from './Chat'
 import { useShareReview } from './ShareReview'
 import Inbox from './Inbox'
+import Jump from './Jump'
+import { groupSize, type Place } from './jumpSearch'
 import type { FindRequest } from './conversationFind'
 import { watchFindKeys } from './findPlatform'
 import { createFindShortcuts } from './findShortcuts'
@@ -492,6 +494,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c
     const canManage = space.role === 'owner' || space.role === 'admin'
     const [preview, setPreview] = useState<{ id: string; text: string }>()
+    const [starter, setStarter] = useState<{ thread: string; computer: boolean }>()
     const [guide, setGuide] = useState(firstRun && canManage)
     const places = useMemo(() => new Map<string, ReadingPosition>(), [request])
     const pictures = useMemo(() => {
@@ -955,6 +958,56 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     })
     useEffect(() => watchFindKeys(shortcuts), [shortcuts])
     useEffect(() => guide ? undefined : shortcuts.search(() => findChats()), [shortcuts, guide])
+    const [jump, setJump] = useState(false)
+    const history = React.useRef<string[]>([])
+    const here = tab === 'Settings' && panel ? 'setting:' + panel
+        : tab === 'Connections' ? 'connection:' + section
+        : tab === 'Chats' && thread ? thread.isMain ? 'bot:' + thread.botId : 'chat:' + thread.id
+        : tab
+    useEffect(() => {
+        if (!guide && !unavailable && !loading)
+            history.current = [here, ...history.current.filter(key => key !== here)].slice(0, groupSize)
+    }, [here, guide, unavailable, loading])
+    useEffect(() => guide ? undefined : shortcuts.jump(() => setJump(true)), [shortcuts, guide])
+    function go(place: Place, crew: Bot[]) {
+        setJump(false)
+        navigate(() => {
+            switch (place.kind) {
+                case 'setup':
+                    setGuide(true)
+                    break
+                case 'bot':
+                    setBots(crew)
+                    open(place.bot)
+                    break
+                case 'chat':
+                    setBots(crew)
+                    show(place.thread)
+                    break
+                case 'screen':
+                    load(place.tab)
+                    break
+                case 'connection':
+                    load('Connections')
+                    connection(place.section)
+                    break
+                case 'setting':
+                    load('Settings')
+                    settings(place.panel)
+                    break
+            }
+        })
+    }
+    function searchMessages(query: string) {
+        setJump(false)
+        navigate(() => {
+            if (wide) collapse(false)
+            else load('Chats')
+            search.search.close()
+            search.search.searchFor(query)
+            seek(true)
+        })
+    }
     const backToChat = tab === 'Skills' && skillChat
         ? () => navigate(() => load('Chats', { tab: 'Chats', thread: skillChat }))
         : undefined
@@ -994,7 +1047,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         setGuide(false)
                         load('Chats')
                     }}
-                    started={(crew, thread) => {
+                    started={(crew, thread, computer) => {
+                        setStarter({ thread: thread.id, computer })
                         setGuide(false)
                         setBots(crew)
                         show(thread)
@@ -1267,6 +1321,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         <Characters.Provider value={characters}>
             <Pictures.Provider value={pictures}>
                 {shared.dialog}
+                {jump && <Jump request={request} manage={canManage} recent={history.current}
+                    close={() => setJump(false)} choose={go} messages={searchMessages} />}
                 <View
                     onLayout={(e) => setShort(e.nativeEvent.layout.height < 460)}
                     style={[s.fill, wide && { flexDirection: 'row' }]}
@@ -1286,6 +1342,13 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                             icon={compact ? '›' : '‹'} expanded={!compact} press={() => collapse(!compact)} />
                                     )}
                                 </View>
+                                <Button title="Jump" press={() => setJump(true)}
+                                    style={[s.row, { paddingHorizontal: compact ? 0 : layout.gap, justifyContent: compact ? 'center' : 'flex-start' }]}>
+                                    {compact ? <Icon name="Search" color={c.sub} /> : <>
+                                        <View style={s.fill}><T>Jump</T></View>
+                                        {Platform.OS === 'web' && <T kind="sub">Ctrl+K or ⌘K</T>}
+                                    </>}
+                                </Button>
                                 <View style={[s.fill, compact && { display: 'none' }]}>
                                     {rows(compact ? undefined : nav[0])}
                                 </View>
@@ -1394,6 +1457,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Theme.Provider value={workspace}><PageLinks.Provider value={followPage}>
                                     <Chat
                                         previewText={setPreview}
+                                        starter={starter?.thread === thread.id ? starter : undefined}
                                         delivery={shared.delivery}
                                         reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
                                         prefs={display.value}
@@ -1429,6 +1493,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     {!wide && !thread && !creating && !(short && project && tab === 'Projects') && (
                         <View style={[s.row, { gap: 2, padding: 4, backgroundColor: c.panel }]}>
                             {nav}
+                            <Button title="Jump" press={() => setJump(true)} style={{ paddingHorizontal: 0 }}>
+                                <T kind="sub">Jump</T>
+                            </Button>
                         </View>
                     )}
                 </View>

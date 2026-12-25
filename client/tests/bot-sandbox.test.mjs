@@ -1,3 +1,4 @@
+import { firstComputer } from '../src/firstComputer.ts'
 import { sandboxChoices, sandboxDraft } from '../src/sandboxDraft.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
@@ -222,6 +223,28 @@ function defaults() {
         },
     }
 }
+
+test('first setup offers only the built-in command on an unused, permitted private computer', () => {
+    const setup = { policy: 'none', options: options(), locks: locks(), tools: readBotTools(sandboxCatalog()) }
+    assert.deepEqual(firstComputer(setup), { command: ids.run })
+    for (const change of [
+        { options: options({ available: false }) },
+        { options: options({ networks: ['open'] }) },
+        { policy: 'subtree' }, { policy: 'private' }, { policy: 'named' },
+        { locks: undefined }, { locks: locks({ sandboxChangeable: false }) },
+        { tools: [] },
+        { tools: [tool({ source: 'connection' })] },
+        { tools: [tool({ state: 'missing' })] },
+        { tools: [tool({ needsReview: true })] },
+        { tools: [tool({ ceiling: 'off' })] },
+        { tools: [tool({ grant: 'allow' })] },
+        { tools: [tool(), tool({ toolId: ids.read, name: 'sandbox.read_file', grant: 'allow' })] },
+    ]) {
+        const result = firstComputer({ ...setup, ...change })
+        assert.ok(result.notice)
+        assert.equal(result.command, undefined)
+    }
+})
 
 test('host lists split, lowercase, and refuse a scheme or path', () => {
     assert.deepEqual(parseHosts('Example.COM, api.test\nfiles.test'), ['example.com', 'api.test', 'files.test'])

@@ -1,4 +1,4 @@
-import { Inspector } from './ScreenNavigation'
+import { ScreenModal, useSettings } from './ScreenNavigation'
 import { Pending } from './Feedback'
 import React, { useEffect, useRef, useState } from 'react'
 import { SafeAreaView, ScrollView, TextInput, View } from 'react-native'
@@ -96,18 +96,18 @@ type ChangeProps = {
 
 export function ChangePassword({ request, account, logout }: ChangeProps) {
     const c = useTheme()
-    const [open, show] = useState(false)
+    const { panel, choose } = useSettings()
     const [notice, setNotice] = useState('')
     const pending = useRef(false)
     function close() {
-        if (!pending.current) show(false)
+        if (!pending.current) choose()
     }
     return (
         <>
-            <Row title="Change password" detail={account} press={() => { setNotice(''); show(true) }} />
+            <Row title="Change password" detail={account} press={() => { setNotice(''); choose('password') }} />
             {!!notice && <View accessibilityLiveRegion="polite"><T color={c.success}>{notice}</T></View>}
-            {open && (
-                <Inspector visible accessibilityLabel="Change password" onRequestClose={close}>
+            {panel === 'password' && (
+                <ScreenModal visible accessibilityLabel="Change password" onRequestClose={close}>
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                         <ScrollView contentContainerStyle={formStyle} keyboardShouldPersistTaps="handled">
                             <T kind="title">Change password</T>
@@ -115,14 +115,14 @@ export function ChangePassword({ request, account, logout }: ChangeProps) {
                             <T>Your other devices will be signed out.</T>
                             <Credentials action="changePassword" {...{ request, pending, logout, close }}
                                 changed={(sessionOnly) => {
-                                    show(false)
+                                    choose()
                                     setNotice(sessionOnly
                                         ? 'Password changed. Sign in again after quitting this app.'
                                         : 'Password changed. Your other devices were signed out.')
                                 }} />
                         </ScrollView>
                     </SafeAreaView>
-                </Inspector>
+                </ScreenModal>
             )}
         </>
     )

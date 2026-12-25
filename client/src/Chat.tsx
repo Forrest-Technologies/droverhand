@@ -156,6 +156,7 @@ function appearedInHistory(sent: UnconfirmedSend, rows: Message[]) {
 }
 
 type Props = {
+    starter?: { computer: boolean }
     previewText: (preview: { id: string; text: string } | undefined) => void
     delivery?: import('./ShareReview').DraftDelivery
     reloadBots: () => void
@@ -184,6 +185,7 @@ type Props = {
     memory?: { title: string; open: () => void }
 }
 export default function Chat({
+    starter,
     previewText,
     delivery,
     reloadBots,
@@ -879,6 +881,14 @@ export default function Chat({
         caret.current = next.caret
         point(0)
         edit(next)
+    }
+    function tryJob() {
+        if (blocked || input.current.text || parts.files.length || parts.quote || submitting.current) return
+        const job = starter?.computer
+            ? 'Check which tools are installed on your computer. Tell me what you found and suggest one task you can do with them.'
+            : 'Help me plan my day. Ask about my priorities and deadlines, then suggest what to do first.'
+        edit(replaceText(input.current, job))
+        composer.current?.focus()
     }
     function pick(skill: BotSkill) {
         const next = choose(input.current, skill)
@@ -1698,11 +1708,11 @@ export default function Chat({
             ]}
         >
             {width < layout.phone && <Button title="Back to chats" icon="‹" press={back} />}
-            <Face
-                bot={bot}
-                pose={run ? 'Rest' : pose}
-                size={desktop?.header ?? layout.identity}
-            />
+            {width < layout.phone ? (
+                <Button title="Jump" press={() => shortcuts.run('jump')} style={{ paddingHorizontal: 0 }}>
+                    <Face bot={bot} pose={run ? 'Rest' : pose} size={layout.identity} />
+                </Button>
+            ) : <Face bot={bot} pose={run ? 'Rest' : pose} size={desktop?.header ?? layout.identity} />}
             <View style={s.fill}>
                 <T kind={narrow ? 'name' : 'chatName'} lines={narrow ? 2 : 1}>
                     {name}
@@ -1948,6 +1958,13 @@ export default function Chat({
                                 <View style={[s.center, s.inset]}>
                                     <Face bot={bot} full size={106} />
                                     <T kind="name">{botPaused ? name : 'Start a chat with ' + name}</T>
+                                    {starter && !blocked && !draft && !parts.files.length && !parts.quote && !unconfirmed && (
+                                        <Button
+                                            primary
+                                            title={starter.computer ? 'Check installed tools' : 'Plan my day'}
+                                            press={tryJob}
+                                        />
+                                    )}
                                 </View>
                             ) : undefined
                         }

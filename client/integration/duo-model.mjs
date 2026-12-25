@@ -7,7 +7,7 @@ export const sampleAltModelId = 'sample-1854-duo-alt'
 export const sampleReply = 'Sample 1854 duo reply'
 export const sampleAltReply = 'Sample 1854 duo alt reply'
 
-export async function startDuoSampleModel() {
+export async function startDuoSampleModel(respond) {
     const hits = []
     const server = http.createServer((req, res) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -28,9 +28,10 @@ export async function startDuoSampleModel() {
         }
         if (req.method === 'POST' && (url.pathname === '/v1/chat/completions' || url.pathname === '/chat/completions')) {
             readBody(req)
-                .then((body) => {
+                .then(async (body) => {
                     const model = body && typeof body === 'object' && typeof body.model === 'string' ? body.model : sampleModelId
-                    const reply = model === sampleAltModelId ? sampleAltReply : sampleReply
+                    const content = model === sampleAltModelId ? sampleAltReply : sampleReply
+                    const reply = respond ? await respond(body) : { content }
                     const stream = body && typeof body === 'object' && body.stream === true
                     if (stream) {
                         streamReply(res, model, reply)
@@ -69,8 +70,8 @@ function completion(model, reply) {
         choices: [
             {
                 index: 0,
-                finish_reason: 'stop',
-                message: { role: 'assistant', content: reply },
+                finish_reason: reply.tool_calls ? 'tool_calls' : 'stop',
+                message: { role: 'assistant', ...reply },
             },
         ],
         usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
@@ -84,8 +85,8 @@ function streamReply(res, model, reply) {
     })
     const chunks = [
         chunk(model, { role: 'assistant', content: '' }, null),
-        chunk(model, { content: reply }, null),
-        chunk(model, {}, 'stop'),
+        chunk(model, reply, null),
+        chunk(model, {}, reply.tool_calls ? 'tool_calls' : 'stop'),
         {
             id: 'chatcmpl-sample-1854-duo',
             object: 'chat.completion.chunk',

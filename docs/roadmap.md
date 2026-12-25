@@ -1,83 +1,10 @@
-# DroverHand roadmap
+# Earlier milestone plan
 
-Written 2026-11-23 against `main` at `73f2d528`.
+This page preserves the issue groupings from the November 2026 plan. Its goals describe the intended work at the time. Follow the [roadmap](../ROADMAP.md) for product direction and [capabilities](capabilities.md) for open work by area. The [architecture guide](architecture/README.md) describes the Python server and shared React client.
 
-This file is the plan from where DroverHand is today to a mature product. [`ROADMAP.md`](../ROADMAP.md) names the phases. This file breaks the road into milestones small enough to finish in days, and links every piece of work to its issue. It holds no status: an issue is the source of truth for its own state.
+## Good first issues
 
-- Planned and ready work carries the [`roadmap` label](https://github.com/Forrest-Technologies/droverhand/issues?q=label%3Aroadmap). The label means the issue has all seven sections listed under [How work flows](#how-work-flows).
-- Each milestone below is a [GitHub milestone](https://github.com/Forrest-Technologies/droverhand/milestones).
-- Interface designs are in [`docs/ux`](ux/README.md). Wording follows the [copy guide](ux/copy-guide.md).
-
-## The bar
-
-DroverHand should be a mature product: fully featured, its gaps filled, and calm to use.
-
-- **Complete.** Everything a person expects from a platform for running their own bots is there from the first day: chat, tools, memory, files, schedules, delegation, sandboxes, and apps for every device.
-- **Yours to shape.** Enough can be changed that a person feels real control: providers, tools, rules, themes, what the interface shows and what it leaves out.
-- **Open.** Apache 2.0, the whole stack.
-- **Secure by default, never limited without a reason.** Defaults are strict where a mistake costs something. Every limit is a setting someone can read and, where it is safe, change.
-- **Extensible.** A new model provider, tool, sandbox or agent runtime is one adapter behind an interface DroverHand owns.
-- **Current.** New tools and protocols are brought in as they appear.
-- **Calm.** The interface shows the work and stays out of the way. No element sits in a conversation when a quieter place would serve. Words are plain.
-
-## Where DroverHand is today
-
-Checked against the code on the trunk, not against older documents.
-
-| Area | On the trunk |
-| --- | --- |
-| Server | One .NET server with PostgreSQL. A run is a durable job with a stored event log. Clients resume a stream where it stopped. One `docker compose up` deploys it, with an optional HTTPS proxy |
-| Bots | A hierarchy of bots, each with instructions, a model, tool grants and either its seeded character or a clean square picture uploaded or generated in the editor, with an optional animated look made from that picture. Delegation to the bots beneath, with depth, run and cost limits. A completed, failed or stopped handoff writes one bounded note to the target bot's main conversation for the same person, without starting a run or duplicating the delegated conversation. The note is quoted reference data for later runs, reaches the memory provider with the next completed run in that chat, and the asking card opens the target chat at it. The message API accepts bot mentions that run the recipient with its own grants and recent quoted context, return the answer through the handoff card, and write the recipient's main-chat note. The sender must be able to start a conversation with that bot. Composer suggestions and chips are the separate client slice of #1237. Tokens cap each run; the hosted preset caps each run at 50 model calls and each delegation tree at 50 runs. Self-hosted has no default model-call or delegation-tree run cap, but a run with no model-call limit stops after 200 calls that reported no token use, a bound an operator may raise or remove. Operators may set limits, and spaces and bots may only lower them. A stopped run or refused handoff names the limit with used against cap and links editors straight to the bot's Limits settings. Rules at four points of a run. A sentence asks a person only for the tool calls it applies to, or when it is unsure or the check fails; other calls run and the row records the clear. A rule that was removed can be put back with Undo. A conversation a bot works in for another bot refuses writes from people: posting, editing, regenerating, showing a version and retrying are refused. Routines on a schedule. Memory notes and an initiative game plan per person. The person controls initiative level, sources, quiet hours, brief time, and daily cost or token budget, while an owner or admin can turn it off for one bot. Planning passes start from a change or a brief time, never a blind timer: a check in code compares the person's conversations, plan, and marked change feeds, and a pass runs as the person in a hidden conversation, at most once in 30 minutes, within their level, daily budget, and pause for today. A bot reaches out first in the person's main conversation: a morning brief at their brief time, heads-ups and ready drafts, each marked "On its own", with a push, held through quiet hours and until a later time, never sent twice in a week, and not raised again after the person puts it down. A draft is the existing approval card, so nothing goes out without a tap. This replaces the fixed morning brief of #496. An optional memory provider supports recall, a post-run conversation feed, and durable forget retries. Projects with shared files. A bot saved as a file and imported, paused, after its instructions are read. Extensions as one file of data that adds a tool server, themes, rules and its own settings for a space to pick up, and applies nothing by itself |
-| Conversations | Streaming replies with tool activity, edit and regenerate, side chats, a running summary, search across conversations, export as Markdown or JSON, attachments, document reading, safe previews. A target bot's main conversation draws a completed handoff as a compact card with a two-line task preview, the outcome, an expandable answer, and a link to the handoff conversation. A client that does not know the part shows the note's plain text instead of an empty row. One bot turn now reads as one unit with a compact ledger of its work, with one row for each piece of work that opens to the call. The status line keeps the latest finished reply's token counts even for card or tool-only replies, and leaves out cost when no price is known. A theme sets colors, type, density, shape and motion, including the corners, the yard, the live states and the characters. Every theme is checked at build time for contrast, hues, bounds, touch targets and ink. Large pictures get a static preview of at most 480 pixels on the long edge and the original can still be downloaded. Pictures can be pasted and files dropped anywhere on a conversation, with one sentence when one cannot be taken. The first 100 files are taken, and a pasted picture is bounded to 64 MiB and 32 million pixels. A completed reply holding raw tool-call protocol markup, whole or cut off before its closing tags, shows as an unusable tool request in the conversation and in a handoff card's answer, with the original response behind a closed disclosure for inspection, copy, export and activity and Try again where the reply can be written again. The conversation can show validated cards within policy ceilings, draw the stored card and send the words of a person's answer from it (#880, #924). The card's question stays quoted above the answer live and after reload, and a reachable quote opens the card. Reply in the message menu puts a quote above the message field and the sent reply, keeps its snapshot after reload or source deletion, and gives it to the bot as quoted reference text. Approving one of several waiting tool requests keeps the reader's place in the conversation and moves the focus to the card that answered instead of to a composer control. When a person's own message can be kept as a rule, DroverHand shows a card under that message. Yes adds it and No leaves it, and the card becomes one line, Rule added or Rule not added, preserving the scroll position through native focus changes and keeping the decision when a cached message is redrawn (#1026, #1339) |
-| Code and output | Code, JSON, tables, differences, logs and bytes in a conversation are drawn from what they hold. Lines can wrap, and a block can open full screen. Past 400 lines or 64 KiB only the start is drawn until a person asks for the rest; a table past 400 rows gets a button for the rest |
-| Tools | MCP tool servers with no auth, a header or a sign-in. Built-in tools for time, inline conversation cards (including board snapshots for live or refreshing asks and inline cards during live voice calls), web pages, web search, memory, images, delegation and the crew, plus outbound phone calls with provider-scoped status and transcript reads, synced per space on upgrade when the built-in catalog version changes |
-| Sandboxes | Optional, turned on with one sandbox service key in `.env` and a restart; the status page names the setting when none is set. A sandbox runs commands, handles files, shows a screen a bot can use, and a person can watch and take over. A finger or a mouse can press, move and release a pointer, drag a window, right-click with a long press, and scroll with two fingers. Held buttons are let go after 10 seconds idle or 60 seconds in all, more than eight waiting touches are turned away, and input is bounded per person and space. Uploads use a writable directory in the image; a failed write answers 503 with `storage_unavailable` |
-| Models | A person picks a named provider and pastes a key, signs in where the provider offers it, or points at any server that speaks the chat completions API. A stored catalog of each connection's models. Stored fallback lists. Streamed providers keep the final cumulative token totals for each call. Usage and cost per run and per bot. One model picker, in the conversation footer and in the bot editor, lists every model the person may use on every connection with favorites, a rail of connections, instant search and the reasoning effort and web search each model takes |
-| Clients | One client codebase. Every work screen starts with one header that names the screen, takes one step back and holds its icon actions. Going back names where it goes: Back to conversations or Back to bots. A thing that is gone reads as not found, as in Bot not found or Conversation not found. Setup and empty states say the next step in plain words, as in Create your first bot, A bot needs a model and Choose a bot. Conversations, search, usage and memory name what they show, as in Search messages and Loading usage. Pressable controls take their smallest height from the device's pointer: 44 px for a finger, 32 px for a mouse. A screen shows at most one primary action at rest. Lists of projects and bots draw each item with a card that opens on tap, click, Enter or Space. Extensions use the same card frame, with what they offer and their actions in words beneath it. Model and tool connections use the same card with their actions in a More menu; their add forms open in a sheet from the header, replacing a key or a header opens a dialog, and Extensions has one import button. Projects read first and open a sheet to change their name and instructions; a new project is made from a dialog. Theme, mode and accent choices apply at once, stay available offline and follow a signed-in person's account across devices. The browser build ships with the server, and an Android preview is released. A share opened on a cold start of Android reaches the share screen and is cleared when a session or a server changes. Desktop builds for Linux, Windows and macOS and an iOS simulator build pass checks on every pull request, and none of them is released yet |
-| People | Password sign-in, a setup code for the first account, device sessions. Each person has their own space. Roles exist (owner, admin, member), and there is no way yet to invite a second person |
-| Security | Row-level security in PostgreSQL enforces isolation between spaces and people. Grants are checked at call time and narrow down the hierarchy. Secrets are encrypted with a key ring and never returned. A deployment policy sets every limit, and limits only narrow. Containers run read-only with capabilities dropped. Every pull request runs code scanning, secret scanning, dependency and license checks |
-| Documentation | `README.md`, `AGENTS.md`, `CODE_STYLE.md`, `DESIGN.md`, nineteen architecture files, eighteen decision records, and guides for self-hosting, desktop installers and the Android preview |
-
-## Gaps between the bar and today
-
-| Goal | Gap | Milestones |
-| --- | --- | --- |
-| Complete | Upload failures now say why, a cold-start share reaches the share screen, and a share keeps what it can read. A deployment still has to mount a persistent upload volume and keep it writable | 01 |
-| Complete | Some screens stop with no next step, and typed work can be lost | 03 |
-| Complete | Runs can hang, ignore Stop, or fail with no useful reason | 04 |
-| Complete | No desktop or iOS release. No app update notice | 08 |
-| Complete | No shared spaces in practice: nobody can be invited | 09 |
-| Complete | A room is recorded as the lead bot's conversation with a cap on bot replies between a person's messages (ADR 0019), but no room view is built. Searchable text and a bounded finder are in place without a find control. Message actions, voice and offline reading are open | 13, 18, 19, 20 |
-| Yours to shape | Ten built-in themes have dark, light and black modes, accents and account-wide sync. Backgrounds are chosen per device. No shortcuts list or command palette | 12, 14 |
-| Secure | Known defects in sandbox network rules, sessions, logs and outbound calls | 02 |
-| Secure | No single page that says what is protected and how it is proven. No proof of who may call each route | 02 |
-| Secure | Password only. No identity provider, no second step, no readable audit log | 09 |
-| Secure | No spend ceiling that holds under concurrent runs. No retention schedule. No metrics | 11 |
-| Extensible | Adding a model provider means editing the server wiring and every client. One agent runtime, with no way to add another | 07 |
-| Extensible | One sandbox provider, and a conformance suite that assumes it | 10, 16 |
-| Current | No job that warns when an upstream prerelease breaks the build | 11 |
-| Calm | Usage and timing shown under every reply. A card for every tool call. Some interface text is cute or roundabout | 12 |
-| Easy to start | Setup refuses common server addresses. No contributor guide. No backup command | 05 |
-
-## How work flows
-
-1. **Every issue has acceptance criteria and named tests.** An issue that carries the `roadmap` label has seven sections: Problem, Scope, Out of scope, Acceptance criteria, Test cases, Security notes, Dependencies. "Test cases" names at least one concrete test that fails before the change and passes after it. A change is done when those tests pass.
-2. **At most two review rounds per pull request.** After the second round, only a security hole or a break of existing behavior on `main` blocks the merge.
-3. **Follow-ups become new issues.** Anything found outside the issue's named tests that cannot be fixed inside the two rounds is filed as a new issue, with its own acceptance criteria and its own named test. It never becomes a third round.
-
-One issue, one branch, one pull request, as `AGENTS.md` section 14 says. An interface change is built from its spec in `docs/ux`, and its pull request carries screenshots of each state.
-
-## Order
-
-Milestones 01 to 05 make DroverHand dependable: uploads, security, no dead ends, runs that behave, and a clean first hour. They come before new features.
-
-Milestones 07 and 08 start at the same time as 01. They touch other code and need other skills: provider and runtime interfaces, and release signing.
-
-Milestone 06 lands work that is already written and reviewed. It follows 05.
-
-Milestones 09 to 12 fill the largest gaps: people, sandboxes, operations, and a calm conversation.
-
-Milestones 13 to 20 complete the product. Their issues are assigned and carry the `roadmap` label with the seven sections.
+See the [open issues for new contributors](https://github.com/Forrest-Technologies/droverhand/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Check the issue's acceptance criteria and dependencies before starting a branch.
 
 ## Milestones
 
@@ -766,7 +693,7 @@ Milestones 13 to 20 complete the product. Their issues are assigned and carry th
 
 **Issues.**
 
-- #275 Run the DroverHand native client in the Uno Studio Android companion
+- #275 Run the client in the original Android preview environment
 - #358 test: run the shared native screen checks on the browser client
 - #375 build: serve a preview over HTTPS so the browser build works from another device
 - #478 chore: remove dead settings and unreachable code
@@ -792,25 +719,3 @@ Milestones 13 to 20 complete the product. Their issues are assigned and carry th
 - #625 test: every screen the checks open is audited for accessible names, target size and fit at 360 px
 - #626 test: the browser client's self-update, two more browser engines, and native checks that gate a release
 - #661 feat: a bot works on a person's own computer through a small connector that asks the server for jobs
-
-## Good first issues
-
-For someone new to the code who wants a piece of work with clear edges. Each is marked `good first issue`.
-
-| Issue | Why it is a good start |
-| --- | --- |
-| #849 A provider registry | The interface and the conformance suite exist. The work is one descriptor, one registration call and one route |
-| #851 A provider author's guide and a sample adapter | Reading two adapters and writing down the path is the fastest way to learn the provider boundary |
-| #854 A first external agent SDK as an agent runtime | For someone who knows an agent SDK well. It waits for #852 and #853, so read and review those first |
-| #856 The first signed and notarized macOS release | The job exists and has never run with real signing material. An Apple developer account is needed, and the owner will arrange it |
-| #857 A signed iOS build from a release tag | A contained release job, with a clear proof: a build a tester can install. The same account is needed |
-
-## Not in this plan
-
-- A hosted service run by the project. The deployment policy keeps that possible. Nothing here builds it.
-- A public store listing for the mobile apps.
-- Loading provider code at run time. #849 records the decision against it.
-
-## Keeping this file true
-
-This file changes when a milestone is added, split or finished. It never holds the status of an issue. When the plan and an issue disagree about scope, the issue wins and this file is fixed.
