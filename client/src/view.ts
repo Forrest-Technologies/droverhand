@@ -53,8 +53,19 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
     const data = payload(event)
     if (event.type === 'message.delta') {
         if (data.kind !== 'text' || typeof data.text !== 'string') return 'cursor'
+        if (typeof data.messageId === 'string') {
+            if (
+                live.messageId &&
+                live.messageId !== data.messageId &&
+                live.text &&
+                data.text &&
+                !live.text.endsWith('\n\n')
+            ) {
+                live.text += live.text.endsWith('\n') ? '\n' : '\n\n'
+            }
+            live.messageId = data.messageId
+        }
         live.text += data.text
-        if (typeof data.messageId === 'string') live.messageId = data.messageId
         return 'view'
     }
     if (event.type === 'run.queued' || event.type === 'run.started' || event.type === 'run.waiting' || isRunEnd(event.type)) {

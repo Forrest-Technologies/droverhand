@@ -1,6 +1,7 @@
 // The small parts that the knowledge screens share.
 import React, { useRef, useState } from 'react'
-import { Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { Keyboard, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { isTouchKeyboardPlatform } from './chatScroll'
 import { useServiceAction } from './ServiceScreen'
 import { Modal } from './Modal'
 import { ScreenModal, useDismissal } from './ScreenNavigation'
@@ -93,7 +94,11 @@ export function Floating({ title, button, style, start, children }: {
     const [at, place] = useState<{ x: number; y: number; width: number; height: number }>()
     return <>
         <Button ref={trigger} title={title} expanded={!!at} style={style}
-            press={() => trigger.current?.measureInWindow((x, y, width, height) => place({ x, y, width, height }))}>
+            press={() => {
+                if (isTouchKeyboardPlatform(Platform.OS, Platform.OS === 'ios' ? Platform.isMacCatalyst : false))
+                    Keyboard.dismiss()
+                trigger.current?.measureInWindow((x, y, width, height) => place({ x, y, width, height }))
+            }}>
             {button}
         </Button>
         {at && <Overlay title={title} at={at} start={start} close={() => place(undefined)}>{children}</Overlay>}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
-import { View } from 'react-native'
+import { Keyboard, Platform, View } from 'react-native'
 import { prepareAnswer, type AgentCard, type CardAnswer, type Draft, type Question } from './agentCards'
+import { isTouchKeyboardPlatform } from './chatScroll'
 import { FoundWords, Marked } from './findMarks'
 import { cardPart } from './findText'
 import ReplyLinks from './ReplyLinks'
@@ -41,7 +42,7 @@ type Controls = {
 type PartOf = (...place: (string | number)[]) => string | undefined
 
 /** `index` is the card's place in its message, for find. A live card is not searched yet. */
-export default function AgentCardView({ card, index, ...controls }: Controls & { card: AgentCard; index?: number }) {
+export default React.memo(function AgentCardView({ card, index, ...controls }: Controls & { card: AgentCard; index?: number }) {
     const c = useTheme()
     const { content } = card
     const divider = { borderTopWidth: layout.line, borderColor: c.line, paddingTop: layout.space }
@@ -105,10 +106,10 @@ export default function AgentCardView({ card, index, ...controls }: Controls & {
                 </View>
             )}
             {(content.kind === 'form' || content.kind === 'choices' || content.kind === 'replies') &&
-                <Answer key={JSON.stringify(card)} {...controls} question={content} call={card.toolCallId} part={part} />}
+                <Answer key={card.toolCallId} {...controls} question={content} call={card.toolCallId} part={part} />}
         </View>
     )
-}
+})
 
 function Answer({ question, call, part, send, disabled, sending, locked, error }: Controls & {
     question: Question; call: string; part: PartOf
@@ -144,6 +145,10 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
             </Button>
         )
     }
+    const dismissSoft = () => {
+        if (isTouchKeyboardPlatform(Platform.OS, Platform.OS === 'ios' ? Platform.isMacCatalyst : false))
+            Keyboard.dismiss()
+    }
     const issue = problem || error
     return (
         <View style={s.group}>
@@ -164,7 +169,10 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
                                     after={field.required ? ' (required)' : undefined} />
                                 {!!hint && <T kind="sub">{hint}</T>}
                                 {field.options?.map(value => option(value,
-                                    !input?.other && input?.value === value, () => set(!input?.other && input?.value === value ? '' : value)))}
+                                    !input?.other && input?.value === value, () => {
+                                        dismissSoft()
+                                        set(!input?.other && input?.value === value ? '' : value)
+                                    }))}
                                 {field.options && option(customLabel(field.options), !!input?.other, () => set('', !input?.other))}
                                 {(!field.options || input?.other) && (
                                     <Input label={input?.other ? 'Another answer for ' + label : label}
@@ -182,6 +190,7 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
                     {question.options.map((value, index) => {
                         const selected = draft.selected.includes(index)
                         return option(value, selected, () => {
+                            dismissSoft()
                             if (!question.multiple) update({ selected: [index], other: undefined })
                             else update({ selected: selected ? draft.selected.filter(i => i !== index) : [...draft.selected, index] })
                         }, question.multiple, part('option', index))
@@ -189,13 +198,16 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
                     {question.kind === 'choices' && option(customLabel(question.options), draft.other != null,
                         () => update({ other: draft.other == null ? '' : undefined,
                             selected: question.multiple ? draft.selected : [] }), question.multiple)}
-                    {draft.other != null && <Input label="Your answer" multiline value={draft.other} editable={!disabled}
+                    {draft.other != null && <Input label="Your answer" multiline
+                        {...(Platform.OS !== 'web' ? { scrollEnabled: false } : {})}
+                        value={draft.other} editable={!disabled}
                         onChangeText={other => update({ other })} />}
                 </>
             )}
             {!!issue && <View accessibilityRole="alert"><T color={c.error}>{issue}</T></View>}
             <Button title={sending ? 'Sending answer…' : 'Send answer'} disabled={disabled}
                 style={{ alignSelf: 'flex-start', backgroundColor: c.over }} press={() => {
+                    dismissSoft()
                     const answer = prepareAnswer(call, question, draft)
                     if (typeof answer === 'string') report(answer)
                     else send(answer)
