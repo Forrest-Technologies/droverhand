@@ -51,6 +51,8 @@ import { handleDecisionModel } from './decisionModelHandlers.ts'
 import { handleBotDefaults } from './botDefaultsHandlers.ts'
 import { handleCrewUsage } from './crewUsageHandlers.ts'
 import { handleExchanges } from './exchangeHandlers.ts'
+import { handleLibrary } from './libraryHandlers.ts'
+import { handlePages } from './pagesHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleWaitingResponse } from './waitingResponseHandlers.ts'
@@ -500,6 +502,12 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async exchanges(action: string, args: Record<string, unknown> = {}) {
             return handleExchanges(scopedHttp(), action, args)
+        },
+        async library(action: string, args: Record<string, unknown> = {}) {
+            return handleLibrary(scopedHttp(), action, args)
+        },
+        async pages(action: string, args: Record<string, unknown> = {}) {
+            return handlePages(scopedHttp(), action, args)
         },
         async spaceInstructions(action: string, args: Record<string, unknown> = {}) {
             return handleSpaceInstructions(scopedHttp(), action, args)

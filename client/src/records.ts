@@ -10,6 +10,7 @@ export type Exchange = Origin & {
     fromBot: boolean
     inMainConversation: boolean
     sharedAt: string
+    versionCount: number
 }
 export type Receipt = { id: string; undo: string; undoUntil: string }
 export function changeNote(note: Note | null, value: string) {

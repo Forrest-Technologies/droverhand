@@ -147,7 +147,7 @@ export default function MessageSearch(props: Props) {
     }
     async function more(row: Extract<ResultRow, { kind: 'more' }>) {
         const load = {
-            'more:projects': search.moreProjects, 'more:files': search.moreFiles, 'more:messages': search.older,
+            'more:projects': search.moreProjects, 'more:files': search.moreFiles, 'more:chat-files': search.moreChatFiles, 'more:messages': search.older,
             'more:recent': search.showAllRecents,
         }[row.key]
         const first = await load()
@@ -161,6 +161,15 @@ export default function MessageSearch(props: Props) {
         Keyboard.dismiss()
         const place = await search.openMessage(hit)
         if (place) show(place.thread, place.message, place.words)
+    }
+    async function openChatFile(threadId: string, messageId: string) {
+        Keyboard.dismiss()
+        try {
+            const thread = await request<Thread>('thread', { thread: threadId })
+            show(thread, messageId, view.query)
+        } catch {
+            // The conversation is gone or no longer readable. The results stay.
+        }
     }
     function choose(key: string, go: () => void) {
         Keyboard.dismiss()
@@ -187,6 +196,12 @@ export default function MessageSearch(props: Props) {
         }
         if (row.kind === 'project') return <Line hold={ref} name={'Project ' + row.hit.name} title={row.hit.name} mark="Projects"
             press={() => choose(row.key, () => openProject(row.hit))} />
+        if (row.kind === 'chat-file') {
+            const { fileName, botName, threadId, messageId } = row.hit
+            return <Line hold={ref} name={`${fileName} from ${botName}`} title={fileName}
+                detail={botName} mark="File"
+                press={() => choose(row.key, () => void openChatFile(threadId, messageId))} />
+        }
         if (row.kind === 'file') {
             const { fileName, projectName, projectId, sizeBytes, fileId } = row.hit
             const size = bytes(sizeBytes)

@@ -3,6 +3,8 @@
 import ast
 from pathlib import Path
 
+from drover.memory.registry import ADAPTERS
+
 ROOT = Path(__file__).parents[1] / "drover"
 
 
@@ -40,4 +42,19 @@ def test_backend_import_boundaries() -> None:
                     )
                 ):
                     violations.append(f"{local}:{node.lineno} imports {module}")
+    assert not violations, violations
+
+
+def test_no_module_outside_memory_names_a_memory_service() -> None:
+    """A service is added or replaced in drover/memory alone. Comments count: the text is read."""
+    names = {name.lower() for a in ADAPTERS.values() for name in (a.kind, a.name)}
+    assert names
+    violations = [
+        f"{path.relative_to(ROOT)}:{number} names {name}"
+        for path in sorted(ROOT.rglob("*.py"))
+        if path.relative_to(ROOT).parts[0] != "memory"
+        for number, line in enumerate(path.read_text(encoding="utf-8").lower().splitlines(), 1)
+        for name in sorted(names)
+        if name in line
+    ]
     assert not violations, violations

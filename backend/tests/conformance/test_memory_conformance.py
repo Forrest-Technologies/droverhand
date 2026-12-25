@@ -21,6 +21,7 @@ pytest.register_assert_rewrite("memory_suite")
 
 from memory_suite import CHECKS, MemoryFailure, MemoryUnderTest, Rig
 
+from drover.memory import registry
 from drover.memory.honcho import Honcho
 from drover.providers.transport import SecureTransport
 
@@ -149,10 +150,14 @@ async def test_passes_the_memory_suite(adapter: str, check: str) -> None:
     await CHECKS[check](ADAPTERS[adapter])
 
 
+def test_every_memory_service_the_server_knows_passes_the_suite() -> None:
+    assert set(ADAPTERS) == set(registry.ADAPTERS)
+
+
 def test_every_adapter_is_asked_every_scenario() -> None:
     """The memory suite has no claims: every scenario applies to every provider, so each adapter
     is asked all of them, the five failures of the key check included."""
-    assert len(CHECKS) == 15
+    assert len(CHECKS) == 16
     assert {name for name in CHECKS if name.startswith("The_key_is_in_no_exception_message")} == {
         f"The_key_is_in_no_exception_message[{failure.name}]" for failure in MemoryFailure
     }

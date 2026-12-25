@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, View } from 'react-native'
 import { failure, type Request, type Thread, type Bot, type StoredFile } from './client'
 import MemoryPanel from './MemoryPanel'
 import { exchangeKey, type Exchange, type Origin } from './records'
+import type { ExchangePage } from './exchanges'
 import { bytes } from './project'
 import { useTheme } from './theme'
 import { Button, Row, Problem, T, s } from './ui'
@@ -20,6 +21,7 @@ type Props = {
 export default function BotRecords({ configure, mode, bot, person, request, show }: Props) {
     const c = useTheme()
     const [files, setFiles] = useState<Exchange[]>()
+    const [next, setNext] = useState<string | null>(null)
     const [preview, view] = useState<StoredFile>()
     const [busy, wait] = useState(false),
         [error, warn] = useState(''),
@@ -29,8 +31,11 @@ export default function BotRecords({ configure, mode, bot, person, request, show
         if (mode !== 'Files') return
         let live = true
         warn('')
-        request<Exchange[]>('exchanges', { bot: id }).then((rows) => {
-            if (live) setFiles(rows)
+        request<ExchangePage>('exchanges', { bot: id, limit: 50 }).then((page) => {
+            if (live) {
+                setFiles(page.entries)
+                setNext(page.next)
+            }
         }).catch((e) => {
             if (live) warn(failure(e))
         })
@@ -55,6 +60,14 @@ export default function BotRecords({ configure, mode, bot, person, request, show
             const source = await request<Thread>('thread', { thread: threadId })
             if (source.botId !== id) throw new Error('This chat is no longer available.')
             show(source, messageId)
+        })
+    }
+    function loadMore() {
+        if (!next || busy) return
+        work(async () => {
+            const page = await request<ExchangePage>('exchanges', { bot: id, after: next, limit: 50 })
+            setFiles(rows => [...(rows ?? []), ...page.entries])
+            setNext(page.next)
         })
     }
     if (preview) return (
@@ -83,6 +96,8 @@ export default function BotRecords({ configure, mode, bot, person, request, show
                 <FlatList
                     data={files}
                     keyExtractor={exchangeKey}
+                    onEndReached={loadMore}
+                    ListFooterComponent={next ? <T kind="sub">Loading more files.</T> : undefined}
                     ListEmptyComponent={<T kind="sub">No files exchanged with {bot.name} yet.</T>}
                     renderItem={({ item: f }) => (
                         <View
@@ -96,6 +111,7 @@ export default function BotRecords({ configure, mode, bot, person, request, show
                                 detail={bytes(f.file.size) + ' from ' + (f.fromBot ? bot.name : 'you')}
                                 press={() => view(f.file)}
                             />
+                            {f.versionCount > 1 ? <T kind="sub">{`Version ${f.versionCount}`}</T> : null}
                             <View style={[s.row, { flexWrap: 'wrap' }]}>
                                 <View style={s.fill}>
                                     <T kind="sub">{new Date(f.sharedAt).toLocaleString()}</T>

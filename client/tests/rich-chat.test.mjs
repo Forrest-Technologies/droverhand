@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { answerBody, prepareAnswer, readCard } from '../src/agentCards.ts'
-import { answerState, checkWork } from '../src/richHistory.ts'
+import { answerState, checkWork, liveCards, showLiveCards } from '../src/richHistory.ts'
 import { readActivity } from '../src/runDetail.ts'
 import { activityOf, applyRunEvent, liveRun, projectHistory } from '../src/view.ts'
 
@@ -189,6 +189,22 @@ test('multi-step cards attach below the bot reply text instead of above it, stop
     assert.equal(steered[3].cards, undefined)
     assert.equal(steered[5].cards?.[0].toolCallId, second)
     assert.equal(answerState(steered, steered[5], steered[5].cards[0], false), undefined)
+})
+
+test('live cards stay under the reply and remain until history draws the stored card', () => {
+    const card = { toolCallId: call, title: spec.title, content: parse(spec) }
+    const tools = [{ toolCallId: call, card }]
+    assert.deepEqual(liveCards(tools, [], []), [card])
+    assert.equal(showLiveCards(runId, '', [card]), false)
+    assert.equal(showLiveCards(runId, 'Here are the recordings.', [card]), true)
+    assert.equal(showLiveCards(undefined, '', [card]), true)
+    const stored = history([
+        message('assistant', [source(call)]),
+        message('tool', [result(call)]),
+        message('assistant', [{ kind: 'text', text: 'Pick what you want me to review:' }]),
+    ])
+    assert.deepEqual(liveCards(tools, stored, []), [])
+    assert.deepEqual(liveCards(tools, stored, stored[2].cards), stored[2].cards)
 })
 
 test('live deltas across distinct assistant message steps keep a paragraph break', () => {

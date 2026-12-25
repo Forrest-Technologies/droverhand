@@ -6,15 +6,15 @@
 
 | State | .NET | Wave 4 | develop |
 | --- | --- | --- | --- |
-| Implemented | 113 | 52 | 75 |
+| Implemented | 113 | 52 | 77 |
 | Partial | 5 | 18 | 29 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 9 | 58 | 24 |
+| Missing | 11 | 60 | 24 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
 
-135 capabilities. They differ in size, so do not read these counts as a percentage of the work.
+137 capabilities. They differ in size, so do not read these counts as a percentage of the work.
 Wave 4 is the historical React preview. develop is the current baseline.
 
 ## What develop changes since Wave 4
@@ -28,6 +28,8 @@ Wave 4 is the historical React preview. develop is the current baseline.
 | [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Missing | Implemented |
 | [Read a reply aloud](capabilities.md#chatread-aloud) | Missing | Partial |
 | [Dictate a message](capabilities.md#chatdictation) | Missing | Implemented |
+| [Pages a bot keeps, that open full screen, refresh, and can be asked about](capabilities.md#chatpages) | Missing | Implemented |
+| [Files library of what bots made, with earlier versions](capabilities.md#fileslibrary) | Missing | Implemented |
 | [Remove a project or a project file, and download one](capabilities.md#projectsremoval) | Missing | Implemented |
 | [Import a bot from a file and export one](capabilities.md#botsimport-export) | Missing | Implemented |
 | [Generate a bot picture](capabilities.md#botspicture-generation) | Missing | Implemented |
@@ -92,7 +94,7 @@ These are new work, not regressions.
 | Highest level on record | Capabilities |
 | --- | --- |
 | None | 12 |
-| Offline tests | 37 |
+| Offline tests | 39 |
 | Sample in an app | 62 |
 | Running server | 24 |
 | Physical device | 0 |
@@ -102,8 +104,8 @@ These are new work, not regressions.
 
 | Source | Entries | Mapped |
 | --- | --- | --- |
-| [v1 operations](../../contracts/openapi/v1.json) | 372 | 372 |
-| [Client actions](../../client/src/actions.ts) | 343 | 343 |
+| [v1 operations](../../contracts/openapi/v1.json) | 379 | 379 |
+| [Client actions](../../client/src/actions.ts) | 350 | 350 |
 | [Bot settings](../../client/bot-editor-inventory.json) | 77 | 77 |
 | Old routes | 35 | 35 |
 
@@ -202,6 +204,7 @@ Read from GitHub on 2026-12-24. GitHub has the current state.
 | [#425](https://github.com/Forrest-Technologies/droverhand/issues/425) | feat: Signal Room, Paper Ledger and Workbench themes | Open | Related |
 | [#426](https://github.com/Forrest-Technologies/droverhand/issues/426) | feat: Blueprint, Quiet Hours and Foundry themes | Open | Related |
 | [#460](https://github.com/Forrest-Technologies/droverhand/issues/460) | fix: signed-out requests to health and setup scan all runs and write an audit row each | Open | Related |
+| [#497](https://github.com/Forrest-Technologies/droverhand/issues/497) | feat: one Files screen for everything your bots have made, with earlier versions kept | Open | Tracks |
 | [#500](https://github.com/Forrest-Technologies/droverhand/issues/500) | feat: call a bot: a live spoken conversation you can interrupt, like a phone call | Open | Related |
 | [#513](https://github.com/Forrest-Technologies/droverhand/issues/513) | feat: a server says which app versions it supports, and an old app is told to update | Open | Related |
 | [#514](https://github.com/Forrest-Technologies/droverhand/issues/514) | feat: the first bot greets a new owner and offers things to set up, at no model cost | Open | Related |
@@ -259,6 +262,7 @@ Read from GitHub on 2026-12-24. GitHub has the current state.
 | [#1267](https://github.com/Forrest-Technologies/droverhand/issues/1267) | Bland phone setup follow-ups: key cleanup tests, regions, migration designer | Open | Related |
 | [#1299](https://github.com/Forrest-Technologies/droverhand/issues/1299) | feat: a bot keeps a knowledge base of linked topic pages that a person can browse, edit and export | Open | Related |
 | [#1311](https://github.com/Forrest-Technologies/droverhand/issues/1311) | feat: run DroverHand on one computer from the desktop app, with no Docker | Open | Related |
+| [#1428](https://github.com/Forrest-Technologies/droverhand/issues/1428) | feat: pages, a dashboard or document a bot keeps that opens full screen, refreshes, and can be asked about | Open | Tracks |
 | [#1431](https://github.com/Forrest-Technologies/droverhand/issues/1431) | build: publish signed server images and a one-command install, superseding ADR 0009 | Open | Related |
 | [#1433](https://github.com/Forrest-Technologies/droverhand/issues/1433) | feat: defaults for all bots in one Settings screen: approvals, rules, model, memory, voice and computers | Open | Related |
 | [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434) | build: get the Apple developer account and signing material for the macOS and iOS releases | Open | Tracks |
