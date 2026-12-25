@@ -107,13 +107,15 @@ async def test_signed_in_provider_is_private_encrypted_and_removable(
         app_pool, vault, DEFAULT, space, user, connection, "model-test"
     )
     await client.aclose()
-    # A worker's clients borrow its connections, a person's own sign-in too.
+    # A worker's clients borrow its connections. Those of a sign-in are its person's alone.
     connections = OutboundConnections()
+    conversation = connections.of(space, uuid4(), connection)
     client = await load_signed_in_provider(
-        app_pool, vault, DEFAULT, space, user, connection, "model-test", connections=connections
+        app_pool, vault, DEFAULT, space, user, connection, "model-test", connections=conversation
     )
     assert isinstance(client, OpenAICompatibleChatClient)
-    assert client._transport._session.connector is connections.guarded_connector(False)
+    own, shared = conversation.signed_in(user).borrow(False), conversation.borrow(False)
+    assert client._transport._session.connector is own.connector is not shared.connector
     await client.aclose()
     await connections.aclose()
     with pytest.raises(ProviderError):

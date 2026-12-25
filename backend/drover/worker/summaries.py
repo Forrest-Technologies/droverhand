@@ -84,6 +84,7 @@ class _Pending:
     context_tokens: int | None
     root_run: UUID
     space: UUID
+    thread: UUID
 
 
 type SummaryAsk = Callable[[_Pending, str, UUID], Awaitable[SummaryAnswer]]
@@ -287,12 +288,19 @@ class ConversationSummarizer:
                 _optional_int(capabilities.get("contextSize")),
                 row["root_run_id"],
                 claim.space,
+                claim.conversation,
             )
 
     async def _ask(self, pending: _Pending, prompt: str, user: UUID) -> SummaryAnswer:
         # new Redactor([pending.Key]): the connection's key, or for a sign-in its access token
         # and each one renewed for the call, is removed from what is sent and what comes back.
         secrets = Secrets([pending.config.api_key] if pending.config is not None else [])
+        # A summary is a call for the conversation it is of, so it uses that one's connections.
+        connections = (
+            self._connections.of(pending.space, pending.thread, pending.connection)
+            if self._connections
+            else None
+        )
         provider = (
             await load_signed_in_provider(
                 self._pool,
@@ -303,12 +311,10 @@ class ConversationSummarizer:
                 pending.connection,
                 pending.model,
                 revealed=secrets.remember,
-                connections=self._connections,
+                connections=connections,
             )
             if pending.sign_in
-            else ProviderClientFactory.create(
-                cast("ProviderConfig", pending.config), self._connections
-            )
+            else ProviderClientFactory.create(cast("ProviderConfig", pending.config), connections)
         )
         async with provider as client:
             answer = await summarize(

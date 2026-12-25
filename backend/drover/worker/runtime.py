@@ -282,7 +282,8 @@ class Runtime:
         self.sandbox: SandboxBroker | None = None
         self.memory: MemoryFeed | None = None
         self.options = RunOptions()
-        # The model calls of every run borrow these. Without them each run opens its own.
+        # The model calls of a conversation's runs take turns on these. Without them each run opens
+        # its own.
         self.connections: OutboundConnections | None = None
         # The attachments of a conversation are read once for its runs, not once for each.
         self.prepared = PreparedFiles()
@@ -666,8 +667,13 @@ class Runtime:
         lookups = LookupCalls(
             self.pool, claim, governor, frozenset(tool.name for tool in tools), secrets
         )
+        connections = (
+            self.connections.of(claim.space, claim.conversation, row["id"])
+            if self.connections
+            else None
+        )
         provider = (
-            ProviderClientFactory.create(config, self.connections)
+            ProviderClientFactory.create(config, connections)
             if config
             else await signed_in(
                 load_signed_in_provider(
@@ -679,7 +685,7 @@ class Runtime:
                     row["id"],
                     row["chosen_model"],
                     revealed=secrets.remember,
-                    connections=self.connections,
+                    connections=connections,
                 ),
                 row["name"],
             )

@@ -16,7 +16,12 @@ from drover.providers.openai_compatible import (
     OpenAICompatibleChatClient,
     ProviderError,
 )
-from drover.providers.transport import OutboundBlockedError, OutboundConnections, SecureTransport
+from drover.providers.transport import (
+    ConversationConnections,
+    OutboundBlockedError,
+    OutboundConnections,
+    SecureTransport,
+)
 
 _OPENAI = "https://api.openai.com/v1"
 
@@ -46,7 +51,7 @@ class ProviderClientFactory:
     @staticmethod
     def create(
         config: ProviderConfig,
-        connections: OutboundConnections | None = None,
+        connections: ConversationConnections | None = None,
     ) -> (
         OpenAICompatibleChatClient
         | OpenAIResponsesClient
@@ -54,7 +59,7 @@ class ProviderClientFactory:
         | AnthropicClient
         | GeminiClient
     ):
-        """A client for one model. It borrows ``connections`` when a process shares them."""
+        """A client for one model. It borrows ``connections``, or opens its own."""
         model = config.model.strip()
         if not model:
             raise ValueError("Provider model is required.")
@@ -105,6 +110,7 @@ class ProviderClientFactory:
 __all__ = [
     "AnthropicClient",
     "ConnectionTest",
+    "ConversationConnections",
     "GeminiClient",
     "ModelInfo",
     "OpenAICompatibleChatClient",

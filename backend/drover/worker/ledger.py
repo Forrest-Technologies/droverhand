@@ -100,6 +100,13 @@ class Claim:
     placed: tuple[UUID, ...] | None = field(default=None, compare=False, repr=False)
     # What this execution's log says about the run's tool calls (RunSession's call states).
     calls: CallLog = field(default_factory=CallLog, compare=False, repr=False)
+    # The root run's thread, for a child run.
+    root_thread: UUID | None = None
+
+    @property
+    def conversation(self) -> UUID:
+        """The root thread: the conversation a run works for, whose audience a child run has."""
+        return self.root_thread or self.thread
 
     def scope(self, pool: DatabasePool) -> TenantScope:
         context = TenantContext(self.space, self.user)

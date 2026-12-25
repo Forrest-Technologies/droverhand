@@ -1,19 +1,26 @@
-"""One worker's model calls share its connections, and nothing else."""
+"""The model calls of one conversation take turns on its connections, and share nothing else.
+
+What a late answer must not reach is in ``test_connection_boundaries.py``.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import gc
 import secrets
+import socket
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, cast
+from uuid import UUID
 
 import aiohttp
 import asyncpg
 import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
-from test_first_token import answered_by, ask, provider, worker_pool
+from test_first_token import answered_by, ask, ask_again, provider, worker_pool
 from test_run_stream import seed_runs
 
 from drover.providers import (
@@ -24,7 +31,12 @@ from drover.providers import (
     transport,
 )
 from drover.providers.failures import ProviderFailure
-from drover.providers.transport import OutboundBlockedError, OutboundConnections, SecureTransport
+from drover.providers.transport import (
+    ConversationConnections,
+    OutboundBlockedError,
+    OutboundConnections,
+    SecureTransport,
+)
 from drover.vault import Vault
 from drover.worker import host
 from drover.worker.execute import Runner
@@ -78,29 +90,54 @@ async def _json(request: web.Request, response: web.StreamResponse) -> None:
     await response.write(b"{}")
 
 
-async def test_runs_of_two_spaces_share_a_connection_and_no_credential_or_cookie(
+def _of(connections: OutboundConnections, thread: int = 1) -> ConversationConnections:
+    """What the calls of one conversation of one space borrow, with one model connection."""
+    return connections.of(UUID(int=1), UUID(int=thread), UUID(int=1))
+
+
+async def test_the_next_run_of_a_conversation_uses_its_connection_and_sends_no_cookie(
     database: asyncpg.Connection, connections: OutboundConnections
 ) -> None:
     vault = Vault([secrets.token_bytes(32)])
-    keys = [secrets.token_urlsafe(16) for _ in range(2)]
+    key = secrets.token_urlsafe(16)
     async with provider() as model, worker_pool(database, []) as pool:
-        for key in keys:
-            seed = await seed_runs(database, 0)
-            await answered_by(database, pool, seed, vault, model.origin, key)
-            run = await ask(database, seed)
+        seed = await seed_runs(database, 0)
+        await answered_by(database, pool, seed, vault, model.origin, key)
+        run = await ask(database, seed)
+        for _ in range(3):
             runtime = Runtime(pool, vault)
             runtime.connections = connections
             assert await Runner(pool, runtime.execute).run_one()
             assert (
                 await database.fetchval("SELECT status FROM runs WHERE id=$1", run) == "completed"
             )
+            run = await ask_again(database, seed, run)
 
-    assert [headers["Authorization"] for _, headers in model.requests] == [
-        f"Bearer {key}" for key in keys
-    ]
+    assert [headers["Authorization"] for _, headers in model.requests] == [f"Bearer {key}"] * 3
     # The provider set a cookie with every answer.
     assert not [headers for _, headers in model.requests if "Cookie" in headers]
-    assert len(model.connections) == 1, "the second run paid for no connection of its own"
+    assert len(model.connections) == 1, "the later runs paid for no connection of their own"
+
+
+async def test_only_the_same_conversation_connection_and_person_get_a_connection_again(
+    connections: OutboundConnections,
+) -> None:
+    one = connections.of(UUID(int=1), UUID(int=1), UUID(int=1))
+    others = [
+        connections.of(UUID(int=2), UUID(int=1), UUID(int=1)),
+        connections.of(UUID(int=1), UUID(int=2), UUID(int=1)),
+        connections.of(UUID(int=1), UUID(int=1), UUID(int=2)),
+        one.signed_in(UUID(int=1)),
+        one.signed_in(UUID(int=2)),
+    ]
+    async with _server(_json) as (port, came_from):
+        for lent in [one, *others, one, *others]:
+            async with SecureTransport(
+                f"http://127.0.0.1:{port}", allow_private_network=True, connections=lent
+            ) as client:
+                assert (await client.request_json("GET", "/")).status == 200
+    assert len(set(came_from[:6])) == 6
+    assert came_from[6:] == came_from[:6]
 
 
 async def test_a_connection_to_a_private_address_is_not_lent_where_those_are_refused(
@@ -109,11 +146,11 @@ async def test_a_connection_to_a_private_address_is_not_lent_where_those_are_ref
     async with _server(_json) as (port, came_from):
         origin = f"http://localhost:{port}"
         async with SecureTransport(
-            origin, allow_private_network=True, connections=connections
+            origin, allow_private_network=True, connections=_of(connections)
         ) as allowed:
             assert (await allowed.request_json("GET", "/")).status == 200
         async with SecureTransport(
-            origin, allow_private_network=False, connections=connections
+            origin, allow_private_network=False, connections=_of(connections)
         ) as refused:
             with pytest.raises((aiohttp.ClientError, OutboundBlockedError)):
                 await refused.request_json("GET", "/")
@@ -133,7 +170,7 @@ async def test_every_shared_connection_is_made_by_the_guarded_connector(
     monkeypatch.setattr(transport, "guarded_connector", guarded)
     for allow in (True, False, True, False):
         async with SecureTransport(
-            "https://example.invalid", allow_private_network=allow, connections=connections
+            "https://example.invalid", allow_private_network=allow, connections=_of(connections)
         ) as client:
             connector = client._session.connector
             assert isinstance(connector, aiohttp.TCPConnector)
@@ -159,7 +196,10 @@ async def test_an_answer_left_half_read_takes_its_connection_with_it(
             gone.set()
 
     async with _server(endless) as (port, came_from):
-        settings: dict[str, Any] = {"allow_private_network": True, "connections": connections}
+        settings: dict[str, Any] = {
+            "allow_private_network": True,
+            "connections": _of(connections),
+        }
         left = SecureTransport(f"http://127.0.0.1:{port}", **settings)
         response = await left.for_model_stream().stream("GET", "/endless")
         assert await response.content.readany()
@@ -181,7 +221,7 @@ def _client(port: int, connections: OutboundConnections, **limits: Any) -> Any:
             allow_private_network=True,
             **limits,
         ),
-        connections,
+        _of(connections),
     )
 
 
@@ -264,7 +304,7 @@ async def test_closing_the_connections_closes_them_all_and_opens_no_more() -> No
     connections = OutboundConnections()
     async with _server(_json) as (port, _):
         client = SecureTransport(
-            f"http://127.0.0.1:{port}", allow_private_network=True, connections=connections
+            f"http://127.0.0.1:{port}", allow_private_network=True, connections=_of(connections)
         )
         await client.request_json("GET", "/")
         connector = client._session.connector
@@ -273,7 +313,7 @@ async def test_closing_the_connections_closes_them_all_and_opens_no_more() -> No
         await connections.aclose()
         assert connector.closed
         with pytest.raises(RuntimeError):
-            connections.guarded_connector(True)
+            _of(connections).borrow(True)
 
 
 async def test_a_worker_that_stops_closes_its_connections(
@@ -288,7 +328,8 @@ async def test_a_worker_that_stops_closes_its_connections(
             del push
             assert runtime.connections is not None
             assert runtime.summaries._connections is runtime.connections
-            opened.append(runtime.connections.guarded_connector(False))
+            loan = _of(runtime.connections).borrow(False)
+            opened.append(loan.connector)
             stopping.set()
             try:
                 await asyncio.Event().wait()
@@ -299,3 +340,156 @@ async def test_a_worker_that_stops_closes_its_connections(
         async with asyncio.timeout(60):
             await host.serve(runtime, stopping)
     assert opened[0].closed
+
+
+async def test_the_least_recently_used_connections_are_closed_and_none_in_use(
+    connections: OutboundConnections, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(transport, "_SHARED_CONNECTORS", 2)
+    async with _server(_json) as (port, came_from):
+
+        async def call(thread: int) -> int:
+            async with SecureTransport(
+                f"http://127.0.0.1:{port}",
+                allow_private_network=True,
+                connections=_of(connections, thread),
+            ) as client:
+                await client.request_json("GET", "/")
+            return came_from[-1]
+
+        busy = _of(connections, 9).borrow(True)
+        first, second = await call(1), await call(2)
+        assert await call(1) == first
+        third = await call(3)
+        assert await call(1) == first
+        assert await call(3) == third
+        assert await call(2) != second, "the one used longest ago gave way"
+        assert not busy.connector.closed
+        assert len(connections._kept) == 3
+        await busy.give_back()
+        assert len(connections._kept) == 2
+
+
+async def test_a_transport_that_was_never_closed_does_not_keep_its_connector(
+    connections: OutboundConnections, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(transport, "_SHARED_CONNECTORS", 1)
+    _of(connections).borrow(True)  # As a client refused right after its transport was made.
+    gc.collect()
+    await _of(connections, 2).borrow(True).give_back()
+    assert len(connections._kept) == 1
+
+
+async def test_an_idle_connection_is_closed_though_nobody_calls_again(
+    connections: OutboundConnections, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(transport, "_SHARED_IDLE_SECONDS", 0.2)
+    ended = asyncio.Event()
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+        assert await reader.read() == b""
+        ended.set()
+        writer.close()
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server, asyncio.timeout(30):
+        port = server.sockets[0].getsockname()[1]
+        async with SecureTransport(
+            f"http://127.0.0.1:{port}", allow_private_network=True, connections=_of(connections)
+        ) as client:
+            await client.request_json("GET", "/")
+        await ended.wait()
+
+
+async def _get(connections: OutboundConnections, origin: str, allow: bool = True) -> None:
+    async with SecureTransport(
+        origin, allow_private_network=allow, connections=_of(connections)
+    ) as client:
+        assert (await client.request_json("GET", "/")).status == 200
+
+
+async def test_a_connection_idle_for_longer_than_the_limit_is_not_used_again(
+    connections: OutboundConnections, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    later = 0.0
+    monkeypatch.setattr("aiohttp.connector.monotonic", lambda: time.monotonic() + later)
+    async with _server(_json) as (port, came_from):
+        for _ in range(2):
+            await _get(connections, f"http://127.0.0.1:{port}")
+        assert len(set(came_from)) == 1
+        later = 16.0
+        await _get(connections, f"http://127.0.0.1:{port}")
+        assert len(set(came_from)) == 2
+
+
+async def test_a_provider_that_moved_is_found_again_on_a_kept_connector(
+    connections: OutboundConnections, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """aiohttp goes on using an address that refuses connections until its entry expires."""
+    later = 0.0
+    monkeypatch.setattr("aiohttp.connector.monotonic", lambda: time.monotonic() + later)
+    address = ("::1", socket.AF_INET6)  # The server listens on the IPv4 loopback only.
+
+    async def resolve(host: str, port: int, family: int) -> list[tuple[str, int, int]]:
+        del host, family
+        return [(address[0], port, address[1])]
+
+    monkeypatch.setattr(transport, "_resolve", resolve)
+    async with _server(_json) as (port, came_from):
+        origin = f"http://provider.test:{port}"
+        with pytest.raises(aiohttp.ClientConnectorError):
+            await _get(connections, origin)
+        address = ("127.0.0.1", socket.AF_INET)
+        later = 11.0
+        await _get(connections, origin)
+        assert len(came_from) == 1
+        # Where private addresses are refused, a new address is judged like the first.
+        with pytest.raises((aiohttp.ClientError, OutboundBlockedError)):
+            await _get(connections, origin, allow=False)
+        assert len(came_from) == 1
+
+
+@pytest.mark.parametrize("closes", ["while idle", "as the request arrives"])
+async def test_a_kept_connection_the_provider_closes(
+    connections: OutboundConnections, closes: str
+) -> None:
+    """One closed while idle costs nothing. One closed as a request arrives fails that request,
+    which is not sent again: whether an answer had begun cannot be told."""
+    asked = 0
+    closed = asyncio.Event()
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal asked
+        try:
+            for turn in range(2):
+                head = (await reader.readuntil(b"\r\n\r\n")).lower()
+                await reader.readexactly(int(head.split(b"content-length:")[1].split(b"\r\n")[0]))
+                asked += 1
+                if turn:
+                    break
+                body = _HELLO + b"data: [DONE]\n\n"
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+                await writer.drain()
+                if closes == "while idle":
+                    break
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+            closed.set()
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server, asyncio.timeout(30):
+        port = server.sockets[0].getsockname()[1]
+        async with _client(port, connections) as client:
+            assert await _read(client) == "Hello"
+        if closes == "while idle":
+            await closed.wait()
+            await asyncio.sleep(0.2)  # The end reaches this side while nobody asks.
+        else:
+            async with _client(port, connections) as client:
+                with pytest.raises(ProviderFailure, match="could not be reached"):
+                    await _read(client)
+            assert asked == 2, "it was sent once"
+        async with _client(port, connections) as client:
+            assert await _read(client) == "Hello"

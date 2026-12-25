@@ -5,10 +5,12 @@ import ipaddress
 import json
 import re
 import socket
+from collections import OrderedDict
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Self
 from urllib.parse import SplitResult, urlsplit
+from uuid import UUID
 from weakref import WeakSet
 
 import aiohttp
@@ -25,9 +27,17 @@ _NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
 # A model may think in silence for minutes. How long it may write in all is a deployment's rule.
 _STREAM_CONNECT_SECONDS = 15
 _STREAM_SILENCE_SECONDS = 300
-# How long a shared connection is kept for the next call. Load balancers commonly close one that was
-# idle for 60 seconds, and a call sent as they do fails, so it is given up well before.
-_SHARED_IDLE_SECONDS = 45
+# How long a shared connection may lie idle and still be used again. A call sent in the instant the
+# other end closes it fails, and is not sent again: aiohttp does not tell a request that got no
+# answer at all from one whose answer had begun. 15 seconds is what the calls of one run have always
+# had, and is well under the 30 to 75 seconds after which proxies and load balancers commonly close.
+# A server that closes after 5 seconds, as some do that people host themselves, can still meet it.
+_SHARED_IDLE_SECONDS = 15
+# How long a shared connector goes on using the addresses it looked up. aiohttp keeps them when
+# connecting to them fails, so this is also how long a provider that moved stays out of reach.
+_SHARED_DNS_SECONDS = 10
+# How many connectors are kept that no transport uses.
+_SHARED_CONNECTORS = 64
 
 
 class OutboundBlockedError(ConnectionError):
@@ -73,47 +83,119 @@ class JsonResponse:
     body: object
 
 
-class OutboundConnections:
-    """Connections that many transports of one process take turns on, so that a call does not pay
-    for a TCP and a TLS handshake each time.
+@dataclass(frozen=True, slots=True)
+class ConversationConnections:
+    """The connections one conversation's calls with one set of credentials take turns on.
 
-    Only idle connections are shared. A key, a header and a cookie belong to a request or to the
-    transport that sends it, never to a connection. A connection already open passes no address
-    check when it is used again, so those opened where private addresses are allowed are kept
-    apart from those opened where they are not.
+    An endpoint may send an answer nobody asked for on a connection that lies idle, and the next
+    request on that connection reads it as its own. Nothing here can tell. So a connection is used
+    again only where its last answer may be read anyway: in the same conversation (the root thread,
+    also for the runs that work for it, since they have its audience), with the same model
+    connection. A sign-in is a person's own, so its connections are that person's too.
+    """
+
+    process: "OutboundConnections"
+    space: UUID
+    thread: UUID
+    model_connection: UUID
+    person: UUID | None = None
+
+    def signed_in(self, person: UUID) -> "ConversationConnections":
+        return replace(self, person=person)
+
+    def borrow(self, allow_private_network: bool) -> "_Loan":
+        return self.process.lend(self, allow_private_network)
+
+
+type _Key = tuple[ConversationConnections, bool]
+
+
+class _Loan:
+    """One transport's use of a connector. The connector is in use for as long as this lives."""
+
+    __slots__ = ("__weakref__", "connector", "key")
+
+    def __init__(self, key: _Key, connector: aiohttp.TCPConnector) -> None:
+        self.key = key
+        self.connector = connector
+
+    async def give_back(self) -> None:
+        await self.key[0].process.take_back(self)
+
+
+@dataclass(frozen=True, slots=True)
+class _Kept:
+    connector: aiohttp.TCPConnector
+    # Weak, so a transport that was made and never closed does not hold its connector for good.
+    loans: WeakSet[_Loan]
+
+
+class OutboundConnections:
+    """The connections a process keeps between calls, so that a conversation's next call does not
+    pay for a TCP and a TLS handshake.
+
+    ``ConversationConnections`` says who may use one again. A connection already open passes no
+    address check when it is used again, so those opened where private addresses are allowed are
+    also kept apart from those opened where they are not.
+
+    An idle connection is never used after ``_SHARED_IDLE_SECONDS``, and is closed within about
+    twice that. Of the connectors that nobody uses, the ``_SHARED_CONNECTORS`` last used are kept.
     """
 
     def __init__(self) -> None:
-        self._connectors: dict[bool, aiohttp.TCPConnector] = {}
+        # The least recently used first.
+        self._kept: OrderedDict[_Key, _Kept] = OrderedDict()
         self._closed = False
 
-    def guarded_connector(self, allow_private_network: bool) -> aiohttp.TCPConnector:
-        """The connector for one address rule. ``aclose`` closes it; its users never do."""
+    def of(self, space: UUID, thread: UUID, model_connection: UUID) -> ConversationConnections:
+        """What the calls that work for the conversation ``thread`` may borrow. ``thread`` is the
+        root thread, not that of a child run."""
+        return ConversationConnections(self, space, thread, model_connection)
+
+    def lend(self, conversation: ConversationConnections, allow_private_network: bool) -> _Loan:
         if self._closed:
             raise RuntimeError("The process is stopping and opens no more connections.")
-        connector = self._connectors.get(allow_private_network)
-        if connector is None:
-            # No limit of its own: a call waiting for another space's to end would time out. What
-            # bounds the calls is how many runs the process takes at once.
-            connector = self._connectors[allow_private_network] = guarded_connector(
+        key = (conversation, allow_private_network)
+        kept = self._kept.get(key)
+        if kept is None:
+            # No limit of its own: a call waiting for another to end would time out. What bounds
+            # the calls is how many runs the process takes at once.
+            connector = guarded_connector(
                 allow_private_network,
                 limit=0,
-                ttl_dns_cache=300,
+                ttl_dns_cache=_SHARED_DNS_SECONDS,
                 keepalive_timeout=_SHARED_IDLE_SECONDS,
             )
-        return connector
+            kept = self._kept[key] = _Kept(connector, WeakSet())
+        self._kept.move_to_end(key)
+        loan = _Loan(key, kept.connector)
+        kept.loans.add(loan)
+        return loan
+
+    async def take_back(self, loan: _Loan) -> None:
+        kept = self._kept.get(loan.key)
+        if kept is None:
+            return
+        kept.loans.discard(loan)
+        self._kept.move_to_end(loan.key)
+        unused = [key for key, found in self._kept.items() if not found.loans]
+        # Taken out before the first wait, so that nobody borrows one that is being closed.
+        old = [self._kept.pop(key) for key in unused[:-_SHARED_CONNECTORS]]
+        for found in old:
+            await found.connector.close()
 
     async def aclose(self) -> None:
         self._closed = True
-        for connector in self._connectors.values():
-            await connector.close()
+        while self._kept:
+            _, kept = self._kept.popitem()
+            await kept.connector.close()
 
 
 class SecureTransport:
     """No-proxy, no-cookie, no-redirect transport with checked DNS resolution.
 
     With ``connections`` it borrows them and leaves them open when it closes, except those of
-    answers not read to their end.
+    answers not read to their end. Without, its connections are its own and close with it.
     """
 
     def __init__(
@@ -124,7 +206,7 @@ class SecureTransport:
         timeout_seconds: float = 120,
         max_json_bytes: int = 8 * 1024 * 1024,
         model_stream_seconds: float = 30 * 60,
-        connections: OutboundConnections | None = None,
+        connections: ConversationConnections | None = None,
     ) -> None:
         if max_json_bytes < 1024 or max_json_bytes > 8 * 1024 * 1024:
             raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")
@@ -135,11 +217,12 @@ class SecureTransport:
         self._answers: WeakSet[aiohttp.ClientResponse] = WeakSet()
         noting = aiohttp.TraceConfig()
         noting.on_request_end.append(self._note_answer)
+        self._loan = connections.borrow(allow_private_network) if connections else None
         self._session = aiohttp.ClientSession(
-            connector=connections.guarded_connector(allow_private_network)
-            if connections
+            connector=self._loan.connector
+            if self._loan
             else guarded_connector(allow_private_network, ttl_dns_cache=300),
-            connector_owner=connections is None,
+            connector_owner=self._loan is None,
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=self._stream_timeout,
             trust_env=False,
@@ -260,6 +343,8 @@ class SecureTransport:
         for answer in tuple(self._answers):
             answer.close()
         await self._session.close()
+        if self._loan is not None:
+            await self._loan.give_back()
 
     async def _note_answer(
         self,

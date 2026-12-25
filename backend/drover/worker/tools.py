@@ -1437,6 +1437,7 @@ class Governor:
                     c.audience,
                     c.root or c.run,
                     c.stream,
+                    root_thread=c.conversation,
                 )
                 tool = _CATALOG[catalog_name(rec["tool_name"])]
                 grant = (await self.grants(work)).get(tool.name)

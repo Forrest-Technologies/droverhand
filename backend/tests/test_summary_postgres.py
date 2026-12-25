@@ -12,7 +12,12 @@ from test_image_tool import _seed
 from drover.agents.summary import SummaryAnswer
 from drover.data import DatabasePool
 from drover.limits import Selection
-from drover.providers import OutboundConnections, ProviderClientFactory, ProviderConfig
+from drover.providers import (
+    ConversationConnections,
+    OutboundConnections,
+    ProviderClientFactory,
+    ProviderConfig,
+)
 from drover.vault import Vault
 from drover.worker import summaries
 from drover.worker.summaries import ConversationSummarizer, SummaryPlan
@@ -161,12 +166,12 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
         async def __aexit__(self, *_: object) -> None:
             return None
 
-    borrowed: list[OutboundConnections | None] = []
+    borrowed: list[ConversationConnections | None] = []
 
     async def signed_in(
         *_: object,
         revealed: Callable[[str], None] | None = None,
-        connections: OutboundConnections | None = None,
+        connections: ConversationConnections | None = None,
     ) -> _Client:
         borrowed.append(connections)
         if revealed is not None:
@@ -174,7 +179,7 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
             told.append(revealed)
         return _Client()
 
-    def create(_: ProviderConfig, connections: OutboundConnections | None) -> _Client:
+    def create(_: ProviderConfig, connections: ConversationConnections | None) -> _Client:
         borrowed.append(connections)
         return _Client()
 
@@ -197,6 +202,7 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
         None,
         uuid4(),
         uuid4(),
+        uuid4(),
     )
     connections = OutboundConnections()
     summarizer = ConversationSummarizer(
@@ -206,4 +212,5 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
     assert sent == ["<conversation>\nPerson: my key [redacted]"]
     expected = "[redacted]" if sign_in else renewed
     assert answer.text == f"  It used [redacted] and {expected}.  "
-    assert borrowed == [connections], "a worker's summaries use its connections"
+    of = connections.of(pending.space, pending.thread, pending.connection)
+    assert borrowed == [of], "a summary uses the connections of its conversation"
