@@ -8,7 +8,7 @@ from typing import Any, Final, cast
 from uuid import UUID
 
 from drover.agents import ToolCallRequest, ToolOutcome
-from drover.awareness import evidence, items
+from drover.awareness import checks, evidence, items
 from drover.awareness.evidence import Evidence
 from drover.data import TenantWork
 from drover.ids import uuid7
@@ -24,6 +24,7 @@ from drover.schedules.initiative import zone_of
 from drover.worker.ledger import Claim
 
 _NAME_CHARACTERS: Final = 120
+_REASON_CHARACTERS: Final = 160
 _MATTERS: Final = ("upcoming", "loops")
 _NO_SUCH_EVIDENCE: Final = (
     "Nothing was found for that evidence. Pass the ref of a message in this person's conversations, "
@@ -39,6 +40,10 @@ _CLOSED_BEFORE: Final = "Something from this source was already closed or dismis
 _SAME_SOURCE: Final = (
     "This entry came from the same source, so nothing was added. Change it if there is more to say. "
     "If yours is a different matter, add it again with separate set to true."
+)
+_NOT_A_MOMENT: Final = (
+    "The argument when is an ISO date with or without a time, or a day such as tomorrow or friday, "
+    "with or without a time such as 09:00."
 )
 _NOT_A_DATE: Final = (
     "The argument due is an ISO date with or without a time, a day such as today, tomorrow or friday "
@@ -91,6 +96,40 @@ async def _made_before(
     return None
 
 
+async def _look_again(
+    db: items.Connection,
+    claim: Claim,
+    policy: Policy,
+    args: Mapping[str, Any],
+    secrets: Sequence[str],
+) -> ToolOutcome:
+    now = datetime.now(UTC)
+    reason = args.get("reason")
+    why = flatten(redact(reason, secrets))[:_REASON_CHARACTERS] if isinstance(reason, str) else ""
+    if not why:
+        return ToolOutcome({"error": "Say in reason what to look for then."}, True)
+    try:
+        entry = UUID(str(args.get("entry_id")))
+    except ValueError:
+        return ToolOutcome({"error": "The argument entry_id is required."}, True)
+    zone = zone_of(
+        await db.fetchval(
+            "SELECT quiet_hours->>'time_zone' FROM person_initiative WHERE audience_user_id=$1",
+            claim.user,
+        )
+    )
+    try:
+        at = evidence.due_at(str(args.get("when") or ""), now, zone)
+    except (ValueError, OverflowError):
+        at = None
+    if at is None:
+        return ToolOutcome({"error": _NOT_A_MOMENT}, True)
+    when, problem = await checks.ask(db, policy, claim.user, claim.run, entry, at, why, now)
+    if when is None:
+        return ToolOutcome({"error": problem}, True)
+    return ToolOutcome({"entry_id": str(entry), "look_again_at": when.astimezone(zone).isoformat()})
+
+
 async def plan(
     work: TenantWork,
     claim: Claim,
@@ -119,6 +158,8 @@ async def plan(
         policy.limit("MaxMemoryCharactersPerPerson"),
     )
     await items.lock_plan(db, claim.user)
+    if request.tool_name == "plan_look_again":
+        return await _look_again(db, claim, policy, request.arguments, secrets)
     current, _ = await items.read_plan(db, claim.user)
     content = {key: copy.copy((current or {}).get(key, [])) for key in items.LISTS}
     used = MemoryPlans._plan_used(content)

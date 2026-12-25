@@ -266,6 +266,18 @@
       "enforcedBy": "InitiativeDispatcher, at each check for a person: older lines of awareness_log are removed"
     },
     {
+      "rule": "LookAgainGapMinutes",
+      "setting": "60",
+      "isEnforced": true,
+      "enforcedBy": "plan.look_again, and the initiative check when a look has to wait"
+    },
+    {
+      "rule": "MaxLooksPerDay",
+      "setting": "20",
+      "isEnforced": true,
+      "enforcedBy": "The initiative check, before a look at an open matter starts a planning pass"
+    },
+    {
       "rule": "MaxSchedulesPerSpace",
       "setting": "1000",
       "isEnforced": true,

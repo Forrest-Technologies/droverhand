@@ -96,6 +96,7 @@ ENABLED = (
         "crew.list",
         "plan.read",
         "plan.update",
+        "plan.look_again",
         "tools.suggest_connection",
         "tools.propose_connection",
     }
@@ -373,6 +374,8 @@ class Governor:
             (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
             (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM person_initiative i
                 WHERE i.audience_user_id=$2 AND (i.level='off' OR b.id=ANY(i.private_bot_ids)))) AS plans,
+            EXISTS(SELECT 1 FROM person_initiative i
+                WHERE i.audience_user_id=$2 AND i.lead_bot_id=b.id) AS leads,
             (SELECT settings->$5='true'::jsonb FROM spaces WHERE id=$6) AS proposals,
             ({EXTENSION} AND EXISTS(SELECT 1 FROM memory_indexes WHERE space_id=$6)) AS by_meaning,
             NOT EXISTS (SELECT 1 FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id
@@ -438,6 +441,8 @@ class Governor:
             if tool.name.startswith("plan.") and not (
                 row["plans"] and self.policy.enabled("AllowInitiative")
             ):
+                continue
+            if tool.name == "plan.look_again" and not row["leads"]:
                 continue
             if (tool.name in ROUTINES or tool.name in RULE_TOOL_NAMES) and row["role"] not in {
                 "admin",

@@ -37,6 +37,8 @@ class PassReasons(IntFlag):
     EVENTS = 2
     PLAN = 4
     DEADLINE = 8
+    NOT_SEEN = 16
+    LOOK = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +202,9 @@ def plan_version(
     entries = content if isinstance(content, dict) else {}
     for key in ("upcoming", "loops"):
         for entry in entries.get(key) or []:
-            due = _parse_moment(entry.get("due") if isinstance(entry, dict) else None)
+            # What somebody else owes is looked at by itself when it is due (awareness/checks.py).
+            waits = isinstance(entry, dict) and not entry.get("owed_by")
+            due = _parse_moment(entry.get("due") if waits else None)
             if due is not None:
                 deadline = to_database_precision(due)
                 if version < deadline <= through:
@@ -244,6 +248,10 @@ def start_text(reasons: PassReasons) -> str:
         started.append("an upcoming item or open loop is due")
     elif reasons & PassReasons.PLAN:
         started.append("the game plan was changed")
+    if reasons & PassReasons.NOT_SEEN:
+        started.append("something was expected and not seen")
+    if reasons & PassReasons.LOOK:
+        started.append("you asked to look at something again")
     return f"Planning pass. Started because {', and '.join(started)}."
 
 
@@ -287,6 +295,11 @@ A promise of the person, or something somebody else owes them, goes into loops. 
 them in owed_by. Pass evidence with every entry in loops or upcoming: the ref of the message or item that shows it. Give a day
 as it was said, such as "friday", and it is counted from the date of that evidence. When a promise was kept or
 something arrived, remove the entry and pass what shows it as evidence.
+When something was expected and not seen, read the place it would arrive in again now, for example by searching the
+mail for it. If it arrived, remove the entry with that as evidence. If somebody gave a new day, change its due time
+with that message as evidence. Say that it has not arrived only after that read worked. A message about it is dropped
+when the read failed or never happened. When it could only have arrived where you cannot look, ask whether it came. What somebody owes is looked at by itself when it is due. Use plan_look_again when another moment
+matters too, such as the morning before.
 Third, decide what is worth raising with the person. Raise little: saying nothing is better than noise.
 Check the recent main chat when provided. Respect the person's latest reply over older notes or plans.
 If they took over, declined, deferred or finished something, update the plan and leave it with them.
@@ -415,7 +428,7 @@ def waited(span: timedelta) -> str:
     return "a moment"
 
 
-PLAN_TOOLS = frozenset({"plan.read", "plan.update"})
+PLAN_TOOLS = frozenset({"plan.read", "plan.update", "plan.look_again"})
 MEMORY_TOOLS = frozenset({"memory.save", "memory.change", "memory.forget", "memory.list"})
 
 

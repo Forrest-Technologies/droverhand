@@ -359,6 +359,22 @@
     "type": "Limit"
   },
   {
+    "name": "LookAgainGapMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Floor"
+  },
+  {
+    "name": "MaxLooksPerDay",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
     "name": "MaxSchedulesPerSpace",
     "isLocked": true,
     "isLimit": true,

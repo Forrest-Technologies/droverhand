@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 
-from drover.awareness import events, sources
+from drover.awareness import checks, events, sources
 from drover.awareness.items import plan_sql
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
@@ -497,6 +497,8 @@ class InitiativeDispatcher:
                 f"""SELECT
                    EXISTS(SELECT FROM awareness_events e
                      WHERE e.audience_user_id=$1 AND e.handled_at IS NULL) events,
+                   EXISTS(SELECT FROM awareness_items i
+                     WHERE i.audience_user_id=$1 AND i.next_check_at<=$3) looks,
                    p.updated_at plan_at,{plan_sql("$1")}::text plan,
                    EXISTS(SELECT FROM runs r WHERE r.principal_user_id=$1 AND r.trigger='initiative'
                      AND (r.status IN ('queued','running')
@@ -504,6 +506,7 @@ class InitiativeDispatcher:
                    FROM (SELECT 1) seed LEFT JOIN person_plans p ON p.audience_user_id=$1""",  # noqa: S608 - joins a module constant; every value is a parameter
                 user_id,
                 now - events.UNANSWERED,
+                now,
             )
             if facts is None:
                 return False
@@ -530,7 +533,10 @@ class InitiativeDispatcher:
                 and last is not None
                 and now - last < timedelta(minutes=self.policy.limit("InitiativePassMinutes"))
             )
-            starts = reasons != words.PassReasons.NONE and not facts["underway"] and not too_soon
+            may_start = not facts["underway"] and not too_soon
+            if may_start and facts["looks"]:
+                reasons |= await self._look(db, pending, settings, answers, now)
+            starts = may_start and reasons != words.PassReasons.NONE
             if starts or seen_at is None:
                 await db.execute(
                     """UPDATE person_initiative SET plan_seen_at=$2,
@@ -547,6 +553,30 @@ class InitiativeDispatcher:
                 await events.hand_over(db, user_id, run, now)
             await work.commit()
             return starts
+
+    async def _look(
+        self,
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        pending: _Pending,
+        settings: asyncpg.Record,
+        answers: dict[UUID, _Answer],
+        now: datetime,
+    ) -> words.PassReasons:
+        """The open matters that are due for a look, outside quiet hours."""
+        if pending.night is not None:
+            return words.PassReasons.NONE
+        quiet = words.json_value(settings["quiet_hours"], {})
+        zone = words.zone_of(quiet.get("time_zone", "UTC") if isinstance(quiet, dict) else "UTC")
+        read = [(feed.reader.kind, answers[feed.tool_id]) for feed in pending.feeds if feed.reader]
+        reach = checks.Reach(
+            frozenset(kind for kind, _ in read),
+            frozenset(kind for kind, answer in read if answer == _UNAVAILABLE),
+        )
+        found = await checks.take(
+            db, self.policy, pending.space_id, pending.user_id, pending.bot_id, zone, reach, now
+        )
+        reasons = words.PassReasons.NOT_SEEN if found.not_seen else words.PassReasons.NONE
+        return reasons | words.PassReasons.LOOK if found.asked else reasons
 
     async def _notice(
         self,
