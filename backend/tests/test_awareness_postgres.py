@@ -272,7 +272,10 @@ async def test_the_plan_keeps_its_contract_and_an_item_what_the_plan_does_not_sh
         _mine(access), bot, added.id, "goals", "Scopes on time", None, False
     )
     assert moved is not None and moved.list == "goals"
-    assert not await database.fetchval("SELECT count(*) FROM awareness_items")
+    # The matter is closed. Only the names of its sources stay, so no source opens it again.
+    left = await database.fetchrow("SELECT state,title,owed_by,evidence FROM awareness_items")
+    assert left is not None and tuple(left)[:3] == ("dismissed", "", None)
+    assert [part["ref"] for part in json.loads(left["evidence"])] == [None, "thread-1"]
     assert await service.remove_plan(_mine(access), None, added.id)
     assert await service.list_plan(_mine(access), None) == []
 

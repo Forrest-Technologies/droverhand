@@ -1,13 +1,15 @@
 """Private plan operations using the same locks and limits as person-initiated edits."""
 
 import copy
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final, cast
 from uuid import UUID
 
 from drover.agents import ToolCallRequest, ToolOutcome
-from drover.awareness import items
+from drover.awareness import evidence, items
+from drover.awareness.evidence import Evidence
 from drover.data import TenantWork
 from drover.ids import uuid7
 from drover.memory.service import (
@@ -18,13 +20,75 @@ from drover.memory.service import (
 )
 from drover.policy import Policy
 from drover.redaction import redact
+from drover.schedules.initiative import zone_of
 from drover.worker.ledger import Claim
+
+_NAME_CHARACTERS: Final = 120
+_MATTERS: Final = ("upcoming", "loops")
+_NO_SUCH_EVIDENCE: Final = (
+    "Nothing was found for that evidence. Pass the ref of a message in this person's conversations, "
+    "or the id of an item a read tool returned."
+)
+_EVIDENCE_REQUIRED: Final = (
+    "Pass evidence: the ref of the message, or the id of the item, that shows it."
+)
+_NOT_NEWS: Final = (
+    "That is where this entry came from. Pass what shows that it was done, or leave the entry open."
+)
+_CLOSED_BEFORE: Final = "Something from this source was already closed or dismissed. Leave it unless there is newer evidence."
+_SAME_SOURCE: Final = (
+    "This entry came from the same source, so nothing was added. Change it if there is more to say. "
+    "If yours is a different matter, add it again with separate set to true."
+)
+_NOT_A_DATE: Final = (
+    "The argument due is an ISO date with or without a time, a day such as today, tomorrow or friday "
+    "with or without a time such as 15:00, or an empty string to clear it. A day needs evidence "
+    "whose date is known."
+)
 
 
 def _entry(entry: dict[str, Any] | None) -> dict[str, Any] | None:
     if entry is None:
         return None
-    return {k: entry.get(k) for k in ("id", "text", "due", "source", "source_ref", "updated_at")}
+    names = ("id", "text", "due", "source", "source_ref", "updated_at")
+    owed = {"owed_by": entry["owed_by"]} if entry.get("owed_by") else {}
+    return {name: entry.get(name) for name in names} | owed
+
+
+def _needs_evidence(operation: str, before: str, after: str, args: Mapping[str, Any]) -> bool:
+    """What a planning pass may not do on its own word: open a matter, move when it is due, or say
+    that a promise was kept."""
+    if operation == "add":
+        return True
+    if operation == "remove" or after not in _MATTERS:
+        return before == "loops"
+    return "due" in args
+
+
+async def _made_before(
+    db: items.Connection,
+    claim: Claim,
+    shown: Evidence,
+    args: Mapping[str, Any],
+    content: dict[str, list[dict[str, Any]]],
+    now: datetime,
+) -> ToolOutcome | None:
+    """What a second entry from one source comes to. An open one is the same matter unless the model
+    says otherwise, and a closed one stays closed until there is something newer."""
+    for row in await items.made_of(db, claim.user, shown.ref):
+        known = json.loads(row["evidence"])
+        news = shown.adds_to(known)
+        if row["state"] not in ("open", "waiting"):
+            if not news:
+                return ToolOutcome({"error": _CLOSED_BEFORE}, True)
+            continue
+        found = MemoryPlans._find_entry(cast("dict[str, object]", content), row["id"])
+        if found is None or args.get("separate") is True:
+            continue
+        if news:
+            await items.add_evidence(db, claim.user, row["id"], evidence.joined(known, shown), now)
+        return ToolOutcome({"operation": "add", "existing": _entry(found[2]), "note": _SAME_SOURCE})
+    return None
 
 
 async def plan(
@@ -84,6 +148,7 @@ async def plan(
             True,
         )
     before = None
+    old = key
     if operation != "add":
         try:
             entry_id = UUID(str(args.get("entry_id")))
@@ -100,8 +165,49 @@ async def plan(
         old, index, before = found
         content[old].pop(index)
         used -= _text_length(str(before["text"]))
+    if operation == "remove":
+        key = old
     now = datetime.now(UTC)
+    run = await db.fetchrow(
+        """SELECT r.tainted,r.trigger='initiative' AS thinking_ahead,r.trigger_message_id,
+             coalesce(i.quiet_hours->>'time_zone','UTC') AS zone
+           FROM runs r LEFT JOIN person_initiative i ON i.audience_user_id=$2 WHERE r.id=$1""",
+        claim.run,
+        claim.user,
+    )
+    if run is None:
+        raise RuntimeError(f"Run {claim.run} is not there.")
+    # Goals and ideas are thoughts. What is coming up or still open is something somebody said.
+    matter = key in _MATTERS or old in _MATTERS
+    shown: Evidence | None = None
+    if matter and args.get("evidence"):
+        shown = await evidence.find(db, claim.user, claim.run, args["evidence"])
+        if shown is None:
+            return ToolOutcome({"error": _NO_SUCH_EVIDENCE}, True)
+    elif matter and not run["thinking_ahead"]:
+        # In a conversation, what the person just wrote.
+        shown = await evidence.find(
+            db, claim.user, claim.run, str(run["trigger_message_id"])
+        ) or Evidence(evidence.CONVERSATION, str(source), now, tainted=bool(run["tainted"]))
+    known = cast("list[dict[str, Any]]", before.get("evidence") or []) if before else []
+    if (
+        matter
+        and run["thinking_ahead"]
+        and shown is None
+        and _needs_evidence(str(operation), old, key, args)
+    ):
+        return ToolOutcome({"error": _EVIDENCE_REQUIRED}, True)
     entry = None
+    # What the person just wrote may hold several matters, and nobody else has seen it yet.
+    if operation == "add" and shown is not None and args.get("evidence"):
+        refused = await _made_before(db, claim, shown, args, content, now)
+        if refused is not None:
+            return refused
+    if operation == "remove" and before is not None:
+        if key == "loops" and run["thinking_ahead"] and shown and not shown.adds_to(known):
+            return ToolOutcome({"error": _NOT_NEWS}, True)
+        if shown is not None:
+            await items.add_evidence(db, claim.user, entry_id, evidence.joined(known, shown))
     if operation != "remove":
         value = args.get("text")
         text = flatten(redact(value, secrets)) if isinstance(value, str) else ""
@@ -117,29 +223,31 @@ async def plan(
             try:
                 if not isinstance(when, str):
                     raise TypeError
-                parsed = datetime.fromisoformat(when) if when.strip() else None
-                if parsed and not parsed.tzinfo:
-                    raise ValueError
-                due = parsed.astimezone(UTC).isoformat() if parsed else None
-            except (TypeError, ValueError):
-                return ToolOutcome(
-                    {
-                        "error": "The argument due is an ISO date and time, or an empty string to clear it."
-                    },
-                    True,
-                )
-        tainted = await db.fetchval("SELECT tainted FROM runs WHERE id=$1", claim.run)
+                at = evidence.due_at(when, shown.at if shown else now, zone_of(run["zone"]))
+                due = at.isoformat() if at else None
+            except (TypeError, ValueError, OverflowError):
+                return ToolOutcome({"error": _NOT_A_DATE}, True)
+        owed_by = args.get("owed_by", before.get("owed_by") if before else None)
         entry = {
             "id": before["id"] if before else str(uuid7()),
             "text": text,
             "due": due,
-            "source": "conversation",
-            "source_ref": str(source),
-            "tainted": bool(tainted or (before and before.get("tainted"))),
+            "source": shown.source if shown else "conversation",
+            "source_ref": shown.ref if shown else str(source),
+            "tainted": bool(
+                run["tainted"] or (shown and shown.tainted) or (before and before.get("tainted"))
+            ),
             "updated_at": now.isoformat(),
             # Who noticed it stays, whichever bot writes it down again.
             "bot_id": (before and before.get("bot_id")) or str(claim.bot),
         }
+        if key in _MATTERS:
+            entry["evidence"] = evidence.joined(known, shown) if shown else known
+            entry["owed_by"] = (
+                flatten(redact(owed_by, secrets))[:_NAME_CHARACTERS] or None
+                if key == "loops" and isinstance(owed_by, str)
+                else None
+            )
         content[key].append(entry)
         used += length
     await items.save_plan(db, claim.space, claim.user, current, content, now)

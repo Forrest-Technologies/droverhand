@@ -16,12 +16,14 @@ import asyncpg
 type Connection = asyncpg.Connection[Any] | asyncpg.pool.PoolConnectionProxy[Any]
 type Kind = Literal["promise", "expectation", "observation", "watch"]
 type Plan = dict[str, Any]
+type Closed = Literal["done", "dismissed"]
 
 LISTS: Final = ("goals", "upcoming", "loops", "ideas")
 _ROWS: Final = ("upcoming", "loops")
 # Which list a kind is shown in, and the kind an entry written into a list becomes.
 _LIST_OF: Final = "CASE WHEN {0}.kind IN ('promise','expectation') THEN 'loops' ELSE 'upcoming' END"
-_KIND_OF: Final = "CASE WHEN n.list='loops' THEN 'promise' ELSE 'observation' END"
+_KIND_OF: Final = """CASE WHEN n.list<>'loops' THEN 'observation'
+  WHEN n.owed_by IS NULL THEN 'promise' ELSE 'expectation' END"""
 _MOMENT: Final = "(to_jsonb({0} AT TIME ZONE 'UTC')#>>'{{}}')||'+00:00'"
 
 # Every change to a person's plan or items holds this lock, so each one starts from the last.
@@ -45,7 +47,7 @@ def plan_sql(person: str, *, noticed_by: bool = False) -> str:
           SELECT {_LIST_OF.format("i")} AS list,jsonb_agg(jsonb_build_object(
               'id',i.id,'text',i.title,'due',{_MOMENT.format("i.due_at")},
               'source',i.evidence->0->>'source','source_ref',i.evidence->0->>'ref',
-              'tainted',i.tainted,'updated_at',{_MOMENT.format("i.updated_at")},
+              'evidence',i.evidence,'owed_by',i.owed_by,'tainted',i.tainted,'updated_at',{_MOMENT.format("i.updated_at")},
               'bot_id',i.noticed_by_bot_id{name}) ORDER BY i.updated_at,i.id) AS entries
           FROM awareness_items i
           WHERE i.audience_user_id={person} AND i.state IN ('open','waiting') GROUP BY 1) shown
@@ -55,22 +57,29 @@ def plan_sql(person: str, *, noticed_by: bool = False) -> str:
 _READ = f"""SELECT {plan_sql("$1")}::text AS content,
     (SELECT updated_at FROM person_plans WHERE audience_user_id=$1) AS updated_at"""  # noqa: S608 - fixed text.
 
+# A matter that is closed stays for a while with what showed it, so the same source cannot open it
+# again. What the person removed keeps no words, only the names of its sources.
 _SAVE = f"""WITH gone AS (
-  DELETE FROM awareness_items WHERE audience_user_id=$2 AND id=ANY($5::uuid[])),
+  UPDATE awareness_items SET state=$7::text,updated_at=$4,title=CASE WHEN $7::text='dismissed' THEN '' ELSE title END,
+    owed_by=CASE WHEN $7::text='dismissed' THEN NULL ELSE owed_by END,
+    evidence=CASE WHEN $7::text='dismissed' THEN (
+      SELECT coalesce(jsonb_agg(e.value-'title'),'[]'::jsonb) FROM jsonb_array_elements(evidence) e)
+      ELSE evidence END
+   WHERE audience_user_id=$2 AND id=ANY($5::uuid[])),
 written AS (
-  INSERT INTO awareness_items AS i (id,space_id,audience_user_id,kind,title,due_at,evidence,
-    noticed_by_bot_id,tainted,created_at,updated_at)
-  SELECT n.id,$1,$2,{_KIND_OF},n.text,n.due,
-    jsonb_build_array(jsonb_build_object('source',n.source,'ref',n.source_ref)),
-    n.bot_id,coalesce(n.tainted,false),$4,n.updated_at
+  INSERT INTO awareness_items AS i (id,space_id,audience_user_id,kind,title,owed_by,due_at,evidence,
+    noticed_by_bot_id,tainted,created_at,updated_at,changed_at)
+  SELECT n.id,$1,$2,{_KIND_OF},n.text,n.owed_by,n.due,
+    coalesce(n.evidence,jsonb_build_array(jsonb_build_object('source',n.source,'ref',n.source_ref))),
+    n.bot_id,coalesce(n.tainted,false),$4,n.updated_at,$4
   FROM jsonb_to_recordset($6::jsonb) AS n(id uuid,list text,text text,due timestamptz,source text,
-    source_ref text,tainted boolean,bot_id uuid,updated_at timestamptz)
+    source_ref text,evidence jsonb,owed_by text,tainted boolean,bot_id uuid,updated_at timestamptz)
   ON CONFLICT (space_id,id) DO UPDATE SET
-    kind=CASE WHEN {_LIST_OF.format("i")}={_LIST_OF.format("excluded")} THEN i.kind
-      ELSE excluded.kind END,
-    title=excluded.title,due_at=excluded.due_at,
-    evidence=CASE WHEN i.evidence->0=excluded.evidence->0 THEN i.evidence
-      ELSE excluded.evidence||(i.evidence-0) END,
+    kind=CASE WHEN i.kind='watch' AND excluded.kind='observation' THEN i.kind ELSE excluded.kind END,
+    title=excluded.title,owed_by=excluded.owed_by,due_at=excluded.due_at,state='open',
+    evidence=excluded.evidence,
+    changed_at=CASE WHEN i.due_at IS DISTINCT FROM excluded.due_at OR i.evidence<>excluded.evidence
+      THEN excluded.changed_at ELSE i.changed_at END,
     noticed_by_bot_id=excluded.noticed_by_bot_id,tainted=excluded.tainted,
     updated_at=excluded.updated_at)
 INSERT INTO person_plans (space_id,audience_user_id,content,updated_at) VALUES ($1,$2,$3::jsonb,$4)
@@ -92,9 +101,17 @@ async def read_plan(db: Connection, user: UUID) -> tuple[Plan | None, datetime |
 
 
 async def save_plan(
-    db: Connection, space: UUID, user: UUID, before: Plan | None, after: Plan, at: datetime
+    db: Connection,
+    space: UUID,
+    user: UUID,
+    before: Plan | None,
+    after: Plan,
+    at: datetime,
+    *,
+    closed: Closed = "done",
 ) -> None:
-    """Writes what differs between two readings of the plan. The caller holds the lock."""
+    """Writes what differs between two readings of the plan. What is no longer in it is ``closed``.
+    The caller holds the lock."""
     old, new = _entries(before or {}), _entries(after)
     await db.execute(
         _SAVE,
@@ -104,6 +121,18 @@ async def save_plan(
         at,
         [UUID(key) for key in old.keys() - new.keys()],
         json.dumps([entry for key, entry in new.items() if old.get(key) != entry]),
+        closed,
+    )
+
+
+async def made_of(db: Connection, user: UUID, ref: str) -> list[asyncpg.Record]:
+    """Every matter this source is evidence of, open or not, the open ones first."""
+    return await db.fetch(
+        """SELECT id,state,evidence::text AS evidence FROM awareness_items
+           WHERE audience_user_id=$1 AND evidence @> jsonb_build_array(jsonb_build_object('ref',$2::text))
+           ORDER BY state IN ('open','waiting') DESC,updated_at DESC""",
+        user,
+        ref,
     )
 
 
@@ -111,6 +140,24 @@ def _entries(plan: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {
         str(entry["id"]): {**entry, "list": name} for name in _ROWS for entry in plan.get(name, [])
     }
+
+
+async def add_evidence(
+    db: Connection,
+    user: UUID,
+    item: UUID,
+    evidence: list[dict[str, Any]],
+    changed: datetime | None = None,
+) -> None:
+    """Keeps this as what shows the matter. ``changed`` makes it news, so it may be raised again."""
+    await db.execute(
+        """UPDATE awareness_items SET evidence=$3::jsonb,changed_at=coalesce($4,changed_at)
+           WHERE audience_user_id=$1 AND id=$2""",
+        user,
+        item,
+        json.dumps(evidence),
+        changed,
+    )
 
 
 async def forget_bot(db: Connection, space: UUID, user: UUID, bot: UUID, at: datetime) -> None:

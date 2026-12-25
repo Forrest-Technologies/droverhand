@@ -91,8 +91,9 @@ def _describe(list_name: str, entry: dict[str, Any]) -> str:
     ref = f" ref={quoted(str(source))}" if source else ""
     by = entry.get("noticed_by")
     noticed = f" noticed_by={quoted(str(by))}" if by else ""
+    owed = f" owed_by={quoted(str(entry['owed_by']))}" if entry.get("owed_by") else ""
     facts = f"- [{list_name}] [{entry.get('id')}] source={quoted(str(entry.get('source', '')))}"
-    return f"{facts}{ref}{due}{noticed} {quoted(str(entry.get('text', '')))}"
+    return f"{facts}{ref}{due}{owed}{noticed} {quoted(str(entry.get('text', '')))}"
 
 
 def plan_text(content: dict[str, Any], max_characters: int) -> str | None:

@@ -66,6 +66,7 @@ _PYTHON = (
     ("20261225170000_Awareness", True),
     ("20261225180000_NoticedEvents", True),
     ("20261225190000_WatchedSources", True),
+    ("20261225200000_FollowUps", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

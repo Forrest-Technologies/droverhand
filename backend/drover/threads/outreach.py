@@ -73,7 +73,14 @@ async def respond(
                 dismissed_at=coalesce(dismissed_at,now()) WHERE id=$1 RETURNING *""",
                 item["id"],
             )
-            if body.stopReminding:
+            if body.stopReminding and item["item_id"]:
+                await db.execute(
+                    """UPDATE awareness_items SET state='dismissed',updated_at=now()
+                       WHERE audience_user_id=$1 AND id=$2 AND state IN ('open','waiting')""",
+                    service.user,
+                    item["item_id"],
+                )
+            elif body.stopReminding:
                 topic = " ".join((item["ref"] or item["text"]).split())[:100]
                 topics = await db.fetchval(
                     "SELECT muted_topics FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE",

@@ -37,6 +37,7 @@ _KINDS: Final = {
     "calendar_gone": "a calendar event was cancelled, or moved out of the next 7 days",
     "mail_new": "a mail thread is new, or an older one has a new message",
     "mail_changed": "a mail thread has a new message",
+    "mail_sent": "the person sent a message in this mail thread",
 }
 
 
@@ -100,7 +101,7 @@ said AS (
 newest AS (SELECT DISTINCT ON (thread_id) * FROM said ORDER BY thread_id,created_at DESC,id DESC),
 words AS (SELECT DISTINCT ON (thread_id) * FROM said ORDER BY thread_id,role='user' DESC,created_at DESC,id DESC),
 found AS (
-  SELECT n.space_id,'conversations' AS source,'conversation' AS kind,'thread:'||n.thread_id AS reference,
+  SELECT n.space_id,'conversations' AS source,'conversation' AS kind,'message:'||w.id AS reference,
          (SELECT string_agg(p.value->>'text',' ') FROM jsonb_array_elements(w.parts) p
            WHERE p.value->>'type'='text') AS summary,
          n.id::text AS key,n.created_at AS at,w.tainted,n.bot_id

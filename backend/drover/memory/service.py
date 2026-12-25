@@ -489,9 +489,23 @@ class MemoryPlans:
             stored["tainted"] = tainted
             if tainted and old.get("bot_id"):
                 stored["bot_id"] = old["bot_id"]
+            known = cast("list[dict[str, object]]", old.get("evidence") or [])
+            stored["evidence"] = (
+                known
+                if tainted
+                else [{"source": "person", "ref": None}]
+                + [shown for shown in known if shown.get("source") != "person"]
+            )
+            stored["owed_by"] = old.get("owed_by") if list_name == "loops" else None
             cast(list[object], content.setdefault(list_name, [])).append(stored)
             await items.save_plan(
-                work.connection, access.space_id, access.user_id, before, content, entry.updatedAt
+                work.connection,
+                access.space_id,
+                access.user_id,
+                before,
+                content,
+                entry.updatedAt,
+                closed="dismissed",
             )
             await work.commit()
         return entry
@@ -511,7 +525,13 @@ class MemoryPlans:
             list_name, index, _ = found
             cast(list[object], content[list_name]).pop(index)
             await items.save_plan(
-                work.connection, access.space_id, access.user_id, before, content, datetime.now(UTC)
+                work.connection,
+                access.space_id,
+                access.user_id,
+                before,
+                content,
+                datetime.now(UTC),
+                closed="dismissed",
             )
             await work.commit()
         return True
