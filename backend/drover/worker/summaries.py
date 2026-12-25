@@ -566,6 +566,10 @@ def _lines(message: SummaryMessage) -> list[str]:
             output.append(
                 f"{speaker}: [Referenced the conversation {_escape(_cut(str(part.get('title') or '')))}.]"
             )
+        elif kind == "page_reference":
+            output.append(
+                f"{speaker}: [Referenced the page {_escape(_cut(str(part.get('title') or '')))}.]"
+            )
         elif kind == "tool_call" and part.get("tool_name"):
             tools.add(str(part["tool_name"]))
     text = "\n".join(said).strip()

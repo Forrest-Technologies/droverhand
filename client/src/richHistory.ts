@@ -151,6 +151,30 @@ export function answerState(messages: Message[], source: Message, card: AgentCar
             row.cards?.some(item => item.toolCallId === m.answerTo))))) return 'Conversation moved on'
 }
 
+export const waitingForReply = 'Waiting for the reply to finish'
+
+/** Cards still drawn in the live footer: deferred message cards, then live tool cards not yet in history. */
+export function liveCards(
+    tools: { toolCallId: string; card?: AgentCard }[] | undefined,
+    messages: Message[],
+    deferred: AgentCard[],
+) {
+    const seen = new Set(deferred.map((card) => card.toolCallId))
+    const held = new Set(messages.flatMap((message) => message.cards?.map((card) => card.toolCallId) ?? []))
+    const cards = [...deferred]
+    for (const tool of tools ?? []) {
+        if (!tool.card || seen.has(tool.card.toolCallId) || held.has(tool.card.toolCallId)) continue
+        cards.push(tool.card)
+        seen.add(tool.card.toolCallId)
+    }
+    return cards
+}
+
+/** Keep a live card under the reply. Hold it until that reply has started, unless the run has ended. */
+export function showLiveCards(run: string | undefined, liveText: string, cards: AgentCard[]) {
+    return cards.length > 0 && (!!liveText || !run)
+}
+
 export function checkWork(target: Work, history: History) {
     const { summary, messages } = history
     if (summary.id !== target.thread || summary.botId !== target.bot || summary.isMain ||

@@ -59,6 +59,8 @@ def direct_text(parts: list[dict[str, Any]]) -> str:
             said.append(f"@{part.get('name', '')}")
         elif kind == "thread_reference":
             said.append(f"@#{part.get('title', '')}")
+        elif kind == "page_reference":
+            said.append(str(part.get("title", "")))
     return "".join(said).strip()
 
 

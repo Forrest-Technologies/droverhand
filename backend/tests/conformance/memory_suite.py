@@ -19,8 +19,6 @@ Differences from the .NET protocol, so a reader can map one to the other:
 - ``MemoryProviderException.Failure`` is ``drover.worker.feed.unavailable_reason`` of the error the
   provider raised: the one place Python names the failure it reports.
 - A cancellation token is asyncio cancellation of the task that calls.
-- Not here: ``The_provider_has_a_kind``. The Python provider has no ``kind``; the worker names it
-  with a literal (``note_memory_unavailable(..., "honcho", ...)``). Porting it needs that API.
 """
 
 from __future__ import annotations
@@ -33,10 +31,10 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Protocol
 from uuid import UUID
 
 from drover.ids import uuid7
+from drover.memory.provider import MemoryProvider
 from drover.worker.feed import unavailable_reason
 
 
@@ -48,18 +46,6 @@ class MemoryFailure(StrEnum):
     OUT_OF_CREDIT = "out_of_credit"
     UNREACHABLE = "unreachable"
     REJECTED = "rejected"
-
-
-class MemoryProvider(Protocol):
-    async def remember(
-        self, space: UUID, person: UUID, bot: UUID, thread: UUID, turns: list[tuple[UUID, str, str]]
-    ) -> None: ...
-
-    async def recall(
-        self, space: UUID, person: UUID, bot: UUID, sources: list[UUID], query: str, maximum: int
-    ) -> str: ...
-
-    async def forget(self, space: UUID, person: UUID, thread: UUID | None) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +113,13 @@ async def _forget_person(subject: MemoryUnderTest, space: UUID, person: UUID) ->
 
 def new_api_key() -> str:
     return f"mem-test-{secrets.token_hex(20).upper()}"
+
+
+async def the_provider_has_a_kind_and_a_name(rig: Rig) -> None:
+    async with rig(new_api_key()) as subject:
+        kind = subject.provider.kind
+        assert kind and kind == kind.strip().lower(), "the setting is read in lower case"
+        assert subject.provider.name.strip()
 
 
 # Isolation
@@ -351,6 +344,7 @@ async def cancellation_throws_and_is_never_reported_as_a_provider_failure(rig: R
 
 
 CHECKS: dict[str, Callable[[Rig], Awaitable[None]]] = {
+    "The_provider_has_a_kind": the_provider_has_a_kind_and_a_name,
     "What_bot_A_was_told_by_a_person_is_not_recalled_for_bot_B_with_the_same_person": (
         what_bot_a_was_told_is_not_recalled_for_bot_b
     ),

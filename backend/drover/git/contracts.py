@@ -137,3 +137,20 @@ class ExchangedFileResponse(WireModel):
     inMainConversation: bool
     fromBot: bool
     sharedAt: datetime
+    versionCount: int = 1
+    botId: WireUuid | None = None
+    botName: str | None = None
+
+
+class ExchangedFilePage(WireModel):
+    entries: list[ExchangedFileResponse]
+    next: str | None = None
+
+
+class FileVersionResponse(WireModel):
+    fileId: WireUuid
+    version: int
+    size: int
+    sha256: str
+    sharedAt: datetime
+    messageId: WireUuid | None = None

@@ -109,6 +109,8 @@ def _render(
         elif kind == "skill_reference":
             # Only the name: its steps are read with skill_load.
             text.append(f"@{part.get('name')}")
+        elif kind == "page_reference":
+            text.append(str(part.get("title") or "A page"))
         elif kind == "tool_call":
             text.append(
                 "[called "

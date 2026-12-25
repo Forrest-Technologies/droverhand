@@ -127,14 +127,6 @@ _SAME_NAME = (
     "Files__UnsentUploadDays",
     "Runs__Workers",
     "Runs__PollSeconds",
-    "Drover__Memory__Provider",
-    "Drover__Memory__RecallMaxCharacters",
-    "Drover__Memory__RecallTimeoutSeconds",
-    "Drover__Memory__RememberTimeoutSeconds",
-    *(
-        f"Drover__Memory__Honcho__{name}"
-        for name in ("BaseUrl", "ApiKey", "ApiKeyFile", "MaxResponseBytes", "RequestTimeoutSeconds")
-    ),
 )
 _GITHUB = "drover__git__github__"
 
@@ -146,13 +138,16 @@ def accept_reference_names(env: MutableMapping[str, str]) -> None:
     both are set, and a value is carried as it is, empty included: an empty desktop image means
     no desktops in both servers.
     """
+    # Imported here because the adapters that list these names read their secrets with this module.
+    from drover.memory.registry import SETTINGS as MEMORY_SETTINGS
+
     folded = {name.lower(): name for name in env}
 
     def given(name: str) -> str | None:
         found = folded.get(name.lower())
         return None if found is None else env[found]
 
-    for name in _SAME_NAME:
+    for name in (*_SAME_NAME, *MEMORY_SETTINGS):
         if name not in env and (value := given(name)) is not None:
             env[name] = value
     for name in [name for name in env if name.lower().startswith(_GITHUB)]:

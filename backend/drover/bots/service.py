@@ -35,7 +35,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
 from drover.files.storage import LocalFiles
 from drover.ids import uuid7
-from drover.memory.honcho import service_name
+from drover.memory.registry import service_name
 from drover.models.fallbacks import validate_fallbacks
 from drover.policy import DEFAULT, Policy
 from drover.sandboxes import (

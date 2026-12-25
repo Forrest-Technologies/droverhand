@@ -20,7 +20,7 @@ Front Office is the default in the shared client. A new workspace follows the de
 
 ## Workspace
 
-- Below 800 px give the task the full pane. The workspace dock reaches Chats, Projects, Crew, Connections, Computers and Settings. In a conversation leave room for the composer and a clearly named way back.
+- Below 800 px give the task the full pane. The workspace dock reaches Chats, Projects, Crew, Connections, Computers and Settings. Settings also leads to Files, Pages and Knowledge. In a conversation leave room for the composer and a clearly named way back.
 - A wide rail starts with Chats, search, Runs and the inbox. Keep other destinations below, with Settings and the space name at the foot. Wide browsers and Catalyst allow a collapsed rail and a saved expanded width.
 - Use centered entry forms, readable conversations, paired settings columns, and a section list beside the work when it fits. Measure the available pane. Keep the same content mounted across a resize. Use a full pane on phones and a right-hand inspector on wide screens for focused decisions.
 - Give desktop Settings and editors room for sustained reading. Use 17/27 for multiline input, 15/22 for supporting text and 48 px controls at default zoom. Let long instructions grow with the window. Keep skill details beside the steps and access choices beside the bot when the pane allows it. Stack before names or editing space get squeezed.

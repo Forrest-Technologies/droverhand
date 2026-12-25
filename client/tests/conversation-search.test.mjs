@@ -212,6 +212,18 @@ test('Project and file hits are mapped and count as found when there are no mess
     assert.deepEqual(it.state(), { kind: 'found', words: '2 results.' })
 })
 
+const chatFile = {
+    fileId: 'c1', threadId: 'side', messageId: 'm1', botId: 'desk', botName: 'Harbor desk',
+    fileName: 'trail.md', sizeBytes: 12, sharedAt: '2026-12-20T10:00:00Z', inMainConversation: false,
+}
+
+test('Conversation file hits are listed and count as found', async () => {
+    const it = sample()
+    await it.find('trail', answer([], { chatFiles: { rows: [chatFile], total: 1 } }))
+    assert.deepEqual(kinds(it.rows()), ['chat-file:c1'])
+    assert.deepEqual(it.state(), { kind: 'found', words: '1 result.' })
+})
+
 test('Show more appends the next page and stops at the total', async () => {
     const it = sample()
     await it.find('trail', answer([], { projects: { rows: projects(10), total: 12 } }))

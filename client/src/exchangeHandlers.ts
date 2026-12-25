@@ -7,7 +7,11 @@ export const exchangeActions = ['exchanges'] as const
 export async function handleExchanges(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'exchanges') {
         const botId = botIdOf(args)
-        return readExchanges(await call(http, 'GET', botPath(http, botId, '/files')))
+        const query = new URLSearchParams()
+        if (typeof args.after === 'string' && args.after) query.set('after', args.after)
+        if (typeof args.limit === 'number') query.set('limit', String(args.limit))
+        const suffix = query.size ? `?${query}` : ''
+        return readExchanges(await call(http, 'GET', botPath(http, botId, `/files${suffix}`)))
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
 }

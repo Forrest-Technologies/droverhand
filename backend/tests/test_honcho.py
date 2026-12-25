@@ -9,7 +9,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from drover.memory.honcho import Honcho, MemoryRefused, bounded, observations
+from drover.memory.honcho import Honcho, bounded, observations
+from drover.memory.provider import MemoryRefused
 from drover.policy import DEFAULT, Policy
 from drover.providers.transport import SecureTransport
 

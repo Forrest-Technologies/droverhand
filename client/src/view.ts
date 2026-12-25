@@ -3,6 +3,7 @@ import { attachSkillAnswers } from './skillProposals.ts'
 import { screenStep } from './screenSteps.ts'
 import { attachLookups, isLookup, readLookup } from './lookups.ts'
 import { readConnectOffer } from './toolCatalog.ts'
+import { readPageLink } from './pages.ts'
 import { proposedConnection, readProposal } from './proposal.ts'
 import { readCard, validId } from './agentCards.ts'
 import { readCharacter } from './character.ts'
@@ -178,10 +179,21 @@ export function projectMessage(value: unknown, userId: string): Message {
     const tools: string[] = []
     const links: { title: string; site: string; address: string }[] = []
     let quote: Message['quote']
+    let pageQuote: Message['pageQuote']
     for (const part of parts) {
         if (!part || typeof part !== 'object') continue
         const item = part as Record<string, unknown>
         if (item.kind === 'text' && typeof item.text === 'string') text.push(item.text)
+        if (item.kind === 'page_reference') {
+            const page = item.pageReference as { pageId?: unknown; title?: unknown } | null
+            if (typeof page?.pageId === 'string' && typeof page.title === 'string') {
+                pageQuote = {
+                    id: page.pageId,
+                    title: page.title,
+                    excerpt: typeof item.text === 'string' ? item.text : undefined,
+                }
+            }
+        }
         if (item.kind === 'skill_reference') {
             const skill = item.skillReference as { skillId?: unknown; name?: unknown } | null
             if (typeof skill?.skillId === 'string' && typeof skill.name === 'string') {
@@ -231,6 +243,7 @@ export function projectMessage(value: unknown, userId: string): Message {
     if (record.withheld === true) message.withheld = true
     if (links.length) message.links = links
     if (quote) message.quote = quote
+    if (pageQuote) message.pageQuote = pageQuote
     if (skills.length) message.skills = skills
     if (Array.isArray(record.versions)) message.versions = record.versions.filter((item): item is string => typeof item === 'string')
     if (Array.isArray(record.reactions)) message.reactions = record.reactions.filter(isReaction).map(projectReaction)
@@ -266,12 +279,40 @@ export function projectHistory(thread: Thread, page: unknown, userId: string): H
         messages: record.messages.map((item) => projectMessage(item, userId)),
     }
     attachCards(thread, history.messages, record.messages)
+    attachPages(history.messages, record.messages)
     attachSkillAnswers(history.messages, record.messages)
     attachLookups(history.messages, record.messages)
     attachConnectOffers(history.messages, record.messages)
     attachProposals(history.messages, record.messages)
     if (typeof record.next === 'string' && record.next) history.next = record.next
     return history
+}
+
+function attachPages(messages: Message[], raw: unknown[]) {
+    const answers = new Map<string, unknown>()
+    raw.forEach((row, index) => {
+        const message = messages[index]
+        if (message.withheld || message.role !== 'tool') return
+        const parts = Array.isArray((row as { parts?: unknown }).parts) ? (row as { parts: unknown[] }).parts : []
+        for (const part of parts) {
+            const item = part && typeof part === 'object' ? part as Record<string, unknown> : {}
+            if (item.kind === 'tool_result' && typeof item.toolCallId === 'string') answers.set(item.toolCallId, item.result)
+        }
+    })
+    raw.forEach((row, index) => {
+        const message = messages[index]
+        if (message.withheld || message.role !== 'assistant') return
+        const parts = Array.isArray((row as { parts?: unknown }).parts) ? (row as { parts: unknown[] }).parts : []
+        for (const part of parts) {
+            const item = part && typeof part === 'object' ? part as Record<string, unknown> : {}
+            if (item.kind !== 'tool_call' || typeof item.toolCallId !== 'string') continue
+            const name = typeof item.toolName === 'string' ? item.toolName : ''
+            if (name !== 'output.write' && name !== 'output_write') continue
+            const link = readPageLink(answers.get(item.toolCallId))
+            if (!link) continue
+            message.pages = [...message.pages ?? [], link]
+        }
+    })
 }
 
 function attachConnectOffers(messages: Message[], raw: unknown[]) {

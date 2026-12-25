@@ -275,5 +275,7 @@ async def test_exchanged_files_only_include_callers_conversations(
         response = await client.get(f"/api/spaces/{space}/bots/{bot}/files")
 
     assert response.status_code == 200
-    assert [item["file"]["name"] for item in response.json()] == ["own.txt"]
-    assert response.json()[0]["inMainConversation"] is True
+    page = response.json()
+    assert [item["file"]["name"] for item in page["entries"]] == ["own.txt"]
+    assert page["entries"][0]["inMainConversation"] is True
+    assert page["next"] is None
