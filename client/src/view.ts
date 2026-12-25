@@ -1,4 +1,5 @@
 import { answerId, attachCards, isCard, isHandoff, outgoing, workTarget } from './richHistory.ts'
+import { attachNotes, noteApproval, noteChange } from './chatNotes.ts'
 import { attachSkillAnswers } from './skillProposals.ts'
 import { screenStep } from './screenSteps.ts'
 import { attachLookups, isLookup, readLookup } from './lookups.ts'
@@ -99,6 +100,7 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
     if (event.type === 'tool.approval_requested') {
         tool.state = 'awaiting_approval'
         tool.approvalRequestedAt = event.createdAt
+        if (data.aboutYou) tool.noteApproval = noteApproval(tool.toolName, data.aboutYou)
         if (data.canApproveFor15Minutes === true) tool.canApproveFor15Minutes = true
         const consent = Array.isArray(data.details) && data.details.find(item => item?.name === 'consent')
         if (typeof consent?.text === 'string') tool.consent = consent.text
@@ -117,6 +119,8 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
             answer: typeof data.summary === 'string' ? data.summary : undefined }
     } else if (event.type === 'tool.completed' && typeof data.outcome === 'string') {
         tool.state = data.outcome
+        if (data.aboutYou && data.isError === false && tool.state === 'completed')
+            tool.chatNote = noteChange(toolId, tool.toolName, data.aboutYou)
         if (isCard(tool.toolName) && validId(toolId) && tool.state === 'completed' && data.isError === false)
             tool.card = readCard(toolId, data.preview)
         if (isLookup(tool.toolName) && validId(toolId))
@@ -283,6 +287,7 @@ export function projectHistory(thread: Thread, page: unknown, userId: string): H
     attachPages(history.messages, record.messages)
     attachSkillAnswers(history.messages, record.messages)
     attachLookups(history.messages, record.messages)
+    if (thread.isYours) attachNotes(history.messages, record.messages)
     attachConnectOffers(history.messages, record.messages)
     attachProposals(history.messages, record.messages)
     if (typeof record.next === 'string' && record.next) history.next = record.next

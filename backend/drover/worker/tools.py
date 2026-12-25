@@ -73,7 +73,7 @@ from drover.worker.guardrails import (
     withheld_result,
 )
 from drover.worker.ledger import Claim, announce, append, take_asked
-from drover.worker.notes import NAMES, notes
+from drover.worker.notes import NAMES, WRITES, approval_note, notes
 from drover.worker.plans import crew, plan
 from drover.worker.publication import PendingFile
 from drover.worker.remote import EXTERNAL, LOCAL, SCREEN, Remote, connected
@@ -151,6 +151,7 @@ class Grant:
     # or if a planning pass later needs approval. Neither changes the underlying grant.
     later: bool = False
     timed_screen: bool = False
+    auto_notes: bool = False
 
     @property
     def model_name(self) -> str:
@@ -197,7 +198,8 @@ asked AS (
   SELECT seq,call::uuid AS id FROM e WHERE type='tool.approval_requested'
     AND seq<(SELECT max(seq) FROM waits)
     AND seq>coalesce((SELECT min(seq) FROM waits HAVING count(*)=2),0))
-SELECT c.approval_request_id,c.status FROM asked a JOIN tool_calls c ON c.id=a.id
+SELECT c.approval_request_id,c.status,c.model_call_id,c.tool_name,c.tool_id,
+       CASE WHEN c.status='approved' AND c.space_id=(SELECT bot_id FROM runs WHERE id=$1) THEN c.arguments END AS read_args FROM asked a JOIN tool_calls c ON c.id=a.id
 WHERE c.run_id=$1 AND c.approval_request_id IS NOT NULL
   AND c.status NOT IN ('pending_approval','claimed')
   AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=$2 AND m.run_id=$1
@@ -262,6 +264,13 @@ def read_time(zone: object) -> ToolOutcome:
     return ToolOutcome({"utc": utc, "time_zone": zone, "local": _iso(local)})
 
 
+def _outside_read(name: str, arguments: Mapping[str, JsonValue]) -> bool:
+    return name in {"web_search", "web_fetch"} or (
+        name in {"conversation_read", "conversation_search"}
+        and arguments.get("include_tool_results") is True
+    )
+
+
 class Governor:
     def __init__(
         self,
@@ -302,6 +311,8 @@ class Governor:
         self.refused_arguments: dict[str, Mapping[str, JsonValue]] = {}
         # Model call ids of cut-off calls this execution runs again (resume_reads).
         self.again: set[str] = set()
+        self.batch_reads: dict[str, ToolCallRequest] = {}
+        self.waiting_reads: set[str] = set()
         # Held calls a rule check let go on with no person (ToolCallLedger.Clear): their rows carry
         # cleared_at from the clear on, and they never count as a person's approval.
         self.cleared: set[UUID] = set()
@@ -371,6 +382,10 @@ class Governor:
                 return {}
         rows = await work.connection.fetch(
             f"""SELECT t.id,t.name,t.definition_hash,g.effect,m.role,b.sandbox_policy,
+            m.saves_chat_notes_without_asking,
+            CASE WHEN $1::uuid=$6::uuid AND NOT m.saves_chat_notes_without_asking
+                 THEN EXISTS(SELECT FROM runs WHERE thread_id=$3 AND tainted)
+                 ELSE false END AS ask_for_note,
             o.sandbox_settings->'desktop'='true'::jsonb as desktop,
             (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
             (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM bot_initiative i
@@ -502,7 +517,9 @@ class Governor:
             if tool.name == RUN_SCRIPT and asks_for_commands:
                 # A script is a command, so it never runs with less asking than a command does.
                 current = "ask"
-            later = False
+            later = c.bot == c.space and tool.name in WRITES
+            if later and row["ask_for_note"]:
+                current = "ask"
             if gate is not None:
                 current = gate.effect_for(
                     tool.name, tool.sensitivity, current, tainted=run["tainted"], connected=False
@@ -515,6 +532,9 @@ class Governor:
                 tool,
                 "ask" if tool.name == "crew.change" else current,
                 later=later or ask,
+                auto_notes=c.bot == c.space
+                and tool.name in WRITES
+                and row["saves_chat_notes_without_asking"],
                 timed_screen=(
                     tool.name
                     in {
@@ -602,6 +622,18 @@ class Governor:
             self.offered = grants
             decisions = await work.connection.fetch(_ANSWERS, self.claim.run, self.claim.thread)
             if decisions:
+                for call in decisions:
+                    if call["read_args"] and _outside_read(
+                        call["tool_name"], args := json.loads(call["read_args"])
+                    ):
+                        self.batch_reads[call["model_call_id"]] = ToolCallRequest(
+                            str(self.claim.run),
+                            call["model_call_id"],
+                            str(call["tool_id"]),
+                            call["tool_name"],
+                            args,
+                            True,
+                        )
                 # Read in the same transaction, only when the run resumes with answers.
                 self.settled = {
                     row["model_call_id"]: (json.loads(row["result"]), row["is_error"])
@@ -691,8 +723,32 @@ class Governor:
             arguments = request.arguments
             if decision.verdict == "run" and decision.arguments is not None:
                 arguments = decision.arguments
-            self._ask(request.call_id, request.tool_name, arguments, grant)
+            # Until a sibling read is answered the note has no durable decision.
+            # _record announces it when it is actually held or released, so a
+            # resumed worker does not close it as an interrupted call.
+            if not decision.after_batch:
+                self._ask(request.call_id, request.tool_name, arguments, grant)
+            if (
+                self.claim.bot == self.claim.space
+                and grant
+                and decision.verdict == "run"
+                and _outside_read(request.tool_name, arguments)
+            ):
+                if grant.effect == "ask" or decision.rule:
+                    self.waiting_reads.add(request.call_id)
+                else:
+                    self.batch_reads[request.call_id] = replace(request, arguments=arguments)
         return decision
+
+    async def _can_save_after_reads(self, allowed: bool, auto_notes: bool) -> bool | None:
+        # The framework holds every call in a mixed batch until all approvals arrive.
+        # Run allowed outside reads through the same gate first. Their ledger rows
+        # supply their results when the framework releases the batch.
+        for read in list(self.batch_reads.values()):
+            await self.invoke(read)
+        if self.waiting_reads:
+            return None
+        return allowed and (auto_notes or not self.claim.calls.read_outside)
 
     def _ask(
         self,
@@ -890,6 +946,15 @@ class Governor:
             if isinstance(found, str):
                 return ToolCallDecision("refuse", found, {})
         if (
+            self.claim.bot == self.claim.space
+            and grant.tool.name in WRITES
+            and verdict.verdict == "run"
+        ):
+            allowed = grant.effect == "allow" and verdict.rule is None
+            return replace(
+                verdict, after_batch=lambda: self._can_save_after_reads(allowed, grant.auto_notes)
+            )
+        if (
             grant.later
             and grant.effect == "allow"
             and verdict.verdict == "run"
@@ -1046,6 +1111,11 @@ class Governor:
             row = await self._record(
                 work, grant, event.call_id, event.arguments, event.request_id, event.via
             )
+            about = None
+            if c.bot == c.space and grant.tool.name in WRITES:
+                about = await approval_note(
+                    work, c, row["id"], grant.tool.name, event.arguments, self.secrets
+                )
             if event.rule:
                 await append(
                     work,
@@ -1083,6 +1153,7 @@ class Governor:
                     "requestId": event.request_id,
                     "callId": event.call_id,
                     "details": details,
+                    **({"aboutYou": about} if about is not None else {}),
                     **(
                         {"canApproveFor15Minutes": True}
                         if grant.timed_screen and not event.rule and details
@@ -1100,6 +1171,7 @@ class Governor:
         }
 
     async def invoke(self, request: ToolCallRequest) -> ToolOutcome:
+        self.batch_reads.pop(request.call_id, None)
         c = self.claim
         refused = ToolOutcome({"error": "This call is not authorized."}, True)
         if request.run_id != str(c.run):
@@ -1163,6 +1235,23 @@ class Governor:
                 args,
             )
             if row:
+                if (
+                    decision
+                    and decision.effect == "ask"
+                    and row["chat_note"]
+                    and json.loads(row["chat_note"]).get("batch")
+                ):
+                    return refused
+                if (
+                    c.bot == c.space
+                    and _outside_read(request.tool_name, request.arguments)
+                    and row["same_args"]
+                    and row["tool_id"] == grant.id
+                    and row["tool_definition_hash"] == grant.tool.definitionHash
+                    and row["status"] in {"completed", "failed"}
+                    and row["result"] is not None
+                ):
+                    return ToolOutcome(json.loads(row["result"]), row["is_error"])
                 if (
                     request.approved
                     and not grant.remote_name
@@ -1315,6 +1404,7 @@ class Governor:
                 return await self._external(
                     grant, request, row["id"], answer, remote.taints, shown=remote.shows_screen
                 )
+            pending_note = None
             if grant.tool.name == "time.now":
                 result = read_time(request.arguments.get("time_zone"))
             elif grant.tool.name == "tools.suggest_connection":
@@ -1363,14 +1453,38 @@ class Governor:
                 data = await handler.call(grant.tool.name, dict(request.arguments))
                 result = ToolOutcome(cast("JsonValue", data))
             elif grant.tool.name in NAMES:
-                result = await notes(work, c, self.policy, request, source, self.secrets)
+                if c.bot == c.space and grant.tool.name in WRITES and enabled(rules, "after_tool"):
+                    # Do not keep an edit if the result rule would hide its receipt.
+                    pending_note = work.connection.transaction()
+                    await pending_note.start()
+                result = await notes(work, c, self.policy, request, source, self.secrets, row)
             elif grant.tool.name in knowledge.NAMES:
                 result = await knowledge.use(work, c, self.policy, request, source, self.secrets)
             else:
                 raise ValueError("Unsupported tool")
             outcome = await tool_rule(work, c, rules, grant.tool, result.result, after=True)
+            hidden_note = False
+            if pending_note:
+                hidden_note = bool(
+                    outcome
+                    and outcome.effect == "redact"
+                    and isinstance(result.result, dict)
+                    and "aboutYou" in result.result
+                    and (
+                        not isinstance(outcome.redacted_json, dict)
+                        or outcome.redacted_json.get("aboutYou") != result.result["aboutYou"]
+                    )
+                )
+                if outcome and (outcome.effect != "redact" or hidden_note):
+                    await pending_note.rollback()
+                else:
+                    await pending_note.commit()
             if outcome:
                 result = await self._rule_on_result(work, row["id"], outcome, result)
+                if hidden_note:
+                    result = ToolOutcome(
+                        {"error": "A rule hid the change. No note was changed."}, True
+                    )
             done = await self._complete(work, row["id"], request, result)
             if outcome and outcome.effect == "stop":
                 raise self._end(outcome)
@@ -1681,6 +1795,7 @@ class Governor:
                         result = ToolOutcome(held, result.is_error)
                 if taints:
                     await db.execute("UPDATE runs SET tainted=true WHERE id=$1", c.run)
+                    c.calls.read_outside = True
             if child:
                 await append(
                     work,
@@ -1762,6 +1877,13 @@ class Governor:
                 "outcome": "failed" if result.is_error else "completed",
                 "isError": result.is_error,
                 "preview": preview(result.result, self.secrets, request.tool_name),
+                **(
+                    {"aboutYou": result.result["aboutYou"]}
+                    if c.bot == c.space
+                    and isinstance(result.result, dict)
+                    and "aboutYou" in result.result
+                    else {}
+                ),
                 "durationMs": max(0, duration or 0),
             },
         )

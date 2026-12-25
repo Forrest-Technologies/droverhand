@@ -11,6 +11,7 @@ import type { ProjectHit } from './search'
 import type { SearchStore } from './useConversationSearch'
 
 type Props = {
+    spaceId: string
     start: () => void
     heading?: React.ReactNode
     preview?: string
@@ -38,7 +39,7 @@ export default function Inbox(props: Props) {
     return (
         <>
             {journal && (
-                <Runs key={role} {...{ request, show, bots, role }} close={() => showRuns(false)} />
+                <Runs spaceId={props.spaceId} key={role} {...{ request, show, bots, role }} close={() => showRuns(false)} />
             )}
             <MessageSearch
                 store={search}

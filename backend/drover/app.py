@@ -321,7 +321,7 @@ def create_app(
     app.include_router(export_routes(auth, pool))
     app.include_router(schedule_routes(auth, pool, policy, vault=vault))
     app.include_router(run_routes(auth, pool, stopping=stopping, max_streams=max_streams))
-    app.include_router(command_routes(auth, pool))
+    app.include_router(command_routes(auth, pool, policy))
     app.include_router(model_routes(auth, pool, vault, policy))
     app.include_router(catalog_routes(auth, pool, policy))
     app.include_router(preference_routes(auth, pool))

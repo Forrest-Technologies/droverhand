@@ -80,6 +80,7 @@ function shown(m: Message) {
         m.cards?.length ||
         m.handoffs?.length ||
         m.lookups?.length ||
+        m.chatNotes?.length ||
         m.connectOffers?.length ||
         m.proposals?.length ||
         m.text ||
@@ -1079,6 +1080,7 @@ export default function Chat({
         call?: string,
         approve?: boolean,
         approveFor15Minutes?: boolean,
+        always?: boolean,
     ) {
         if (sending) return
         dismissKeyboard()
@@ -1090,6 +1092,7 @@ export default function Chat({
                 run,
                 call,
                 approve,
+                ...(always ? { always } : {}),
                 ...(approveFor15Minutes ? { approveFor15Minutes } : {}),
             })
         } catch (e) {
@@ -1598,8 +1601,8 @@ export default function Chat({
     const onCheckUnconfirmed = useCallback(() => jump(), [jump])
 
     const onAnswerApproval = useCallback(
-        (call: string, approve: boolean, for15Minutes?: boolean) =>
-            void control('answer', call, approve, for15Minutes),
+        (call: string, approve: boolean, for15Minutes?: boolean, always?: boolean) =>
+            void control('answer', call, approve, for15Minutes, always),
         [control],
     )
 

@@ -12,6 +12,7 @@ from drover.data import DatabasePool
 from drover.http import Problem, import_too_long
 from drover.memory.contracts import (
     ChangeSharedNoteRequest,
+    ChatNotePreference,
     ImportProposalResponse,
     MemoryNoteResponse,
     SaveImportRequest,
@@ -45,8 +46,27 @@ def shared_memory_routes(
 
     @router.get("", response_model=SharedMemoryResponse)
     async def list_notes(request: Request, space_id: UUID) -> SharedMemoryResponse:
-        used, notes = await service.list_notes(await access(request, space_id))
-        return SharedMemoryResponse(notes=notes, used=used, limit=service.max_characters)
+        try:
+            return await service.list_notes(await access(request, space_id))
+        except MemoryProblem as error:
+            raise Problem(error.status, error.title) from error
+
+    @router.put("/chat-notes", status_code=204)
+    async def set_preference(
+        request: Request, space_id: UUID, body: ChatNotePreference
+    ) -> Response:
+        await service.set_preference(
+            await access(request, space_id), body.savesChatNotesWithoutAsking
+        )
+        return Response(status_code=204)
+
+    @router.post("/chat-notes/{call_id:uuid}/undo", status_code=204)
+    async def undo(request: Request, space_id: UUID, call_id: UUID) -> Response:
+        try:
+            await service.undo(await access(request, space_id), call_id)
+        except MemoryProblem as error:
+            raise Problem(error.status, error.title) from error
+        return Response(status_code=204)
 
     @router.post("/notes", response_model=MemoryNoteResponse, status_code=201)
     async def add_note(

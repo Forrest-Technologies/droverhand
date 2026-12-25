@@ -2,7 +2,7 @@ import type { StoredFile } from './client'
 export type Origin = { threadId: string; messageId: string }
 /** `given` says whether the note fits what a run is given. An answer to a write leaves it out. */
 export type Note = {
-    id: string; text: string; writtenBy: string; changedAt: string; origin?: Origin; given?: boolean
+    id: string; text: string; writtenBy: string; changedAt: string; origin?: Origin; given?: boolean; tainted?: boolean
 }
 export type Memory = { enabled: boolean; nearlyFull: boolean; notes: Note[]; allowance?: number }
 export type Exchange = Origin & {

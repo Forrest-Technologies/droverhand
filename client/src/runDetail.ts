@@ -141,11 +141,12 @@ export function callIdOf(args: Record<string, unknown>): string {
     return idOf(args.call, 'Choose a tool call first.')
 }
 
-type ToolDecision = { approved: boolean; reason?: string; approveFor15Minutes?: true }
+type ToolDecision = { approved: boolean; reason?: string; approveFor15Minutes?: true; always?: true }
 
 export function decisionOf(args: Record<string, unknown>): ToolDecision {
     if (typeof args.approve !== 'boolean') throw new RunDetailProblem('Approve or deny this call.')
     const decision: ToolDecision = { approved: args.approve }
+    if (args.approve && args.always === true) decision.always = true
     if (args.approve && args.approveFor15Minutes === true) decision.approveFor15Minutes = true
     if (typeof args.reason === 'string' && args.reason.trim()) decision.reason = args.reason
     return decision

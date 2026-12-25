@@ -12,7 +12,7 @@ Opened from the bot's records, at `/talk/{bot}/memory`. Two groups, one above th
 
 ### About you
 
-Notes the person writes once for all of their bots in the space. Under the heading: `Every bot of yours in this space is given these.` The plus is `Add a note about you`. Each note has a pencil and a bin.
+`You and your chats save these notes for every bot of yours in this space.` The plus is `Add a note about you`. Each note has a pencil and a bin.
 
 | State | Shows |
 | --- | --- |
@@ -23,7 +23,9 @@ Notes the person writes once for all of their bots in the space. Under the headi
 | Memory off for this bot | `Memory is off for {bot}, so it is not given these.` |
 | Every memory tool off for this bot | `Every memory tool is off for {bot}, so it is given no notes.` |
 
-`About you` in Settings opens the same notes without a bot.
+`About you` in Settings opens the same notes without a bot. A chat's note says where it came from, offers `Show in chat` while the source exists and says when the chat read outside text. The switch `Save notes from my chats without asking` changes this person's choice for this space.
+
+A personal chat shows what it saved, changed or removed and offers `Undo`. The server keeps the previous note and the expected revision with the tool call. A later edit wins. After a chat reads outside text, the person sees the proposed note and any text it replaces. They can save or decline once, or choose `Always allow`. Removing a note offers `Remove` and `Keep it` instead.
 
 ### Your notes with {bot}
 

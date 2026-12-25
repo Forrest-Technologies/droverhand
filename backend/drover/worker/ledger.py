@@ -46,6 +46,8 @@ class CallLog:
     asked: list[dict[str, object]] = field(default_factory=list)
     # Model call ids requested, and completed, by this execution (TryMarkRequested/Completed).
     requested: set[str] = field(default_factory=set)
+    # A sibling tool read outside text while a batch's approvals were being prepared.
+    read_outside: bool = False
     completed: set[str] = field(default_factory=set)
     # Calls an earlier execution started and a stop cut off, whose tool may run again: their
     # tool_calls ids, for the governor to run again before the model's turn

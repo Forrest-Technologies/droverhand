@@ -2442,6 +2442,17 @@
         ],
         "type": "object"
       },
+      "ChatNotePreference": {
+        "properties": {
+          "savesChatNotesWithoutAsking": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "savesChatNotesWithoutAsking"
+        ],
+        "type": "object"
+      },
       "CheckGitTokenRequest": {
         "description": "Input only: a personal access token to check at a host, by string GitHostSummary.Kind. The server keeps it in\nmemory for a short choice and then in the secret vault with the account connected from it. Never part of a response.",
         "properties": {
@@ -11601,9 +11612,12 @@
           },
           "notes": {
             "items": {
-              "$ref": "#/components/schemas/MemoryNoteResponse"
+              "$ref": "#/components/schemas/SharedNote"
             },
             "type": "array"
+          },
+          "savesChatNotesWithoutAsking": {
+            "type": "boolean"
           },
           "used": {
             "format": "int32",
@@ -11613,7 +11627,49 @@
         "required": [
           "notes",
           "used",
-          "limit"
+          "limit",
+          "savesChatNotesWithoutAsking"
+        ],
+        "type": "object"
+      },
+      "SharedNote": {
+        "description": "One note. string MemoryNoteResponse.WrittenBy is \"bot\" or \"person\". DateTimeOffset MemoryNoteResponse.ChangedAt is when it was written or last\nchanged. MemoryNoteOrigin? MemoryNoteResponse.Origin is the message a bot wrote it from, when the person can still open that conversation.",
+        "properties": {
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "origin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemoryNoteOrigin"
+              }
+            ]
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "writtenBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "writtenBy",
+          "changedAt",
+          "origin",
+          "tainted"
         ],
         "type": "object"
       },
@@ -13220,6 +13276,10 @@
       "ToolDecisionRequest": {
         "description": "A person's answer to a tool call that waits for approval. The reason is told to the bot when it is denied.",
         "properties": {
+          "always": {
+            "description": "Allow future note writes in your own chats in this space. Requires approval of a pending personal note.",
+            "type": "boolean"
+          },
           "approveFor15Minutes": {
             "description": "For eligible private screen requests only. Reuse this action on this computer within the same run for up to 15 minutes.",
             "type": "boolean"
@@ -21505,6 +21565,79 @@
           },
           "404": {
             "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory/chat-notes": {
+      "put": {
+        "operationId": "SetChatNotePreference",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatNotePreference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory/chat-notes/{callId}/undo": {
+      "post": {
+        "operationId": "UndoChatNote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "callId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "The note has changed since."
           }
         },
         "tags": [

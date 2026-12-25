@@ -63,7 +63,7 @@ export function useNotes<T extends { notes: Note[] }>(source: NoteSource<T>, tou
     const ready = !!text && text !== draft?.note?.text.trim()
 
     return {
-        data, failed, problem, busy, draft, removed, ready, load,
+        data, failed, problem, busy, draft, removed, ready, load, run,
         compose(note: Note | null) {
             report('')
             draw({ note, text: note?.text ?? '' })

@@ -8,6 +8,10 @@ from drover.websearch.tool import configured, ensure_search_tool
 
 CHAT_TOOLS = frozenset(
     {
+        "memory.list",
+        "memory.save",
+        "memory.change",
+        "memory.forget",
         "time.now",
         "web.search",
         "web.fetch",

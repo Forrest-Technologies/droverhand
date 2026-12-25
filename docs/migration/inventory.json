@@ -3587,6 +3587,8 @@
         "ChangeSharedNote",
         "RemoveSharedNote",
         "ProposeImportedNotes",
+        "SetChatNotePreference",
+        "UndoChatNote",
         "SaveImportedNotes"
       ],
       "actions": [
@@ -3602,6 +3604,7 @@
       "sources": [
         "client/src/BotRecords.tsx",
         "client/src/AboutYou.tsx",
+        "client/src/ChatNoteLine.tsx",
         "client/src/ImportNotes.tsx",
         "client/src/MemoryPanel.tsx",
         "client/src/NoteRow.tsx",

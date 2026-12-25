@@ -12,6 +12,7 @@ from drover.connectors import consent
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.ids import uuid7
+from drover.policy import DEFAULT, Policy
 from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import PERSONAL_TOOLS, Runs
 from drover.runs.screen import HANDOVERS, SECRET_REQUESTS, release_screen
@@ -19,16 +20,18 @@ from drover.runs.signals import notify_decision, signal_users
 from drover.spaces import lock_membership
 from drover.threads.service import HANDOFF_READ_ONLY, Threads
 from drover.worker.cancellation import request_cancel
+from drover.worker.notes import WRITES, approve_other_notes
 from drover.worker.tools import ENABLED
 
 
 class Decision(BaseModel):
     approved: StrictBool
+    always: StrictBool = False
     approveFor15Minutes: StrictBool = False
     reason: str | None = None
 
 
-def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+def command_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DEFAULT) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     def shown(found: RunSummary | None) -> RunSummary:
@@ -44,7 +47,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         user = identity.user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
-            role = await lock_membership(work, space_id, user)
+            role = await lock_membership(work, space_id, user, updating=True)
             run = await db.fetchrow(
                 """SELECT r.*,child.id AS acting_run,child.bot_id AS acting_bot,
                           child.principal_user_id AS acting_user
@@ -53,6 +56,14 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                    WHERE c.id=$1 FOR UPDATE OF r""",
                 call_id,
             )
+            if body.always and not (
+                body.approved
+                and run
+                and run["acting_bot"] == space_id
+                and run["acting_run"] == run["id"]
+                and run["acting_user"] == user
+            ):
+                raise Problem(409, "Only you can allow notes in your own chats.")
             if not run:
                 raise Problem(404)
             # Serialize with subtree cancellation before locking the approval.
@@ -75,6 +86,8 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             source = await db.fetchval("SELECT source_kind FROM tools WHERE id=$1", call["tool_id"])
             # Either name a row may hold for a built-in (.NET writes the model's).
             name = catalog_name(call["tool_name"])
+            if body.always and (source != "builtin" or name not in WRITES):
+                raise Problem(409, "Only you can allow notes in your own chats.")
             secret = name in SECRET_REQUESTS
             if (
                 name in PERSONAL_TOOLS or source in {"mcp", "openapi"} or name.startswith("local.")
@@ -87,7 +100,16 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                     409,
                     "This call asks a person to take over the screen. Answer it with done or could not.",
                 )
-            if not secret and source not in {"mcp", "openapi"} and name not in ENABLED:
+            if (
+                not secret
+                and source not in {"mcp", "openapi"}
+                and name not in ENABLED
+                and not (
+                    run["acting_bot"] == space_id
+                    and source == "builtin"
+                    and name in {"web.search", "web.fetch", "web_search", "web_fetch"}
+                )
+            ):
                 raise Problem(409, "This call needs its own decision handler.")
             timed_computer = None
             if body.approveFor15Minutes and not (
@@ -105,6 +127,18 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             ):
                 raise Problem(409, "This action needs individual approval.")
             decided = [call_id]
+            if body.always:
+                await db.execute(
+                    """UPDATE memberships SET saves_chat_notes_without_asking=true
+                       WHERE space_id=$1 AND user_id=$2""",
+                    space_id,
+                    user,
+                )
+                # Other notes in this turn share consent. An explicit Ask rule
+                # still needs its own answer, as it will on the next turn.
+                decided.extend(
+                    await approve_other_notes(work, policy, run["id"], space_id, user, call_id)
+                )
             if source == "builtin" and consent.scope_of(name):
                 recorded = await consent.record(work, run, call, user, body.approved)
                 if body.approved and not recorded:
