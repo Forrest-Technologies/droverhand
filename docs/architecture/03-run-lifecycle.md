@@ -527,6 +527,14 @@ The runtime marks summaries, project files, notes, plans and recalled facts as r
 
 When the model’s context size is unknown the first request goes through unchanged. A compatible provider’s context-length refusal allows one shorter retry before any output has been delivered. An oversized request that cannot fit reports `context_too_long`.
 
+## Personal chat titles
+
+A personal chat starts with the first 80 characters of the opening message as its title. After the first successful root run, the worker uses the existing summary follow-up to name it. The reply is durable and the run has released its lease before this work begins. A failed first run leaves the attempt available. A conditional update of `threads.title_attempted` claims it once across workers, even if the call fails or the worker stops. Side chats with a bot keep their original title.
+
+The worker checks membership and ownership and reads the first message and the successful reply. Clearing the context or switching away from the connection or model that answered before the follow-up prevents the title call. It sends up to 2,000 characters of each as quoted JSON, without tools, on the chat's selected model and connection at the lowest advertised effort. No transaction spans the call. The server removes secrets, control characters, reasoning, quotation marks around words and trailing periods and keeps at most 80 characters. It accounts for the call under Your chats even if the title is discarded.
+
+A new transaction checks the original title, model, membership and source messages again. A rename or deletion wins. Only a successful update emits `thread.changed` for the owner. This leaves activity times and the ordering of the list alone. An empty result, timeout or failure leaves the fallback in place without a user notification. A local model that handles one call at a time may briefly queue the next reply behind this call.
+
 ## Conversation summaries
 
 A summary can also become due by estimated size, including lengthy tool results. The size is the bot's start point: its token count when it gave one, otherwise its share (default 50%) of its model's available input, which is its context less the room kept for the answer. Summarization is each new bot's default. Large summaries use successive bounded requests under one deadline. Each successful pass records its usage and conditionally advances the stored summary before the next call.

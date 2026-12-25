@@ -617,13 +617,13 @@
       "rule": "AllowConversationSummaries",
       "setting": "true",
       "isEnforced": true,
-      "enforcedBy": "ConversationSummarizer, after each run on a main thread"
+      "enforcedBy": "ConversationSummarizer, for main thread summaries and personal chat titles"
     },
     {
       "rule": "MaxConversationSummarySeconds",
       "setting": "60",
       "isEnforced": true,
-      "enforcedBy": "ConversationSummarizer, on every summary's model call"
+      "enforcedBy": "ConversationSummarizer, on every summary and personal chat title call"
     },
     {
       "rule": "AllowJudgedRules",

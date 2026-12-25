@@ -17,7 +17,7 @@ import {
 } from 'react-native'
 import { desktopLayout, desktopTheme, settingsLayout } from './desktop'
 import { useWorkspaceZoom } from './deviceSettings'
-import { changes } from './signals'
+import { changes, inboxTitle, mergeThreadTitle, sidebarTitles } from './signals'
 import {
     fileSharing,
     nextSubscription,
@@ -644,6 +644,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const serial = React.useRef(0)
     const [change, setChange] = useState(() => changes([]))
     const readNumber = React.useRef(0)
+    const latestInbox = React.useRef<{ number: number; list: Thread[] } | undefined>(undefined)
     const [operation, describe] = useState('')
     function work<T>(task: () => Promise<T>, accept: (result: T) => void, linked = false, label = '') {
         describe(label)
@@ -713,11 +714,18 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
         if (next === 'Chats') {
             const target: Screen = incoming?.tab === 'Chats' ? incoming : { tab: 'Chats' }
+            const started = readNumber.current
             work(() => linkedChat(target, request), result => {
                 setBots(result.crew)
-                setRecent(result.list)
+                // A signal can finish refreshing the inbox while the roster or
+                // bookmark is still loading. Keep the newer titles in both views.
+                const fresh = latestInbox.current
+                const newer = fresh && fresh.number > started ? fresh.list : undefined
+                const list = newer ? sidebarTitles(result.list, newer) : result.list
+                setRecent(list)
                 if (result.unavailable) return setUnavailable('This chat isn’t available in this space.')
-                const { list, thread, bot } = result
+                const { bot } = result
+                const thread = newer ? inboxTitle(result.thread, newer) : result.thread
                 const tapped = list.find(item => item.notificationTarget)
                 if (target.create && !target.records) startChat(true)
                 else if (target.records && bot) {
@@ -827,7 +835,13 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         const revision = serial.current
         request<Thread[]>('inbox')
             .then((list) => {
-                if (number !== readNumber.current || revision !== serial.current) return
+                if (number !== readNumber.current) return
+                latestInbox.current = { number, list }
+                setThread(open => inboxTitle(open, list))
+                if (revision !== serial.current) {
+                    setRecent(rows => sidebarTitles(rows, list))
+                    return
+                }
                 setRecent(list)
                 const news = alerts ? alertsFor(unalerted.current, recent, list, thread?.id) : []
                 unalerted.current = []
@@ -912,9 +926,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     }
     function open(b: Bot) {
         if (b.status === 'paused') {
+            const started = readNumber.current
             work<Thread[]>(
                 () => request('inbox'),
-                (list) => {
+                (rows) => {
+                    const fresh = latestInbox.current
+                    const list = fresh && fresh.number > started ? sidebarTitles(rows, fresh.list) : rows
                     setRecent(list)
                     const main = list.find((t) => t.botId === b.id && t.isMain)
                     if (main) show(main)
@@ -1151,9 +1168,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             current={tab === 'Chats' ? thread : undefined}
         />
     )
-    function updated(t: Thread) {
-        setThread(t)
-        setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
+    const inboxVersion = () => readNumber.current
+    function updated(t: Thread, started?: number) {
+        const latest = latestInbox.current
+        setThread(open => open?.id === t.id ? mergeThreadTitle(t, started, latest, open) : open)
+        setRecent(rows => {
+            const index = rows.findIndex(row => row.id === t.id)
+            if (index < 0) return [mergeThreadTitle(t, started, latest), ...rows]
+            const next = rows.slice()
+            next[index] = mergeThreadTitle(t, started, latest, rows[index])
+            return next
+        })
     }
     function visitTab(t: Tab) {
         // A guard may defer this action until its own buttons go away.
@@ -1582,9 +1607,15 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         connect={canManage ? () => load('Connections') : undefined}
                                         initialSend={initialSend}
                                         started={(made, initial) => {
-                                            show(made, undefined, true)
+                                            const named = mergeThreadTitle(
+                                                made,
+                                                undefined,
+                                                latestInbox.current,
+                                                recent.find(row => row.id === made.id),
+                                            )
+                                            show(named, undefined, true)
                                             setInitialSend(initial)
-                                            updated(made)
+                                            updated(named)
                                         }}
                                         starter={starter?.thread === thread.id ? starter : undefined}
                                         delivery={shared.delivery}
@@ -1598,7 +1629,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         places={places}
                                         scope={person.account + space.id}
                                         key={thread.id + (focus || '')}
-                                        {...{ thread, bot, bots, setBots, request, focus, updated, shortcuts, wanted }}
+                                        {...{ thread, bot, bots, setBots, request, focus, updated, inboxVersion, shortcuts, wanted }}
                                         took={() => want(undefined)}
                                         manage={canManage}
                                         memory={bot && (canManage ? { title: 'Memory settings for ' + bot.name, open: () => {

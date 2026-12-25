@@ -151,7 +151,8 @@ type Props = {
     request: Request
     back: () => void
     botMenu: React.ReactNode
-    updated: (t: Thread) => void
+    updated: (t: Thread, started?: number) => void
+    inboxVersion?: () => number
     spaceId: string
     openWaiting: () => void
     openBot: (bot: Bot) => void
@@ -191,6 +192,7 @@ export default function Chat({
     back,
     botMenu,
     updated,
+    inboxVersion,
     openSkill,
     openBot,
     openWaiting,
@@ -666,6 +668,7 @@ export default function Chat({
                     ? refreshCursor(messages, pageSize, below)
                     : { from: bookmark.current?.first }
             let page: History
+            const started = inboxVersion?.()
             try {
                 page = await request<History>('history', { thread: id, around, ...at })
             } catch (e) {
@@ -734,7 +737,7 @@ export default function Chat({
                 latest()
             }
             seen.current = false
-            updated(page.summary)
+            updated(page.summary, started)
             if (holds && match && !rows.some((row) => row.id === match)) setMatch(undefined)
             if (mode === 'extend') find.more()
             setMessages((heldRows) => (holds ? joinPage(heldRows, page.messages, at.before) : page.messages))
@@ -1897,7 +1900,7 @@ export default function Chat({
             {options && (
                 <Options
                     locked={!!run || messages.some((m) => m.pending) || !ready}
-                    {...{ thread, request, updated }}
+                    {...{ thread, request, updated, inboxVersion }}
                     bot={name}
                     close={() => setOptions(false)}
                     changed={setModel}

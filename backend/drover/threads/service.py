@@ -19,7 +19,7 @@ from drover.runs.signals import USER_CHANNEL, signal_users, user_signal_payload
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
 from drover.threads.host import CHAT_TOOLS, chat_host
-from drover.threads.parts import Quote, Reference, assemble
+from drover.threads.parts import Quote, Reference, assemble, direct_text
 from drover.timestamps import format_offset
 
 HANDOFF_READ_ONLY = (
@@ -889,11 +889,13 @@ class Threads:
                             400, "The bot cannot open this attachment in this conversation."
                         ) from exc
                 run = active["id"] if active else await self.queue(work, row, message)
+                # Naming a personal chat later compares the resolved names in the message.
+                title = direct_text(parts) if refs and row["bot_id"] == self.space else text.strip()
                 await db.execute(
                     _POSTED,
                     thread,
                     bool(active),
-                    text.strip()[:80],
+                    title[:80],
                     self.space,
                     self.user,
                     row["bot_id"],

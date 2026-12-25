@@ -281,6 +281,23 @@ async def test_passes_the_model_provider_suite(adapter: str, scenario: str) -> N
     await run(scenario, _rig(chosen), chosen.claims)
 
 
+@pytest.mark.parametrize(
+    ("adapter", "model", "levels"),
+    [
+        ("anthropic", "claude-test-model", ("low", "medium", "high", "xhigh", "max")),
+        ("anthropic", "claude-small-test-model", None),
+        ("venice", "qwen-3-8-27b", ("none", "low", "medium", "xhigh")),
+        ("gemini", "gemini-test-thinker", None),
+    ],
+)
+async def test_discovery_retains_advertised_efforts(
+    adapter: str, model: str, levels: tuple[str, ...] | None
+) -> None:
+    async with _rig(ADAPTERS[adapter])(Scenario.LIST_MODELS) as subject:
+        listed = await subject.create().list_models()
+    assert next(m.reasoning_efforts for m in listed if m.model_id == model) == levels
+
+
 def test_every_adapter_is_asked_exactly_the_scenarios_it_claims() -> None:
     """What each adapter claims decides what it is asked, and nothing else does."""
     asked = {
