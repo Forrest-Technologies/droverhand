@@ -667,6 +667,7 @@ async def test_the_cost_appears_once_in_usage_and_in_the_owning_space_only(
 
     async with world.api(world.owner) as client:
         mine = await _usage(client, world.space)
+        initiative = await client.get(f"/api/spaces/{world.space}/me/initiative")
     async with world.api(world.other) as client:
         member = await _usage(client, world.space)
         elsewhere = await _usage(client, world.other_space)
@@ -675,6 +676,11 @@ async def test_the_cost_appears_once_in_usage_and_in_the_owning_space_only(
     assert mine["crew"] == []
     assert Decimal(str(mine["memory"]["cost"])) == Decimal("0.004")
     assert (mine["memory"]["inputTokens"], mine["memory"]["outputTokens"]) == (1000, 200)
+    # The space pays for the relay. The owner's daily initiative limit is untouched.
+    assert initiative.status_code == 200, initiative.text
+    spend = initiative.json()["spend"]
+    assert Decimal(str(spend["cost"])) == 0
+    assert (spend["inputTokens"], spend["outputTokens"]) == (0, 0)
     # A member sees their own runs, and this was nobody's.
     assert (member["memory"], elsewhere["memory"]) == (None, None)
     (row,) = await world.database.fetch("SELECT * FROM usage_records")
