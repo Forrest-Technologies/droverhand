@@ -259,6 +259,28 @@ The engine's conversation deletion and member removal hooks ask Honcho to forget
 
 The default Drover recall and write budgets are five seconds each. The individual HTTP requests also have a separate timeout (`Drover:Memory:Honcho:RequestTimeoutSeconds`, default 10 seconds) and JSON response limit (`Drover:Memory:Honcho:MaxResponseBytes`, default 1 MiB). A provider failure leaves the bot able to reply. After Honcho times out or cannot be reached, bots answer without it for 30 seconds before it is asked again, so an outage does not slow every message.
 
+### Memory models
+
+A memory service that you run beside DroverHand needs a chat model and an embedding model. It does not get a provider key. It calls a private address on the DroverHand server, and the server calls the model you chose with the connection's own key. Honcho, above, uses the models configured on its own instance and does not use this address.
+
+1. Sign in with the account you made at first setup. On a server that is older than this feature, it is the oldest account.
+2. In a space you own or administer, add a connection with an API key, if there is none.
+3. Open **Settings**, then **Memory models**, and choose a chat model and an embedding model. No one else sees this row.
+
+**What leaves your server.** Text of private conversations from every space on this server goes to the provider of the models you choose. Choose a provider you trust with that, or a model on your own computer ([local model servers](#local-model-servers)).
+
+**What it costs.** The provider bills for every call. The spend is in **Usage** as memory, in the space that owns the connection.
+
+Another embedding model means that the memory service builds what it recalls again. DroverHand asks you to confirm that.
+
+| Server environment variable | Default | What it does |
+| --- | --- | --- |
+| `Drover__Memory__Relay__Port` | Off; `8082` in Docker Compose | The port of the private address. It must differ from the public port. |
+| `Drover__Memory__Relay__SecretFile` | Made at first start in Docker Compose | A file with the secret a memory service sends as `Authorization: Bearer <secret>`. |
+| `Drover__Memory__Relay__Secret` | None | The secret itself, at least 32 characters, where a file is not possible. |
+
+In Docker Compose the address is `http://drover:8082/v1`, and the secret is on the `drover-memory-relay` volume. Compose does not publish the port. Never add it to `ports` or to a reverse proxy: whoever has the address and the secret can spend on your connection. The secret opens nothing else. To replace it, stop the server, remove that volume and start again.
+
 ## Search by meaning
 
 A bot can find what it was told in other words: "the invoice layout we agreed on" finds a message that says "put the logo at the top". It searches its past conversations with the person who asks, its notes about them, and the pages of its knowledge bases. It is off until you choose a model for it.

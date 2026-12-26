@@ -25,7 +25,7 @@ const settings = {
     about: 'about', password: 'change-password', appearance: 'appearance', device: 'chat', notifications: 'notifications',
     Status: 'status', 'Fallback models': 'fallback-models', usage: 'usage', voiceOptions: 'voice',
     instructions: 'instructions', rules: 'rules', approvals: 'approvals', routines: 'routines',
-    defaults: 'bot-defaults', replyStyle: 'reply-style', aboutYou: 'about-you',
+    defaults: 'bot-defaults', replyStyle: 'reply-style', aboutYou: 'about-you', memoryModels: 'memory-models',
 } as const
 export type Setting = keyof typeof settings
 export type RecordsTab = 'Chats' | 'Files' | 'Memory'

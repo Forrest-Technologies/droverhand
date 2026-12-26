@@ -59,6 +59,8 @@ export function readMemory(value: unknown): Memory {
         notes: record.notes.map(readNote),
     }
     if (typeof record.allowanceCharacters === 'number') memory.allowance = record.allowanceCharacters
+    // An older server does not say, and then the choice is not offered.
+    if (typeof record.keptPrivate === 'boolean') memory.keptPrivate = record.keptPrivate
     return memory
 }
 

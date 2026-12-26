@@ -66,8 +66,12 @@ async def test_durable_send(
         thread = left.json()["id"]
         assert thread == right.json()["id"]
         path = f"{prefix}/threads/{thread}"
-        first = await client.post(path + "/messages", json={"text": "Hello"})
+        first = await client.post(
+            path + "/messages", json={"text": "Hello"}, headers={"time-zone": "Asia/Tokyo"}
+        )
         assert first.status_code == 202
+        zone = "SELECT quiet_hours->>'time_zone' FROM person_initiative"
+        assert await database.fetchval(zone) == "Asia/Tokyo"
         run = first.json()["run"]
         assert run["status"] == "queued" and run["lastEventSeq"] == 1
         assert (await client.get(first.headers["location"])).json() == run
@@ -76,8 +80,8 @@ async def test_durable_send(
             assert threads.status_code == 200 and threads.json()[0]["id"] == thread
         message_id = UUID(first.json()["message"]["id"])
         enrolled = await database.fetchrow(
-            """SELECT level, next_check_at, updated_at FROM bot_initiative
-               WHERE space_id=$1 AND bot_id=$2 AND audience_user_id=$3""",
+            """SELECT level, next_check_at, updated_at FROM person_initiative
+               WHERE space_id=$1 AND lead_bot_id=$2 AND audience_user_id=$3""",
             space,
             bot,
             account.user_id,
@@ -104,7 +108,9 @@ async def test_durable_send(
             result = await client.post(outreach + "/dismiss", json={"stopReminding": True})
             assert result.json()["state"] == "dismissed"
         assert (
-            await database.fetchval("SELECT muted_topics FROM bot_initiative WHERE bot_id=$1", bot)
+            await database.fetchval(
+                "SELECT muted_topics FROM person_initiative WHERE lead_bot_id=$1", bot
+            )
             == '["Coffee break"]'
         )
         assert (await client.get(path + "/messages")).json()[0]["outreach"] == result.json()
@@ -533,7 +539,7 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
         read = ToolCallRequest(str(claim.run), "read", offers["plan_read"], "plan_read", {}, False)
         state = (await guard.invoke(read)).result
         assert isinstance(state, dict) and state["characters_used"] == len("Prepare report")
-        plan_state = await database.fetchval("SELECT content->'goals'->0->>'id' FROM bot_plans")
+        plan_state = await database.fetchval("SELECT content->'goals'->0->>'id' FROM person_plans")
         remove = replace(
             add,
             call_id="remove",
@@ -700,7 +706,7 @@ async def test_a_post_signals_its_author_once_and_only_when_it_is_kept(
     async def kept() -> list[int]:
         return [
             await database.fetchval(f"SELECT count(*) FROM {table}")  # noqa: S608 - fixed names
-            for table in ("messages", "runs", "bot_initiative", "message_send_keys")
+            for table in ("messages", "runs", "person_initiative", "message_send_keys")
         ]
 
     def signal(run: UUID) -> tuple[str, str]:
@@ -757,16 +763,16 @@ async def test_first_turn_respects_initiative_policy_bot_and_existing_choice(
     await start(Policy.resolve(overrides={"AllowInitiative": "false"}))
     await database.execute("UPDATE bots SET initiative_allowed=false WHERE id=$1", seed.bot)
     await start()
-    assert not await database.fetchval("SELECT true FROM bot_initiative")
+    assert not await database.fetchval("SELECT true FROM person_initiative")
     await database.execute("UPDATE bots SET initiative_allowed=true WHERE id=$1", seed.bot)
     await start(Policy.resolve(overrides={"InitiativeCheckMinutes": "40"}))
     assert await database.fetchval(
-        "SELECT next_check_at=updated_at+interval '40 minutes' FROM bot_initiative"
+        "SELECT next_check_at=updated_at+interval '40 minutes' FROM person_initiative"
     )
-    await database.execute("UPDATE bot_initiative SET level='off',next_check_at=NULL")
+    await database.execute("UPDATE person_initiative SET level='off',next_check_at=NULL")
     await start()
     assert await database.fetchval(
-        "SELECT level='off' AND next_check_at IS NULL FROM bot_initiative"
+        "SELECT level='off' AND next_check_at IS NULL FROM person_initiative"
     )
 
 
@@ -781,7 +787,7 @@ async def test_first_posts_at_the_same_time_wait_for_one_enrolment_and_are_all_k
         enrolling = other.transaction()
         await enrolling.start()
         await other.execute(
-            "INSERT INTO bot_initiative(space_id,bot_id,audience_user_id) VALUES($1,$2,$3)",
+            "INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id) VALUES($1,$2,$3)",
             seed.space,
             seed.bot,
             seed.owner,
@@ -791,7 +797,7 @@ async def test_first_posts_at_the_same_time_wait_for_one_enrolment_and_are_all_k
         async def both_wait() -> bool:
             waiting = await database.fetchval(
                 """SELECT count(*) FROM pg_stat_clear_snapshot(),pg_stat_activity
-                   WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%bot_initiative%'""",
+                   WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%person_initiative%'""",
                 holder,
             )
             return bool(waiting == 2)
@@ -803,7 +809,7 @@ async def test_first_posts_at_the_same_time_wait_for_one_enrolment_and_are_all_k
             answers = await asyncio.gather(*posts)
     finally:
         await other.close()
-    assert await database.fetchval("SELECT count(*) FROM bot_initiative") == 1
+    assert await database.fetchval("SELECT count(*) FROM person_initiative") == 1
     assert {run for run, _ in answers} == {
         row["id"] for row in await database.fetch("SELECT id FROM runs WHERE status='queued'")
     }

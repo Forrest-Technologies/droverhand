@@ -14,6 +14,7 @@ from drover.schedules.contracts import (
     BotScheduleBody,
     BotScheduleResponse,
     PauseInitiativeRequest,
+    PersonInitiativeResponse,
     RoutineCallAuth,
     RoutineCallPreset,
     RoutineDeliveryPage,
@@ -23,8 +24,10 @@ from drover.schedules.contracts import (
     ScheduleCheckResponse,
     SchedulePage,
     ScheduleRunOnceResponse,
+    SetInitiativeLeadRequest,
     SpaceRoutineCallLimitBody,
     UpdateInitiativeRequest,
+    WatchSourceRequest,
 )
 from drover.schedules.service import Access, Initiative, ScheduleProblem, Schedules
 from drover.vault import Vault
@@ -396,6 +399,64 @@ def schedule_routes(
             )
         except ScheduleProblem as error:
             raise translate(error) from error
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.get(
+        "/api/spaces/{space_id:uuid}/me/initiative", response_model=PersonInitiativeResponse
+    )
+    async def get_person_initiative(
+        request: Request, space_id: UUID, zone: str = "UTC"
+    ) -> PersonInitiativeResponse:
+        return await initiative.get_person(await access(request, space_id), zone)
+
+    @router.put(
+        "/api/spaces/{space_id:uuid}/me/initiative", response_model=PersonInitiativeResponse
+    )
+    async def set_person_initiative(
+        request: Request, space_id: UUID, body: UpdateInitiativeRequest
+    ) -> PersonInitiativeResponse:
+        try:
+            return await initiative.set_person(await access(request, space_id), body)
+        except ScheduleProblem as error:
+            raise translate(error) from error
+
+    @router.put(
+        "/api/spaces/{space_id:uuid}/me/initiative/pause", response_model=PersonInitiativeResponse
+    )
+    async def pause_person_initiative(
+        request: Request, space_id: UUID, body: PauseInitiativeRequest
+    ) -> PersonInitiativeResponse:
+        try:
+            return await initiative.pause_person(
+                await access(request, space_id), body.paused, body.timeZone
+            )
+        except ScheduleProblem as error:
+            raise translate(error) from error
+
+    @router.put(
+        "/api/spaces/{space_id:uuid}/me/initiative/lead", response_model=PersonInitiativeResponse
+    )
+    async def set_initiative_lead(
+        request: Request, space_id: UUID, body: SetInitiativeLeadRequest
+    ) -> PersonInitiativeResponse:
+        try:
+            found = await initiative.lead(await access(request, space_id), body)
+        except ScheduleProblem as error:
+            raise translate(error) from error
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.put(
+        "/api/spaces/{space_id:uuid}/me/initiative/watched/{kind}",
+        response_model=PersonInitiativeResponse,
+    )
+    async def watch_source(
+        request: Request, space_id: UUID, kind: str, body: WatchSourceRequest
+    ) -> PersonInitiativeResponse:
+        found = await initiative.watch(await access(request, space_id), kind, body)
         if found is None:
             raise Problem(404)
         return found

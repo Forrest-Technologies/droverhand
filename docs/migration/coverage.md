@@ -6,15 +6,15 @@
 
 | State | .NET | Wave 4 | develop |
 | --- | --- | --- | --- |
-| Implemented | 113 | 52 | 77 |
+| Implemented | 113 | 52 | 78 |
 | Partial | 5 | 18 | 29 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 11 | 60 | 24 |
+| Missing | 11 | 61 | 24 |
 | Retired | 0 | 4 | 4 |
-| Not applicable | 6 | 0 | 0 |
+| Not applicable | 7 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
 
-137 capabilities. They differ in size, so do not read these counts as a percentage of the work.
+138 capabilities. They differ in size, so do not read these counts as a percentage of the work.
 Wave 4 is the historical React preview. develop is the current baseline.
 
 ## What develop changes since Wave 4
@@ -45,6 +45,7 @@ Wave 4 is the historical React preview. develop is the current baseline.
 | [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Implemented |
 | [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Missing | Implemented |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Missing | Implemented |
+| [Memory models for the whole server](capabilities.md#modelsmemory-models) | Missing | Implemented |
 | [Phone provider and cellular voice settings](capabilities.md#toolsphone) | Missing | Implemented |
 | [Import, connect and remove extensions](capabilities.md#toolsextensions) | Missing | Implemented |
 | [Themes added by an extension](capabilities.md#accountextension-themes) | Missing | Partial |
@@ -95,7 +96,7 @@ These are new work, not regressions.
 | --- | --- |
 | None | 12 |
 | Offline tests | 39 |
-| Sample in an app | 62 |
+| Sample in an app | 63 |
 | Running server | 24 |
 | Physical device | 0 |
 | Real service | 0 |
@@ -104,8 +105,8 @@ These are new work, not regressions.
 
 | Source | Entries | Mapped |
 | --- | --- | --- |
-| [v1 operations](../../contracts/openapi/v1.json) | 373 | 373 |
-| [Client actions](../../client/src/actions.ts) | 349 | 349 |
+| [v1 operations](../../contracts/openapi/v1.json) | 386 | 386 |
+| [Client actions](../../client/src/actions.ts) | 355 | 355 |
 | [Bot settings](../../client/bot-editor-inventory.json) | 77 | 77 |
 | Old routes | 35 | 35 |
 
@@ -117,7 +118,7 @@ These are new work, not regressions.
 
 ## Gaps with no tracking issue
 
-56 of 82 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
+56 of 83 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
 
 | Capability | Related issues | Work package |
 | --- | --- | --- |
@@ -320,3 +321,4 @@ Read from GitHub on 2026-12-24. GitHub has the current state.
 | [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | feat(computers): replace or port Android Companion (Drover.Companion) after .NET retirement | Open | Tracks |
 | [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996) | apps: a native Windows app for x64 and ARM64 with desktop control built in | Open | Tracks |
 | [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013) | apps: a native Linux app for x64 and ARM64 with desktop control built in | Open | Tracks |
+| [#2098](https://github.com/Forrest-Technologies/droverhand/issues/2098) | models: a memory service reaches models through DroverHand, so keys stay in the vault | Open | Tracks |

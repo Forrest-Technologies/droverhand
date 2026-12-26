@@ -6,7 +6,7 @@ Each package can go to one person. To take one, assign yourself on its issue. Wh
 
 | Package | Start after | Gaps | Gaps with no tracking issue |
 | --- | --- | --- | --- |
-| [Model, decision model and voice connections](#models-admin) | Nothing | 4 | 4 of 4 |
+| [Model, decision model and voice connections](#models-admin) | Nothing | 5 | 4 of 5 |
 | [Accounts and server choice](#accounts) | Nothing | 3 | 3 of 3 |
 | [Tool, phone and extension connections](#tools-admin) | Nothing | 3 | 3 of 3 |
 | [Git connections](#git) | Nothing | 1 | 1 of 1 |
@@ -43,6 +43,7 @@ Almost every package that adds a screen registers actions in `client/src/actions
 - [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Searchable presets and personal sign-in are on develop. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
 - [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): implemented. Verify favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
 - [Decision model and fast computer use](capabilities.md#modelsdecision-model): implemented. Settings are under Connections. Verify with a live provider and paired computer.
+- [Memory models for the whole server](capabilities.md#modelsmemory-models): implemented. Verify with a running memory service and a live provider, and on native devices.
 
 Check before closing:
 
@@ -55,7 +56,7 @@ Files: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/s
 
 Same files: [tools-admin](work-packages.md#tools-admin)
 
-Tracking: None. Related: [#52](https://github.com/Forrest-Technologies/droverhand/issues/52), [#526](https://github.com/Forrest-Technologies/droverhand/issues/526), [#581](https://github.com/Forrest-Technologies/droverhand/issues/581), [#850](https://github.com/Forrest-Technologies/droverhand/issues/850), [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018), [#1817](https://github.com/Forrest-Technologies/droverhand/issues/1817), [#1830](https://github.com/Forrest-Technologies/droverhand/issues/1830), [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845).
+Tracking: [#2098](https://github.com/Forrest-Technologies/droverhand/issues/2098). Related: [#52](https://github.com/Forrest-Technologies/droverhand/issues/52), [#526](https://github.com/Forrest-Technologies/droverhand/issues/526), [#581](https://github.com/Forrest-Technologies/droverhand/issues/581), [#850](https://github.com/Forrest-Technologies/droverhand/issues/850), [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018), [#1817](https://github.com/Forrest-Technologies/droverhand/issues/1817), [#1830](https://github.com/Forrest-Technologies/droverhand/issues/1830), [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845).
 
 ## first-run
 
@@ -196,7 +197,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Missing at the Wave 38 baseline. Wave 58 adds delivery history, run details, pause, resume and limits. The space override is write-only. Stopped calls leave no log row, retention cleanup depends on verified traffic and repeats count against the original delivery. No device check.
-- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): implemented. Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
+- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): implemented. Verify enabled planning, live spending and the daily limit on a running server.
 - [Rules for every bot in a space](capabilities.md#spacerules): implemented. Rules for all bots are in Settings. Verify live edits and recovery after conflicting updates.
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): implemented. Verify paging and member turn-off with multiple live accounts and on native devices.
 - [Defaults for new and existing bots](capabilities.md#spacebot-defaults): implemented. Bot defaults and impact previews are in Settings. Verify live changes and conflict recovery.

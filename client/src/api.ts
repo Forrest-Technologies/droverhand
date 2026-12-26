@@ -1,4 +1,5 @@
 import { answerBody, validId } from './agentCards.ts'
+import { deviceZone } from './routineSchedule.ts'
 import { handleSandboxManagement } from './sandboxManagementHandlers.ts'
 import type { Registration, PasswordReset, PasswordChange } from './accountAccess.ts'
 import { handleBotRoutines } from './botRoutinesHandlers.ts'
@@ -47,6 +48,7 @@ import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
 import { handleCatalogSettings } from './catalogSettingsHandlers.ts'
 import { handleModelConnections } from './modelConnectionHandlers.ts'
 import { handleDecisionModel } from './decisionModelHandlers.ts'
+import { handleMemoryModels } from './memoryModelsHandlers.ts'
 import { handleBotDefaults } from './botDefaultsHandlers.ts'
 import { handleCrewUsage } from './crewUsageHandlers.ts'
 import { handleExchanges } from './exchangeHandlers.ts'
@@ -487,6 +489,9 @@ export function createDroverClient(options: DroverClientOptions) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
             }
+        },
+        async memoryModels(action: string, args: Record<string, unknown> = {}) {
+            return handleMemoryModels(scopedHttp(), action, args)
         },
         async botDefaults(action: string, args: Record<string, unknown> = {}) {
             const generation = session.generation
@@ -1352,7 +1357,7 @@ export function createDroverClient(options: DroverClientOptions) {
             bound.check()
         }
         const path = `/api/spaces/${encodeURIComponent(bound.scope.spaceId)}/threads/${encodeURIComponent(threadId)}/messages`
-        const result = await session.request('POST', path, body)
+        const result = await session.request('POST', path, body, { 'Time-Zone': deviceZone() })
         bound.check()
         const record = result.value
         if (!record || typeof record !== 'object') throw new Error('The server’s message could not be read.')

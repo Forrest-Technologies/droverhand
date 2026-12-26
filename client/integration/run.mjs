@@ -385,7 +385,7 @@ async function main() {
         refuse,
     })
     check(notifying.exitCode === null && worker.exitCode === null, 'initiative phase server and worker stayed up', true)
-    evidence.push('saved, paused, resumed and partly edited one paused bot initiative at level off; read, edited and removed its plan')
+    evidence.push("saved, paused, resumed and partly edited one person's initiative at level off; read, edited and removed their plan; refused an unknown and a paused lead")
 }
 
 async function exerciseFirstAccount({ origin, setupCode, password, store, request, browser, browserRequest }) {

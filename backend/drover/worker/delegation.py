@@ -12,9 +12,10 @@ from drover.ids import uuid7
 from drover.limits import Limits, _lower
 from drover.policy import Policy
 from drover.redaction import redact
+from drover.worker import bot_lookup
 from drover.worker.ledger import Claim, append
 
-NAMES = {"delegate", "message_bot"}
+NAMES = {"delegate", "message_bot", bot_lookup.NAME}
 _TITLE_LENGTH = 500
 
 
@@ -43,10 +44,12 @@ async def begin(
     run = await parent.lock(work)
     root = run["root_run_id"]
     message = request.tool_name == "message_bot"
+    # Both reach any bot that accepts requests. A delegated task goes to a bot beneath this one.
+    any_bot = message or request.tool_name == bot_lookup.NAME
     denied = ToolOutcome({"error": "Choose an active bot that accepts this task."}, True)
-    if message and not policy.enabled("AllowBotMessaging"):
+    if any_bot and not policy.enabled("AllowBotMessaging"):
         return denied
-    task = request.arguments.get("task")
+    task = request.arguments.get("question" if request.tool_name == bot_lookup.NAME else "task")
     try:
         bot = UUID(str(request.arguments.get("bot_id")))
     except ValueError:
@@ -66,7 +69,7 @@ async def begin(
         parent.bot,
         parent.thread,
         bot,
-        message,
+        any_bot,
     )
     if not target:
         return denied
@@ -149,7 +152,7 @@ async def begin(
         """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,trigger_message_id,
         parent_run_id,root_run_id,parent_tool_call_id,depth,status,tainted,requires_call_approval,attempt,
         lease_owner,lease_expires_at,last_event_seq,started_at,is_bot_request)
-        VALUES($1,$2,$3,$4,$5,'delegation',$6,$7,$8,$9,$10,'running',$11,$11,$12,$13,now()+interval '45 seconds',0,now(),$14)""",
+        VALUES($1,$2,$3,$4,$5,'delegation',$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,now()+interval '45 seconds',0,now(),$15)""",
         child,
         parent.space,
         thread,
@@ -160,6 +163,7 @@ async def begin(
         root,
         call,
         run["depth"] + 1,
+        run["requires_call_approval"] or (request.tool_name == bot_lookup.NAME and run["tainted"]),
         run["requires_call_approval"],
         parent.attempt,
         parent.owner,

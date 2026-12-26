@@ -53,6 +53,7 @@ import { dreamActions } from './dreamHandlers.ts'
 import { readMarks, references } from './composerReferences.ts'
 import { extensionActions } from './extensionHandlers.ts'
 import { chatCardActions } from './chatCardHandlers.ts'
+import { memoryModelActions, memoryModelWrites } from './memoryModelsHandlers.ts'
 import { systemStatusActions, systemStatusSpaceBound } from './systemStatusHandlers.ts'
 import { pictureActions } from './pictureHandlers.ts'
 import { botPictureOptionsActions } from './botPictureOptionsHandlers.ts'
@@ -92,6 +93,7 @@ export const implementedActions = [
     ...catalogSettingsActions,
     ...modelConnectionActions,
     ...decisionModelActions,
+    ...memoryModelActions,
     ...botDefaultsActions,
     ...crewUsageActions,
     ...exchangeActions,
@@ -245,6 +247,7 @@ async function dispatch(
         ...starterTemplateWrites,
         ...modelConnectionWrites,
         ...decisionModelWrites,
+        ...memoryModelWrites,
         ...gitConnectionSpaceBound,
         ...botDefaultsAdminActions,
         ...botTransferActions,
@@ -323,6 +326,7 @@ async function dispatch(
     if (catalogSettingsActions.some((name) => name === action)) return client.catalogSettings(action, args)
     if (modelConnectionActions.some((name) => name === action)) return client.modelConnections(action, args)
     if (decisionModelActions.some((name) => name === action)) return client.decisionModel(action, args)
+    if (memoryModelActions.some((name) => name === action)) return client.memoryModels(action, args)
     if (botDefaultsActions.some((name) => name === action)) return client.botDefaults(action, args)
     if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
     if (exchangeActions.some((name) => name === action)) return client.exchanges(action, args)

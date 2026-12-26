@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { View } from 'react-native'
 import { actions, Field, Pick } from './AutomationControls'
 import { useOptions } from './EditorChoices'
@@ -8,7 +8,7 @@ import type { Request } from './client'
 import { lists, type EntryDraft, type SettingsDraft } from './initiativeDraft'
 import { deviceZone } from './routineSchedule'
 import { useTheme } from './theme'
-import { Button, SettingSwitch, T, s } from './ui'
+import { Button, T, Toggle, s } from './ui'
 
 export const levels: Record<InitiativeLevel, string> = {
     off: 'Off',
@@ -20,7 +20,7 @@ const levelDetail = {
     off: 'Stop planning and reaching out on your behalf.',
     suggest: 'Read, update the plan and suggest next steps.',
     draft: 'Prepare drafts. Connected tools can still act within their grants.',
-    act: 'Take action on your behalf within the bot’s permissions and rules.',
+    act: 'Take action on your behalf within your lead’s permissions and rules.',
 }
 const sources: Record<InitiativeSource, string> = {
     change_feeds: 'Change feeds',
@@ -65,36 +65,6 @@ function Select<T extends string>({
     )
 }
 
-function Toggle({
-    label,
-    value,
-    change,
-    identifier,
-}: {
-    label: string
-    value: boolean
-    change: (next: boolean) => void
-    identifier?: string
-}) {
-    return (
-        <View style={s.row}>
-            <View style={s.fill}>
-                <T>{label}</T>
-                {!!identifier && (
-                    <T one kind="mono">
-                        {identifier}
-                    </T>
-                )}
-            </View>
-            <SettingSwitch
-                accessibilityLabel={identifier ? label + ', ' + identifier : label}
-                value={value}
-                onValueChange={change}
-            />
-        </View>
-    )
-}
-
 function toggle<T>(items: T[], item: T) {
     return items.includes(item) ? items.filter(value => value !== item) : [...items, item]
 }
@@ -112,6 +82,7 @@ export function SettingsFields({
 }) {
     const c = useTheme()
     const zones = useOptions<TimeZoneChoice[]>(request, 'timeZones', {})
+    const [device] = useState(deviceZone)
     const hours = draft.quietHours
     const card = [s.panel, { backgroundColor: c.panel }]
     return (
@@ -132,13 +103,14 @@ export function SettingsFields({
                 />
             )}
             <Select
-                title="Daily budget"
+                title="Daily limit"
                 labels={{ none: 'No limit', cost: 'Cost', tokens: 'Tokens' }}
                 value={draft.unit}
                 choose={unit => {
                     if (unit !== draft.unit) update({ unit, amount: '' })
                 }}
             />
+            <T kind="sub">This covers background work only. Chats and routines don’t count.</T>
             {draft.unit !== 'none' && (
                 <Field
                     label={draft.unit === 'cost' ? 'Daily cost in USD' : 'Tokens per day'}
@@ -189,6 +161,12 @@ export function SettingsFields({
                         />
                     </>
                 )}
+                {device !== hours.timeZone && (
+                    <Button
+                        title={'Use this device’s time zone (' + device + ')'}
+                        press={() => update({ quietHours: { ...hours, timeZone: device } })}
+                    />
+                )}
                 <Toggle
                     label={kinds.morningBrief}
                     value={draft.kinds.morningBrief}
@@ -203,7 +181,7 @@ export function SettingsFields({
                 )}
             </View>
             <View style={card}>
-                <T kind="chatName">What the bot can read</T>
+                <T kind="chatName">What your lead can read</T>
                 {(Object.keys(sources) as InitiativeSource[]).map(key => (
                     <Toggle
                         key={key}

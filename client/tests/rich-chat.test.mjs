@@ -162,6 +162,26 @@ test('historical and live targets come from delegation events, never model argum
     assert.equal(activityOf(live).tools[1].card.title, spec.title)
 })
 
+test('a lookup reads as a question to another bot with its answer, live and in history', () => {
+    const target = { run: randomUUID(), bot: randomUUID(), thread: randomUUID() }
+    const asked = JSON.stringify({ question: 'What is on today?', bot_id: target.bot })
+    const said = result => history([
+        message('assistant', [{ kind: 'tool_call', toolCallId: call, toolName: 'ask_bot_to_look_up', arguments: asked }]),
+        message('tool', [{ kind: 'tool_result', toolCallId: call, result: JSON.stringify(result), isError: false }]),
+    ])[0]
+    const found = said({ note: 'Reference', source: { bot: 'Planner', tools_read: ['Calendar: List events'] }, answer: 'One meeting' })
+    assert.deepEqual(found.tools, [])
+    assert.deepEqual(found.handoffs, [{ task: 'What is on today?', outcome: 'done', bot: target.bot,
+        answer: 'One meeting', source: { run: runId, call } }])
+    assert.equal(said('No bot can look this up.').handoffs[0].answer, 'No bot can look this up.')
+    const event = (seq, type, data) => ({ seq, runId, type, data: JSON.stringify({ toolCallId: call, ...data }) })
+    const live = liveRun()
+    applyRunEvent(live, event(1, 'tool.requested', { toolName: 'ask_bot_to_look_up', arguments: asked }), runId)
+    applyRunEvent(live, event(2, 'delegation.started', { childRunId: target.run, childBotId: target.bot, childThreadId: target.thread }), runId)
+    assert.deepEqual(activityOf(live).tools[0].handoff, { task: 'What is on today?', outcome: 'running',
+        bot: target.bot, answer: undefined, target })
+})
+
 test('multi-step cards attach below the bot reply text instead of above it, stopping before a steering message', () => {
     const second = randomUUID()
     const rows = [

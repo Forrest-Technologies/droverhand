@@ -293,12 +293,11 @@ async def test_plan_crud_is_person_scoped_and_preserves_tainted_history(
     tainted_id = uuid4()
     await database.execute(
         """
-        INSERT INTO bot_plans (space_id,bot_id,audience_user_id,content)
-        VALUES ($1,$2,$3,$4::jsonb)
-        ON CONFLICT (space_id,bot_id,audience_user_id) DO UPDATE SET content=EXCLUDED.content
+        INSERT INTO person_plans(space_id,audience_user_id,content)
+        VALUES ($1,$2,$3::jsonb)
+        ON CONFLICT (space_id,audience_user_id) DO UPDATE SET content=EXCLUDED.content
         """,
         seed.space_id,
-        seed.bot_id,
         seed.member_id,
         json.dumps(
             {

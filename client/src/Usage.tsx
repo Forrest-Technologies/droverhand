@@ -20,7 +20,7 @@ type Total = {
 }
 type Run = { id: string; threadId: string; at: string; place: string; own: Amount }
 type Period = { id: string; name: string }
-type Data = { periods?: Period[]; rows: (Total | Run)[]; unopened?: string; empty?: boolean }
+type Data = { periods?: Period[]; rows: (Total | Run)[]; unopened?: string; empty?: boolean; memory?: Amount }
 
 function zoneName() {
     try {
@@ -165,8 +165,15 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                                 {!!result?.unopened && <T>{result.unopened}</T>}
                             </View>
                         }
+                        ListFooterComponent={result?.memory && !selected ? (
+                            <View style={[s.panel, { backgroundColor: c.panel }]}>
+                                <T kind="name">Memory</T>
+                                <T kind="sub">Used by memory through this space’s connections. It isn’t counted for any bot.</T>
+                                <Figure amount={result.memory} />
+                            </View>
+                        ) : undefined}
                         ListEmptyComponent={
-                            error ? undefined : !result ? (
+                            error || (result?.memory && !selected) ? undefined : !result ? (
                                 <Pending>Loading usage…</Pending>
                             ) : selected ? (
                                 <T>No runs you can open for this bot in this period.</T>

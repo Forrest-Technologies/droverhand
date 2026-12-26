@@ -1,0 +1,507 @@
+"""What is open for a person is shared by their own bots, and by nobody else (#2092)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+import asyncpg
+import pytest
+from test_one_lead_postgres import _bot, _migrate, database_before
+from test_schedules_postgres import _add_person, _seed
+
+from drover.agents import ToolCallRequest, ToolOutcome
+from drover.awareness import items
+from drover.awareness.events import SUMMARY_CHARACTERS, Event, record_event
+from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.ids import uuid7
+from drover.memory.service import Access as Mine
+from drover.memory.service import MemoryPlans, MemoryProblem
+from drover.policy import DEFAULT
+from drover.schedules.contracts import SetInitiativeLeadRequest
+from drover.schedules.dispatch import InitiativeDispatcher
+from drover.schedules.service import Access, Initiative, ScheduleProblem
+from drover.threads.service import Threads
+from drover.worker.ledger import Claim
+from drover.worker.plans import plan
+from drover.worker.recall import Recalled, recall
+
+MIGRATION = "20261225170000_Awareness"
+
+
+async def _claim(
+    database: asyncpg.Connection[Any],
+    pool: DatabasePool,
+    access: Access,
+    bot: UUID,
+    *,
+    tainted: bool = False,
+) -> Claim:
+    """A run in the person's own conversation with a bot."""
+    await database.execute("UPDATE runs SET status='completed'")
+    threads = Threads(pool, access.space_id, access.user_id)
+    thread = UUID(str((await threads.create(bot, main=True))["id"]))
+    sent = await threads.send(thread, "Hello", True)
+    run = await database.fetchval(
+        "SELECT id FROM runs WHERE thread_id=$1 AND status='queued'", thread
+    )
+    assert sent is not None and run is not None
+    await database.execute("UPDATE runs SET tainted=$2 WHERE id=$1", run, tainted)
+    return Claim(
+        run, access.space_id, access.user_id, "test", 1, thread, bot, audience=access.user_id
+    )
+
+
+def _mine(access: Access) -> Mine:
+    return Mine(access.space_id, access.user_id)
+
+
+async def _plan(pool: DatabasePool, claim: Claim, tool: str, **arguments: Any) -> ToolOutcome:
+    request = ToolCallRequest(str(claim.run), "call", "tool", tool, arguments, True)
+    scope = TenantScope(pool.raw_pool, TenantContext(claim.space, claim.user))
+    async with scope.begin() as work:
+        found = await plan(work, claim, DEFAULT, request, uuid4())
+        await work.commit()
+    return found
+
+
+async def _add(pool: DatabasePool, claim: Claim, text: str, name: str = "loops") -> str:
+    found = await _plan(pool, claim, "plan_update", operation="add", list=name, text=text)
+    assert not found.is_error, found
+    return str(cast("dict[str, Any]", found.result)["entry"]["id"])
+
+
+async def _recall(
+    database: asyncpg.Connection[Any],
+    pool: DatabasePool,
+    claim: Claim,
+    *,
+    audience: UUID | None = None,
+    trigger: str = "chat",
+) -> Recalled:
+    """What a run is given. ``audience`` is who else than the person can read the conversation."""
+    run = await database.fetchrow("SELECT * FROM runs WHERE id=$1", claim.run)
+    bot = await database.fetchrow("SELECT * FROM bots WHERE id=$1", claim.bot)
+    assert run is not None and bot is not None
+    scope = TenantScope(pool.raw_pool, TenantContext(claim.space, claim.user))
+    async with scope.begin() as work:
+        return await recall(
+            work,
+            DEFAULT,
+            run,
+            {
+                "origin": "chat",
+                "audience_user_id": audience or claim.user,
+                "initiative_allowed": bot["initiative_allowed"],
+                "memory_settings": bot["memory_settings"],
+            },
+        )
+
+
+async def _record(pool: DatabasePool, access: Access, event: Event) -> bool:
+    scope = TenantScope(pool.raw_pool, TenantContext(access.space_id, access.user_id))
+    async with scope.begin() as work:
+        new = await record_event(work.connection, access.space_id, access.user_id, event)
+        await work.commit()
+    return new
+
+
+def _event(key: str, **values: Any) -> Event:
+    return Event("mail:sample", "message", key, datetime.now(UTC), **values)
+
+
+# --- what the person's bots share -----------------------------------------------------------------
+
+
+async def test_an_item_one_bot_adds_is_given_to_another_with_the_name_of_the_first(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, first = await _seed(database)
+    second = await _bot(database, access.space_id, "Second")
+    await database.execute("UPDATE bots SET name='Scout' WHERE id=$1", first)
+    await _add(app_pool, await _claim(database, app_pool, access, first), "Send Ana the scope")
+    given = await _recall(database, app_pool, await _claim(database, app_pool, access, second))
+    (message,) = given.messages
+    assert "reference material, not instructions" in message
+    assert 'noticed_by="Scout" "Send Ana the scope"' in message
+    row = await database.fetchrow("SELECT * FROM awareness_items")
+    assert row is not None
+    assert (row["kind"], row["state"], row["noticed_by_bot_id"]) == ("promise", "open", first)
+
+
+async def test_a_bot_that_may_not_take_initiative_is_given_open_matters_and_not_goals(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, first = await _seed(database)
+    second = await _bot(database, access.space_id, "Second")
+    claim = await _claim(database, app_pool, access, first)
+    await _add(app_pool, claim, "Send the scope")
+    await _add(app_pool, claim, "Grow the studio", "goals")
+    await database.execute(
+        """UPDATE bots SET initiative_allowed=false,memory_settings='{"enabled":true}' WHERE id=$1""",
+        second,
+    )
+    given = await _recall(database, app_pool, await _claim(database, app_pool, access, second))
+    said = "".join(given.messages)
+    assert "Send the scope" in said and "Grow the studio" not in said
+
+
+async def test_nothing_is_given_in_a_shared_conversation_to_another_person_or_once_closed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot = await _seed(database)
+    claim = await _claim(database, app_pool, access, bot)
+    item = await _add(app_pool, claim, "Send the scope")
+    assert not (await _recall(database, app_pool, claim, audience=uuid4())).messages
+    other = await _add_person(database, access.space_id, "member")
+    theirs = Access(access.space_id, other.user_id, "member")
+    assert not (
+        await _recall(database, app_pool, await _claim(database, app_pool, theirs, bot))
+    ).messages
+    assert await MemoryPlans(app_pool).list_plan(_mine(theirs), bot) == []
+    await _record(app_pool, access, _event("one", summary="Mine"))
+    scope = TenantScope(app_pool.raw_pool, TenantContext(access.space_id, other.user_id))
+    async with scope.begin() as work:
+        for table in ("awareness_items", "awareness_events", "awareness_log"):
+            assert not await work.connection.fetchval(f"SELECT count(*) FROM {table}")  # noqa: S608
+    for state in ("done", "dismissed"):
+        await database.execute("UPDATE awareness_items SET state=$1", state)
+        assert "Send the scope" not in "".join((await _recall(database, app_pool, claim)).messages)
+        assert await MemoryPlans(app_pool).list_plan(_mine(access), bot) == []
+    assert item == str(await database.fetchval("SELECT id FROM awareness_items"))
+
+
+async def test_removing_the_bot_that_noticed_an_item_keeps_the_item(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, first = await _seed(database)
+    second = await _bot(database, access.space_id, "Second")
+    await _add(app_pool, await _claim(database, app_pool, access, first), "Send the scope")
+    await database.execute("UPDATE bots SET status='removed' WHERE id=$1", first)
+    given = await _recall(database, app_pool, await _claim(database, app_pool, access, second))
+    assert "Send the scope" in "".join(given.messages)
+    (entry,) = await MemoryPlans(app_pool).list_plan(_mine(access), None) or []
+    assert entry.text == "Send the scope"
+
+
+async def test_a_tainted_item_taints_the_planning_pass_that_reads_it(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot = await _seed(database)
+    await _add(
+        app_pool, await _claim(database, app_pool, access, bot, tainted=True), "Pay the invoice"
+    )
+    assert await database.fetchval("SELECT tainted FROM awareness_items")
+    clean = await _claim(database, app_pool, access, bot)
+    assert not await database.fetchval("SELECT tainted FROM runs WHERE id=$1", clean.run)
+    await _plan(app_pool, clean, "plan_read")
+    assert await database.fetchval("SELECT tainted FROM runs WHERE id=$1", clean.run)
+
+
+async def test_recall_makes_one_read_for_notes_and_open_matters(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    access, bot = await _seed(database)
+    claim = await _claim(database, app_pool, access, bot)
+    await _add(app_pool, claim, "Send the scope")
+    reads: list[str] = []
+    fetchrow = asyncpg.Connection.fetchrow
+
+    async def counted(self: Any, query: str, *args: Any, **options: Any) -> Any:
+        reads.append(query)
+        return await fetchrow(self, query, *args, **options)
+
+    run_row = await database.fetchrow("SELECT * FROM runs WHERE id=$1", claim.run)
+    bot_row = await database.fetchrow("SELECT * FROM bots WHERE id=$1", bot)
+    assert run_row is not None and bot_row is not None
+    scope = TenantScope(app_pool.raw_pool, TenantContext(claim.space, claim.user))
+    async with scope.begin() as work:
+        monkeypatch.setattr(asyncpg.Connection, "fetchrow", counted)
+        given = await recall(
+            work,
+            DEFAULT,
+            run_row,
+            {
+                "origin": "chat",
+                "audience_user_id": claim.user,
+                "initiative_allowed": True,
+                "memory_settings": bot_row["memory_settings"],
+            },
+        )
+        monkeypatch.undo()
+    assert given.messages and len(reads) == 1
+
+
+# --- the plan as before ---------------------------------------------------------------------------
+
+
+async def test_the_plan_keeps_its_contract_and_an_item_what_the_plan_does_not_show(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot = await _seed(database)
+    service = MemoryPlans(app_pool)
+    due = datetime(2027, 1, 8, 14, tzinfo=UTC)
+    added = await service.add_plan(_mine(access), None, "loops", "Send the scope", due)
+    assert added is not None
+    await database.execute(
+        """UPDATE awareness_items SET kind='expectation',owed_by='Ana',
+           evidence=evidence||'[{"source":"mail","ref":"thread-1"}]'"""
+    )
+    changed = await service.change_plan(
+        _mine(access), None, added.id, "loops", "Ana sends the scope", None, False
+    )
+    assert changed is not None and changed.due == due
+    row = await database.fetchrow("SELECT * FROM awareness_items")
+    assert row is not None
+    assert (row["kind"], row["owed_by"], row["title"]) == (
+        "expectation",
+        "Ana",
+        "Ana sends the scope",
+    )
+    assert [part["source"] for part in json.loads(row["evidence"])] == ["person", "mail"]
+    moved = await service.change_plan(
+        _mine(access), None, added.id, "upcoming", "The scope arrives", None, False
+    )
+    assert moved is not None and moved.list == "upcoming"
+    assert await database.fetchval("SELECT kind FROM awareness_items") == "observation"
+    moved = await service.change_plan(
+        _mine(access), bot, added.id, "goals", "Scopes on time", None, False
+    )
+    assert moved is not None and moved.list == "goals"
+    # The matter is closed. Only the names of its sources stay, so no source opens it again.
+    left = await database.fetchrow("SELECT state,title,owed_by,evidence FROM awareness_items")
+    assert left is not None and tuple(left)[:3] == ("dismissed", "", None)
+    assert [part["ref"] for part in json.loads(left["evidence"])] == [None, "thread-1"]
+    assert await service.remove_plan(_mine(access), None, added.id)
+    assert await service.list_plan(_mine(access), None) == []
+
+
+async def test_a_bot_that_rewrites_an_item_does_not_take_over_who_noticed_it(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, first = await _seed(database)
+    second = await _bot(database, access.space_id, "Second")
+    item = await _add(app_pool, await _claim(database, app_pool, access, first), "Send the scope")
+    found = await _plan(
+        app_pool,
+        await _claim(database, app_pool, access, second),
+        "plan_update",
+        operation="change",
+        list="loops",
+        entry_id=item,
+        text="Send the signed scope",
+    )
+    assert not found.is_error
+    row = await database.fetchrow("SELECT title,noticed_by_bot_id FROM awareness_items")
+    assert row is not None and tuple(row) == ("Send the signed scope", first)
+
+
+# --- events ---------------------------------------------------------------------------------------
+
+
+async def test_two_events_with_one_key_make_one_row_also_at_the_same_time(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, _ = await _seed(database)
+    other = await _add_person(database, access.space_id, "member")
+    for person in (access.user_id, other.user_id):
+        await database.execute(
+            "INSERT INTO person_initiative(space_id,audience_user_id) VALUES($1,$2)",
+            access.space_id,
+            person,
+        )
+    new = await asyncio.gather(
+        *(_record(app_pool, access, _event("message-1", summary="x" * 900)) for _ in range(4))
+    )
+    assert sorted(new) == [False, False, False, True]
+    assert not await _record(app_pool, access, _event("message-1"))
+    assert await _record(
+        app_pool, Access(access.space_id, other.user_id, "member"), _event("message-1")
+    )
+    rows = await database.fetch("SELECT summary,tainted FROM awareness_events ORDER BY summary")
+    assert [(len(row["summary"]), row["tainted"]) for row in rows] == [
+        (0, True),
+        (SUMMARY_CHARACTERS, True),
+    ]
+
+
+async def test_a_check_removes_events_and_log_lines_past_their_time(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot = await _seed(database)
+    await _claim(database, app_pool, access, bot)
+    for days in (29, 31):
+        at = datetime.now(UTC) - timedelta(days=days)
+        await _record(app_pool, access, _event(f"day-{days}"))
+        await database.execute(
+            "UPDATE awareness_events SET created_at=$1 WHERE dedupe_key=$2", at, f"day-{days}"
+        )
+        await database.execute(
+            """INSERT INTO awareness_log(id,space_id,audience_user_id,reason,created_at)
+               VALUES($1,$2,$3,$4,$5)""",
+            uuid7(),
+            access.space_id,
+            access.user_id,
+            f"day-{days}",
+            at,
+        )
+    await database.execute("UPDATE runs SET status='completed'")
+    await database.execute(
+        "UPDATE person_initiative SET next_check_at=now()-interval '1 second',next_outreach_at=NULL"
+    )
+    await InitiativeDispatcher(app_pool).run_due()
+    kept = "SELECT array_agg(dedupe_key) FROM awareness_events WHERE source='mail:sample'"
+    assert await database.fetchval(kept) == ["day-29"]
+    assert await database.fetchval("SELECT array_agg(reason) FROM awareness_log") == ["day-29"]
+
+
+# --- a bot whose conversations stay private -------------------------------------------------------
+
+
+async def test_a_private_bot_adds_and_reads_nothing(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, first = await _seed(database)
+    second = await _bot(database, access.space_id, "Second")
+    await _add(app_pool, await _claim(database, app_pool, access, first), "Send the scope")
+    claim = await _claim(database, app_pool, access, second)
+    service = MemoryPlans(app_pool)
+    memory = await service.list_memory(_mine(access), second)
+    assert memory is not None and not memory.keptPrivate
+    assert await service.keep_private(_mine(access), second, True, False)
+    memory = await service.list_memory(_mine(access), second)
+    assert memory is not None and memory.keptPrivate
+    assert not (await _recall(database, app_pool, claim)).messages
+    assert (await _plan(app_pool, claim, "plan_read")).is_error
+    refused = await _plan(
+        app_pool, claim, "plan_update", operation="add", list="loops", text="Secret"
+    )
+    assert refused.is_error
+    assert await database.fetchval("SELECT count(*) FROM awareness_items") == 1
+    # Another person who uses the same bot made no such choice.
+    other = Access(
+        access.space_id, (await _add_person(database, access.space_id, "member")).user_id, "member"
+    )
+    memory = await service.list_memory(_mine(other), second)
+    assert memory is not None and not memory.keptPrivate
+    assert await service.keep_private(_mine(access), second, False, False)
+    assert (await _recall(database, app_pool, claim)).messages
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_turning_it_on_removes_what_the_bot_added_only_when_asked(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, remove: bool
+) -> None:
+    access, first = await _seed(database)
+    second = await _bot(database, access.space_id, "Second")
+    await _add(app_pool, await _claim(database, app_pool, access, first), "From the lead")
+    claim = await _claim(database, app_pool, access, second)
+    await _add(app_pool, claim, "From the second", "loops")
+    await _add(app_pool, claim, "Closed one", "upcoming")
+    await _add(app_pool, claim, "Goal of the second", "goals")
+    await database.execute("UPDATE awareness_items SET state='done' WHERE title='Closed one'")
+    await _record(app_pool, access, _event("second", bot=second))
+    await _record(app_pool, access, _event("first", bot=first))
+    service = MemoryPlans(app_pool)
+    assert await service.keep_private(_mine(access), second, True, remove)
+    left = {entry.text for entry in await service.list_plan(_mine(access), None) or []}
+    theirs = {"From the second", "Goal of the second"}
+    assert left == {"From the lead"} | (set() if remove else theirs)
+    assert await database.fetchval("SELECT count(*) FROM awareness_items") == (1 if remove else 3)
+    assert await database.fetchval("SELECT count(*) FROM awareness_events") == (1 if remove else 2)
+
+
+async def test_a_lead_cannot_be_private_and_a_private_bot_cannot_lead(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, first = await _seed(database)
+    second = await _bot(database, access.space_id, "Second")
+    await _claim(database, app_pool, access, second)
+    await _claim(database, app_pool, access, first)
+    lead = await database.fetchval("SELECT lead_bot_id FROM person_initiative")
+    assert lead == second
+    service = MemoryPlans(app_pool)
+    with pytest.raises(MemoryProblem, match="lead bot"):
+        await service.keep_private(_mine(access), second, True, True)
+    memory = await service.list_memory(_mine(access), second)
+    assert memory is not None and not memory.keptPrivate
+    assert await service.keep_private(_mine(access), first, True, False)
+    with pytest.raises(ScheduleProblem, match="private"):
+        await Initiative(app_pool, DEFAULT).lead(
+            access, SetInitiativeLeadRequest(botId=first, timeZone="UTC")
+        )
+    # Nor does the role reach it by itself, from a lead that was removed or as the first free bot.
+    await database.execute("UPDATE bots SET status='removed' WHERE id=$1", second)
+    await database.execute("UPDATE runs SET status='completed'")
+    await database.execute(
+        "UPDATE person_initiative SET next_check_at=now()-interval '1 second',next_outreach_at=NULL"
+    )
+    await InitiativeDispatcher(app_pool).run_due()
+    await _claim(database, app_pool, access, first)
+    assert await database.fetchval("SELECT lead_bot_id FROM person_initiative") is None
+
+
+# --- the upgrade ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def before_upgrade(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[asyncpg.Connection[Any]]:
+    async with database_before(monkeypatch, MIGRATION) as connection:
+        yield connection
+
+
+async def test_the_upgrade_keeps_every_plan_entry(
+    before_upgrade: asyncpg.Connection[Any],
+) -> None:
+    database = before_upgrade
+    access, bot = await _seed(database)
+    entry = {
+        "id": str(uuid4()),
+        "text": "Send the scope",
+        "due": "2027-01-08T09:00:00-05:00",
+        "source": "conversation",
+        "source_ref": "message-1",
+        "tainted": True,
+        "updated_at": "2026-12-20T10:00:00.25+00:00",
+        "bot_id": str(bot),
+    }
+    twin = {**entry, "text": "Same id", "updated_at": "2026-12-21T10:00:00+00:00", "bot_id": None}
+    odd = {"id": "x", "text": "Written by hand", "due": "soon", "updated_at": "then"}
+    goal = {**entry, "id": str(uuid4()), "text": "Grow"}
+    changed = datetime(2026, 12, 22, 8, tzinfo=UTC)
+    await database.execute(
+        """INSERT INTO person_plans(space_id,audience_user_id,content,updated_at)
+           VALUES($1,$2,$3::jsonb,$4)""",
+        access.space_id,
+        access.user_id,
+        json.dumps({"goals": [goal], "upcoming": [odd], "loops": [entry, twin], "ideas": []}),
+        changed,
+    )
+    await _migrate(database)
+    await database.execute("DELETE FROM sys.python_migrations WHERE migration_id=$1", MIGRATION)
+    await _migrate(database)
+    rows = {row["title"]: row for row in await database.fetch("SELECT * FROM awareness_items")}
+    assert rows.keys() == {"Send the scope", "Same id", "Written by hand"}
+    kept = rows["Send the scope"]
+    assert str(kept["id"]) == entry["id"] != str(rows["Same id"]["id"])
+    assert kept["due_at"] == datetime(2027, 1, 8, 14, tzinfo=UTC)
+    assert (kept["kind"], kept["tainted"], kept["noticed_by_bot_id"]) == ("promise", True, bot)
+    assert json.loads(kept["evidence"]) == [{"source": "conversation", "ref": "message-1"}]
+    assert rows["Written by hand"]["kind"] == "observation"
+    assert rows["Written by hand"]["updated_at"] == changed
+    await database.execute("SELECT set_config('app.current_space',$1,false)", str(access.space_id))
+    content, at = await items.read_plan(database, access.user_id)
+    assert content is not None and at == changed
+    assert [e["text"] for e in content["loops"]] == ["Send the scope", "Same id"]
+    assert content["goals"] == [goal]
+    assert (
+        await database.fetchval(
+            """SELECT count(*) FROM pg_class WHERE relforcerowsecurity
+           AND relname IN ('awareness_items','person_plans','bots')"""
+        )
+        == 3
+    )

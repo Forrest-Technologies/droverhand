@@ -133,6 +133,19 @@ class Seeder:
 _positions = itertools.count(1)
 
 
+def _memory_model(seed: SeedRow) -> Row:
+    """A space holds one choice for each use, so a row aimed at another space's connection is the
+    other use: the foreign key is then what refuses it, not the primary key."""
+    own = seed.parent_space_id("model_connections") == seed.placement.space_id
+    return {
+        "use": "embedding" if own else "chat",
+        "model_connection_id": seed.parent("model_connections"),
+        "model": "test-model",
+        "dimensions": 3 if own else None,
+        "chosen_by_user_id": seed.user,
+    }
+
+
 def _message(seed: SeedRow) -> Row:
     return {
         "id": uuid7(),
@@ -333,6 +346,9 @@ S = Ownership.SPACE
 A = Ownership.AUDIENCE
 U = Ownership.USER
 
+# The kinds of watched_sources in turn.
+_WATCHED_KINDS = itertools.cycle(("calendar", "mail"))
+
 SEEDERS: Mapping[str, Seeder] = {
     # --- Space and members ---
     "memberships": Seeder(
@@ -531,8 +547,50 @@ SEEDERS: Mapping[str, Seeder] = {
             "owns_source": False,
         },
     ),
-    "bot_initiative": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
-    "bot_plans": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
+    "person_initiative": Seeder(
+        A, lambda seed: {"lead_bot_id": seed.parent("bots")}, one_person=True
+    ),
+    "person_plans": Seeder(A, lambda seed: {}, one_person=True),
+    "watched_sources": Seeder(
+        A,
+        # A person has one row of each kind, and the suite gives one person two rows.
+        lambda seed: {"kind": next(_WATCHED_KINDS)},
+        one_person=True,
+    ),
+    "awareness_items": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "kind": "promise",
+            "title": "Sample matter",
+            "noticed_by_bot_id": seed.parent("bots"),
+        },
+        one_person=True,
+    ),
+    "awareness_events": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "source": "sample",
+            "kind": "changed",
+            "dedupe_key": str(uuid7()),
+            "bot_id": seed.parent("bots"),
+            "run_id": seed.parent("runs"),
+            "occurred_at": datetime.now(UTC),
+        },
+        one_person=True,
+    ),
+    "awareness_log": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "item_id": seed.parent("awareness_items"),
+            "bot_id": seed.parent("bots"),
+            "run_id": seed.parent("runs"),
+            "reason": "sample",
+        },
+        one_person=True,
+    ),
     "dreams": Seeder(
         A,
         # Discarded, not waiting: one waiting row per bot and person is unique, and the suite
@@ -554,6 +612,7 @@ SEEDERS: Mapping[str, Seeder] = {
             "kind": "heads_up",
             "text": "Your review is at ten.",
             "fingerprint": "a" * 64,
+            "item_id": seed.parent("awareness_items"),
         },
         one_person=True,
     ),
@@ -644,6 +703,19 @@ SEEDERS: Mapping[str, Seeder] = {
             "cost": Decimal("0.01"),
             "currency": "USD",
         },
+        # What a memory service spends has no bot and no run.
+        extra_rows=lambda seed: [
+            {
+                "id": uuid7(),
+                "model_connection_id": seed.parent("model_connections"),
+                "model": "test-model",
+                "input_tokens": 10,
+                "output_tokens": 0,
+                "cached_tokens": 0,
+                "currency": "USD",
+                "purpose": "memory",
+            }
+        ],
     ),
     "agent_sessions": Seeder(
         A,
@@ -762,6 +834,7 @@ SEEDERS: Mapping[str, Seeder] = {
             "last_seen_at": now(),
         },
     ),
+    "memory_models": Seeder(S, _memory_model),
     "model_connection_credentials": Seeder(
         A,
         lambda seed: {

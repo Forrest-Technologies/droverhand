@@ -60,7 +60,7 @@ from drover.threads.host import CHAT_TOOLS
 from drover.voice.tools import PhoneToolError
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import search_tools
-from drover.worker import delegation, imported_skills
+from drover.worker import bot_lookup, delegation, imported_skills
 from drover.worker.browser_pilot import browser_schema_for
 from drover.worker.conversations import conversation
 from drover.worker.crew import crew_change
@@ -98,6 +98,7 @@ ENABLED = (
         "crew.list",
         "plan.read",
         "plan.update",
+        "plan.look_again",
         "tools.suggest_connection",
         "tools.propose_connection",
     }
@@ -325,6 +326,8 @@ class Governor:
         self.browser_vision = False
         self.browser_names: tuple[str, ...] = ()
         self.browser_pilot_ready = False
+        # Whether the run looks something up for a person's lead, as its last read of grants found.
+        self.looks_up = False
 
     async def _browsers(self, work: TenantWork, c: Claim) -> tuple[str, ...]:
         rows = await work.connection.fetch(
@@ -366,6 +369,10 @@ class Governor:
         run = await c.lock(work)
         if run["cancel_requested_at"]:
             return {}
+        # A missing parent call must never turn a restricted lookup into a normal run.
+        if run["parent_tool_call_id"] is not None and run["started_by_tool"] is None:
+            return {}
+        self.looks_up = run["started_by_tool"] == bot_lookup.NAME
         level = await bot_limit(work, c.bot, self.policy)
         if run["trigger"] in {"schedule", "initiative"} and await work.connection.fetchval(
             """SELECT origin='daily_review' OR reviews_thread_id IS NOT NULL
@@ -388,8 +395,10 @@ class Governor:
                  ELSE false END AS ask_for_note,
             o.sandbox_settings->'desktop'='true'::jsonb as desktop,
             (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
-            (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM bot_initiative i
-                WHERE i.bot_id=b.id AND i.audience_user_id=$2 AND i.level='off')) AS plans,
+            (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM person_initiative i
+                WHERE i.audience_user_id=$2 AND (i.level='off' OR b.id=ANY(i.private_bot_ids)))) AS plans,
+            (h.audience_user_id=$2 AND EXISTS(SELECT 1 FROM person_initiative i
+                WHERE i.audience_user_id=$2 AND i.lead_bot_id=b.id)) AS leads,
             (SELECT settings->$5='true'::jsonb FROM spaces WHERE id=$6) AS proposals,
             ({EXTENSION} AND EXISTS(SELECT 1 FROM memory_indexes WHERE space_id=$6)) AS by_meaning,
             NOT EXISTS (SELECT 1 FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id
@@ -456,6 +465,8 @@ class Governor:
                 row["plans"] and self.policy.enabled("AllowInitiative")
             ):
                 continue
+            if tool.name == "plan.look_again" and not row["leads"]:
+                continue
             if (tool.name in ROUTINES or tool.name in RULE_TOOL_NAMES) and row["role"] not in {
                 "admin",
                 "owner",
@@ -493,7 +504,19 @@ class Governor:
                 continue
             if tool.name.startswith("crew.") and not self.policy.enabled("AllowBotsBuildingBots"):
                 continue
-            if tool.name == "message_bot" and not self.policy.enabled("AllowBotMessaging"):
+            if tool.name in {"message_bot", bot_lookup.NAME} and not self.policy.enabled(
+                "AllowBotMessaging"
+            ):
+                continue
+            if tool.name == bot_lookup.NAME and not (
+                # Only a person's lead, talking with that person alone or thinking ahead for them.
+                row["leads"] and not c.root and run["trigger"] in {"message", "initiative"}
+            ):
+                continue
+            if self.looks_up and (
+                tool.name not in bot_lookup.READS
+                or (run["tainted"] and tool.name in bot_lookup.WEB)
+            ):
                 continue
             if c.root and tool.name in {
                 "conversation.reply_to",
@@ -527,6 +550,8 @@ class Governor:
                 if current == "deny":
                     continue
                 later = gate.may_ask_later(tool.name, tool.sensitivity)
+            if self.looks_up and current != "allow":
+                continue
             grant = Grant(
                 row["id"],
                 tool,
@@ -575,6 +600,8 @@ class Governor:
                     if current == "deny":
                         continue
                     later = gate.may_ask_later(tool.name, tool.sensitivity)
+                if self.looks_up and (tool.sensitivity != "Read" or current != "allow"):
+                    continue
                 if label in grants:
                     raise ValueError("Duplicate model tool name")
                 grants[label] = Grant(key, tool, current, label, connection, later or ask)
@@ -619,6 +646,13 @@ class Governor:
                         }
                     ),
                 )
+            lookup = grants.get(bot_lookup.NAME)
+            if lookup is not None:
+                bots = await bot_lookup.readers(work, self.policy, self.catalog, self.claim.run)
+                described = bot_lookup.offered_description(lookup.tool.description, bots)
+                grants[bot_lookup.NAME] = replace(
+                    lookup, tool=lookup.tool.model_copy(update={"description": described})
+                )
             self.offered = grants
             decisions = await work.connection.fetch(_ANSWERS, self.claim.run, self.claim.thread)
             if decisions:
@@ -650,7 +684,9 @@ class Governor:
                     g.effect == "ask" or g.later or consent.scope_of(g.tool.name) is not None,
                     defined_by_server=g.remote_name is not None,
                     group=g.connection,
-                    read_only=g.tool.sensitivity == "Read",
+                    # Work given to other bots takes turns, so each sees what the last one spent.
+                    read_only=g.tool.sensitivity == "Read"
+                    and (g.remote_name is not None or g.tool.name not in delegation.NAMES),
                 )
                 for g in grants.values()
             ]
@@ -900,6 +936,8 @@ class Governor:
         decision: RuleDecision | None,
     ) -> ToolCallDecision:
         verdict = self.verdict(decision)
+        if self.looks_up and verdict.rule is not None:
+            return ToolCallDecision("refuse", bot_lookup.NEEDS_APPROVAL, {})
         if (
             grant.tool.name in proposals.NAMES
             and not grant.remote_name
@@ -1330,7 +1368,10 @@ class Governor:
             if not grant.remote_name and grant.tool.name in delegation.NAMES:
                 if not self.run_child:
                     return refused
-                child = await delegation.begin(
+                child: Claim | ToolOutcome | None = None
+                if grant.tool.name == bot_lookup.NAME:
+                    child = await self._no_reader(work, request)
+                child = child or await delegation.begin(
                     work, c, self.policy, row["id"], request, self.secrets
                 )
                 if isinstance(child, ToolOutcome):
@@ -1548,6 +1589,15 @@ class Governor:
         await work.commit()
         return refused
 
+    async def _no_reader(self, work: TenantWork, request: ToolCallRequest) -> ToolOutcome | None:
+        """Why the bot named cannot look anything up, by the grants it holds now, or None."""
+        bots = await bot_lookup.readers(work, self.policy, self.catalog, self.claim.run)
+        if not bots:
+            return ToolOutcome(bot_lookup.NOBODY)
+        if str(request.arguments.get("bot_id")).lower() in {str(bot.id) for bot in bots}:
+            return None
+        return ToolOutcome({"error": bot_lookup.NOT_LISTED}, True)
+
     async def report(
         self, grant: Grant, request: ToolCallRequest, call: UUID, child: Claim
     ) -> ToolOutcome:
@@ -1581,6 +1631,8 @@ class Governor:
                     True,
                 )
             )
+            if grant.tool.name == bot_lookup.NAME and row["status"] == "completed" and text:
+                result = await bot_lookup.quoted_answer(work, child.run, row["name"], text)
         return await self._external(
             grant,
             request,
@@ -1639,6 +1691,8 @@ class Governor:
                     or grant.tool.definitionHash != rec["tool_definition_hash"]
                     or grant.effect == "ask"
                     and not request.approved
+                    or tool.name == bot_lookup.NAME
+                    and await self._no_reader(work, request) is not None
                 ):
                     await db.execute(
                         "UPDATE runs SET status='cancelled',finished_at=now() WHERE id=$1 AND status IN ('running','waiting')",
@@ -1767,7 +1821,14 @@ class Governor:
             ):
                 return ToolOutcome({"error": "The call is no longer active."}, True)
             decision: RuleDecision | None = None
-            if current != grant or live.rules != rules.rules:
+            if (
+                current != grant
+                or live.rules != rules.rules
+                or (
+                    grant.tool.name == bot_lookup.NAME
+                    and await self._no_reader(work, request) is not None
+                )
+            ):
                 result = ToolOutcome({"error": "Authorization changed during the call."}, True)
                 taints = False
             else:
@@ -1806,7 +1867,7 @@ class Governor:
                         "childRunId": child.run,
                         "childBotId": child.bot,
                         "outcome": child_status,
-                        "summary": preview(result.result, self.secrets),
+                        "summary": preview(bot_lookup.answer_of(result.result), self.secrets),
                         "handoffMessageId": await find_note(work, child.run),
                     },
                 )

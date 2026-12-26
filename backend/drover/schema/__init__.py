@@ -62,10 +62,19 @@ _PYTHON = (
     ("20261225100000_ToolCatalogEntry", True),
     ("20261225120000_OpenApiTools", True),
     ("20261225130000_FileSeries", True),
+    ("20261225130000_PersonInitiative", True),
+    ("20261225140000_FirstMorning", True),
     ("20261225140000_Pages", True),
+    ("20261225150000_AskBotToLookUp", True),
     ("20261225150000_YourChats", True),
     ("20261225160000_ChatNotes", True),
+    ("20261225160000_MemoryModels", True),
+    ("20261225170000_Awareness", True),
     ("20261225170000_ChatTitles", True),
+    ("20261225180000_NoticedEvents", True),
+    ("20261225190000_WatchedSources", True),
+    ("20261225200000_FollowUps", True),
+    ("20261225210000_LookAgain", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

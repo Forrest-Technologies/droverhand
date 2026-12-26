@@ -175,7 +175,9 @@ async def append_note(work: TenantWork, child: UUID) -> UUID | None:
         """SELECT r.id,r.status,r.trigger,r.bot_id,r.thread_id,r.principal_user_id,r.trigger_message_id,
            p.bot_id asking_id,b.is_chat_host,CASE WHEN b.is_chat_host THEN 'You' ELSE b.name END asking_name
            FROM runs r JOIN runs p ON p.id=r.parent_run_id JOIN bots b ON b.id=p.bot_id
-           WHERE r.id=$1""",
+           WHERE r.id=$1 AND NOT (p.trigger='initiative' AND EXISTS (
+             SELECT FROM tool_calls c WHERE c.id=r.parent_tool_call_id
+               AND c.tool_name='ask_bot_to_look_up'))""",
         child,
     )
     if (

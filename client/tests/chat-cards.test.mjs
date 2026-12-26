@@ -310,6 +310,8 @@ test('dismissOutreach posts exact v1 payload with default and explicit stopRemin
         feedback: null,
         draftThreadId: null,
         approval: null,
+        introduction: null,
+        watching: null,
     })
 
     const second = await handleChatCards(http, 'dismissOutreach', {
@@ -327,6 +329,8 @@ test('dismissOutreach posts exact v1 payload with default and explicit stopRemin
             state: 'denied',
             arguments: null,
         },
+        introduction: null,
+        watching: null,
     })
 
     assert.deepEqual(seen, [
@@ -945,6 +949,8 @@ test('chat projections expose safe outreach and rule suggestion fields on messag
             state: 'pending',
             arguments: '{"to":"team@example.com","body":"[redacted]"}',
         },
+        introduction: null,
+        watching: null,
     })
     assert.equal('suggestion' in withOutreach, false)
 

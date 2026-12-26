@@ -67,6 +67,7 @@ async function check(page, origin, width) {
     }
     const feed = { toolId: randomUUID(), selected: true, name: '', connection: '' }
     const settings = {
+        lead: { botId: randomUUID(), name: 'Sample planner with a long name that has to wrap' },
         level: 'suggest',
         sources: ['notes', 'conversations'],
         quietHours: { start: '21:00', end: '07:00', timeZone: 'UTC' },
@@ -80,6 +81,9 @@ async function check(page, origin, width) {
         changeFeeds: [feed],
         botAllowed: true,
         deploymentAllowed: true,
+        budgetSpent: true,
+        budgetResetsAt: '2027-01-05T00:00:00Z',
+        spend: { cost: 1.25, currency: 'USD', inputTokens: 1000, outputTokens: 200, hasUnpricedCalls: false },
     }
     const routine = {
         id: randomUUID(),
@@ -165,26 +169,32 @@ async function check(page, origin, width) {
             Object.assign(routine, { enabled: false, nextRunAt: null })
             return reply(routine)
         }
-        if (path === target + '/initiative' && method === 'GET') {
+        if (path === '/me/initiative/lead' && method === 'PUT') {
+            const chosen = request.postDataJSON()
+            writes.push(chosen)
+            settings.lead = { botId: chosen.botId, name: bot.name }
+            return reply(settings)
+        }
+        if (path === '/me/initiative' && method === 'GET') {
             if (!reads++) {
                 await loading.promise
                 return reply({}, 503)
             }
             return reply(settings)
         }
-        if (path === target + '/initiative/pause' && method === 'PUT') {
+        if (path === '/me/initiative/pause' && method === 'PUT') {
             writes.push(request.postDataJSON())
             settings.pausedUntil = writes.at(-1).paused ? '2099-01-01T00:00:00Z' : null
             return reply(settings)
         }
-        if (path === target + '/initiative' && method === 'PUT') {
+        if (path === '/me/initiative' && method === 'PUT') {
             const body = request.postDataJSON()
             writes.push(body)
             Object.assign(settings, body, { changeFeeds: body.changeFeeds.length ? [feed] : [] })
             return reply(settings)
         }
-        if (path === target + '/plan' && method === 'GET') return reply(settings.plan)
-        if (path === target + '/plan' && method === 'POST') {
+        if (path === '/me/plan' && method === 'GET') return reply(settings.plan)
+        if (path === '/me/plan' && method === 'POST') {
             const item = {
                 ...request.postDataJSON(),
                 id: randomUUID(),
@@ -195,7 +205,7 @@ async function check(page, origin, width) {
             settings.plan.push(item)
             return reply(item, 201)
         }
-        if (path === target + '/plan/' + settings.plan[0]?.id) {
+        if (path === '/me/plan/' + settings.plan[0]?.id) {
             if (method === 'DELETE') {
                 writes.push(path)
                 settings.plan.pop()
@@ -219,7 +229,13 @@ async function check(page, origin, width) {
     loading.resolve()
     await fit('Couldn’t load from the server. Try again.')
     await act('Try again')
-    await fit('Daily budget of 1.25 USD')
+    await fit('Daily limit: USD 1.25')
+    await fit('Used today: USD 1.25')
+    await fit(/^You’ve reached today’s limit\. Background work starts again .+\.$/)
+    await alternate('Make Sample Scout my lead')
+    await fit('Sample Scout is now your lead.')
+    assert.equal(writes.shift().botId, bot.id)
+    assert.equal(await button('Make Sample Scout my lead').count(), 0)
     await act('Pause for today')
     await alternate('Resume')
     await fit('Pause cleared.')
@@ -229,7 +245,7 @@ async function check(page, origin, width) {
     )
     await act('Edit settings')
     await fit('Initiative level')
-    await alternate('Daily budget, Tokens')
+    await alternate('Daily limit, Tokens')
     await field('Tokens per day').fill('1200')
     await field('Start').fill('20:00')
     await field('Weekday brief time').fill('07:45')
@@ -249,7 +265,7 @@ async function check(page, origin, width) {
     assert.equal(settings.briefTime, '07:45')
     assert.deepEqual(settings.changeFeeds, [])
     await act('See the game plan')
-    await fit('Add a goal, deadline or idea for this bot to keep track of with you.')
+    await fit('Add goals, deadlines or ideas you want your bots to track.')
     await alternate('Add entry')
     const long = 'Sample-' + 'trail'.repeat(25)
     await field('Plan entry').fill(long)
@@ -280,10 +296,10 @@ async function check(page, origin, width) {
     await fit('Entry removed.')
     settings.botAllowed = false
     await alternate('Reload game plan')
-    await fit('Add a goal, deadline or idea for this bot to keep track of with you.')
+    await fit('Add goals, deadlines or ideas you want your bots to track.')
     await act('Back to initiative')
     await act('Reload initiative')
-    await fit('Initiative is off for this bot.')
+    await fit('Sample Scout has initiative turned off.')
     assert.equal(await button('Pause for today').count(), 0)
     await act('Close initiative')
 
@@ -331,8 +347,8 @@ async function check(page, origin, width) {
     await alternate('Chat with Sample Scout')
     await button('Conversations').waitFor()
     await act('Initiative for Sample Scout')
-    await fit('This bot is paused.')
+    await fit('This bot is paused. If you have another bot, it becomes your lead.')
     await alternate('See the game plan')
-    await fit('Add a goal, deadline or idea for this bot to keep track of with you.')
+    await fit('Add goals, deadlines or ideas you want your bots to track.')
     assert.deepEqual(errors, [])
 }

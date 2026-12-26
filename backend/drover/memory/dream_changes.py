@@ -7,20 +7,19 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal, cast
 from uuid import UUID
 
 import asyncpg
 
+from drover.awareness import items
 from drover.memory.contracts import MemoryNoteOrigin
 from drover.memory.service import (
     _NOTE_LOCK_SEED,
-    _PLAN_LOCK_SEED,
     Access,
     DbConnection,
     MemoryPlans,
-    _json_object,
     _removed,
     _text_length,
     removed_from_json,
@@ -90,6 +89,8 @@ class Held:
     plan: dict[str, Any]
     plan_at: datetime | None
     messages: dict[str, MemoryNoteOrigin] = field(default_factory=dict)
+    # The messages something in the plan was already made of, also when it is closed by now.
+    used_up: frozenset[str] = frozenset()
 
     def entries(self, name: str) -> list[Stored]:
         return cast("list[Stored]", self.plan.setdefault(name, []))
@@ -101,7 +102,7 @@ class Held:
 
     def copy(self) -> Held:
         plan = cast("dict[str, Any]", json.loads(json.dumps(self.plan)))
-        return Held(dict(self.notes), plan, self.plan_at, self.messages)
+        return Held(dict(self.notes), plan, self.plan_at, self.messages, self.used_up)
 
 
 def note_value(row: asyncpg.Record) -> Stored:
@@ -110,24 +111,22 @@ def note_value(row: asyncpg.Record) -> Stored:
 
 async def hold(db: DbConnection, bot: UUID, user: UUID) -> None:
     """Keeps every other change to these notes and this plan out until the transaction ends."""
-    for seed in (_NOTE_LOCK_SEED, _PLAN_LOCK_SEED):
-        await MemoryPlans._lock(db, bot, user, seed)
+    await MemoryPlans._lock(db, bot, user, _NOTE_LOCK_SEED)
+    await items.lock_plan(db, user)
 
 
 async def read_held(
     db: DbConnection, bot: UUID, user: UUID, changes: Sequence[Change] = ()
 ) -> Held:
     notes = await MemoryPlans._notes(db, bot, user)
-    plan = await db.fetchrow(
-        """SELECT content::text AS content,updated_at FROM bot_plans
-           WHERE bot_id=$1 AND audience_user_id=$2""",
-        bot,
-        user,
-    )
+    plan, plan_at = await items.read_plan(db, user)
     cited = [UUID(change.message) for change in changes if change.message]
     messages = (
         await db.fetch(
-            f"""SELECT m.id,m.thread_id,t.is_main FROM messages m JOIN threads t ON t.id=m.thread_id
+            f"""SELECT m.id,m.thread_id,t.is_main,EXISTS(SELECT FROM awareness_items i
+                  WHERE i.audience_user_id=$2
+                  AND i.evidence @> jsonb_build_array(jsonb_build_object('ref',m.id::text))) AS used
+                FROM messages m JOIN threads t ON t.id=m.thread_id
                 WHERE m.id=ANY($3::uuid[]) AND t.bot_id=$1 AND {SPOKEN}""",  # noqa: S608 - fixed text.
             bot,
             user,
@@ -138,20 +137,42 @@ async def read_held(
     )
     return Held(
         {str(row["id"]): note_value(row) for row in notes},
-        _json_object(plan["content"]) if plan else {name: [] for name in LISTS},
-        plan["updated_at"] if plan else None,
+        {name: [] for name in LISTS} | (plan or {}),
+        plan_at,
         {
             str(row["id"]): MemoryNoteOrigin(
                 threadId=row["thread_id"], messageId=row["id"], isMain=row["is_main"]
             )
             for row in messages
         },
+        frozenset(str(row["id"]) for row in messages if row["used"]),
     )
 
 
 def _find(held: Held, stored: Stored) -> int | None:
-    entries = held.entries(stored["list"])
-    return entries.index(stored["entry"]) if stored["entry"] in entries else None
+    """Where the entry is as the dream saw it. A dream kept before the plan was the person's own does
+    not name the bot that wrote an entry, and the same moment may be written in another way."""
+    wanted = _facts(stored["entry"])
+    for place, entry in enumerate(held.entries(stored["list"])):
+        facts = _facts(entry)
+        if wanted["bot_id"] is None:
+            facts["bot_id"] = None
+        if facts == wanted:
+            return place
+    return None
+
+
+def _facts(entry: Stored) -> Stored:
+    facts = {
+        "bot_id": None,
+        "tainted": False,
+        **{key: entry.get(key) for key in ("id", "text", "source", "source_ref")},
+        **{key: entry[key] for key in ("bot_id", "tainted") if entry.get(key)},
+    }
+    for key in ("due", "updated_at"):
+        value = entry.get(key)
+        facts[key] = datetime.fromisoformat(value) if isinstance(value, str) else None
+    return facts
 
 
 def _same_note(held: Held, note: Stored) -> bool:
@@ -176,12 +197,17 @@ def _make_plan(held: Held, change: Change, now: datetime) -> bool:
     after = change.after
     if change.kind == "added" and after is not None:
         said = {text_of(entry) for name in LISTS for entry in held.entries(name)}
-        if change.message not in held.messages or text_of(after) in said:
+        if (
+            change.message not in held.messages
+            or change.message in held.used_up
+            or text_of(after) in said
+        ):
             return False
     change.at = []
     for entry in change.before:
-        place = held.entries(entry["list"]).index(entry["entry"])
-        held.entries(entry["list"]).pop(place)
+        place = cast("int", _find(held, entry))
+        # What is taken away is kept as it stood, so an undo puts back exactly that.
+        entry["entry"] = held.entries(entry["list"]).pop(place)
         change.at.append(place)
     if after is not None:
         after["entry"]["updated_at"] = now.isoformat()
@@ -269,9 +295,8 @@ async def save(
         )
     if after.plan == before.plan:
         return
+    await items.save_plan(
+        db, access.space_id, access.user_id, before.plan, after.plan, plan_at or datetime.now(UTC)
+    )
     if plan_at is None:
-        await db.execute(
-            "DELETE FROM bot_plans WHERE bot_id=$1 AND audience_user_id=$2", bot, access.user_id
-        )
-    else:
-        await MemoryPlans._save_plan(db, access, bot, after.plan, plan_at)
+        await db.execute("DELETE FROM person_plans WHERE audience_user_id=$1", access.user_id)

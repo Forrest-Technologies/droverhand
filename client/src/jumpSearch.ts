@@ -25,6 +25,7 @@ const settings: Record<Setting, [string, string?]> = {
     device: ['Chat on this device', 'layout reading sending keyboard'],
     password: ['Change password'],
     'Fallback models': ['Fallback models'],
+    memoryModels: ['Memory models'],
     replyStyle: ['My reply style'],
     notifications: ['Notifications', 'alerts'],
     routines: ['Routines', 'schedules'],
@@ -51,6 +52,8 @@ export function destinations(bots: Bot[] | undefined, threads: Thread[], manage:
     }
     for (const panel of Object.keys(settings) as Setting[]) {
         if (!manage && (panel === 'rules' || panel === 'Status')) continue
+        // Only the server owner has this one, and nothing here says who that is. Settings asks the server.
+        if (panel === 'memoryModels') continue
         rows.push({ key: 'setting:' + panel, title: settings[panel][0], place: { kind: 'setting', panel } })
     }
     for (const tab of tabs) rows.push({ key: tab, title: tab, place: { kind: 'screen', tab } })

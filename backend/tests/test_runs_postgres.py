@@ -591,24 +591,30 @@ async def test_readers_leave_while_a_reconnect_hangs(
 
 
 async def test_a_connection_lost_as_it_starts_to_listen_is_reported_as_that(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+    app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    listeners = Notifications(app_pool)
     listen = asyncpg.Connection.add_listener
 
     async def lose(
         connection: asyncpg.Connection[asyncpg.Record], channel: str, callback: Any
     ) -> None:
-        await database.execute("SELECT pg_terminate_backend($1)", connection.get_server_pid())
+        # Lose the session after the first LISTEN, while the other channels still need it.
+        # Terminating it from a second session races the driver's next query with shutdown.
         await listen(connection, channel, callback)
+        # Only the test login can terminate the session it opened for drover_app.
+        await connection.execute("RESET ROLE; SELECT pg_terminate_backend(pg_backend_pid())")
 
     with monkeypatch.context() as losing:
         losing.setattr(asyncpg.Connection, "add_listener", lose)
-        with pytest.raises((asyncpg.PostgresError, OSError)):
-            async with Notifications(app_pool).run(uuid4()):
+        with pytest.raises((asyncpg.AdminShutdownError, asyncpg.ConnectionDoesNotExistError)):
+            async with listeners.run(uuid4()):
                 raise AssertionError("Nothing listens")
     assert app_pool.raw_pool.get_size() == app_pool.raw_pool.get_idle_size()
-    async with Notifications(app_pool).run(uuid4()):
-        pass
+    root = uuid4()
+    async with listeners.run(root) as wake, asyncio.timeout(5):
+        await publish_run_changed(app_pool, root)
+        await wake.wait()
 
 
 async def test_a_signal_stream_ends_when_signals_were_missed(

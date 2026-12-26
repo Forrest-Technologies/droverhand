@@ -148,6 +148,28 @@ They are settings and not deployment rules: the call uses the space's own connec
 
 `ModelCapabilities.embeddings` marks a model that makes embeddings. No model list this server reads says so, and a name is not proof, so an admin ticks it with `PUT /{id}/model-settings`.
 
+### Models for a memory service
+
+A memory service needs a chat model and an embedding model. It gets no provider key: it calls this server, and the server calls the provider with the connection the server owner chose. The code is `drover/memory/relay.py` (the listener) and `drover/memory/model_choice.py` (the choice).
+
+**The listener** runs in the API process on a port of its own (`Drover__Memory__Relay__Port`) and is off without one. It must differ from the public port, and the server does not start when they are the same. Never publish it: a platform that publishes one port keeps publishing the public one. It serves `POST /v1/chat/completions` and `POST /v1/embeddings` in the OpenAI wire format, and nothing else. It is not an endpoint for people or other apps.
+
+- **What a request decides.** The messages or the texts, the output limit and whether the answer is JSON. The model is always the chosen one, so a `model` in the request is ignored, and an answer calls it `memory`. An address or a key in the request is ignored too. `temperature` and `top_p` must be numbers in range and are not passed on, because some models refuse them. A request with any other field, such as streaming or tools, is refused.
+- **Vector size.** An answer has the size stored with the choice. A request for another size is refused, and so is a provider's answer that has another one, so a memory service never stores vectors it cannot compare.
+- **Limits.** 1 MB for a body, 200 messages, 100 texts, 8,000 output tokens (2,000 when the request names none), 15 seconds to send the body, 120 seconds for the provider, four chat calls and eight embedding calls at a time. One more is answered 429 with a time to try again.
+- **Nothing chosen**, a connection that is gone or turned off, or a chooser who no longer administers the space: 503 with a fixed sentence. A provider's own words never reach the memory service.
+- **No transaction is open during a provider's call.** The choice, the connection and the key are read for each call, so a change counts from the next one.
+
+**The choice** is made on **Settings**, **Memory models** (`/api/memory-models`), by the server owner only. It is one chat and one embedding model, from connections in spaces the server owner owns or administers. The client offers those of the open space. A plan sign-in cannot be chosen: it belongs to one person and works only for that person. The page says that text of private conversations from every space on the server goes to the provider of the chosen models.
+
+An embedding model is asked for one vector when it is chosen, to learn its size. When the model or the size differs from the last choice, the server answers 409 and wants `confirm`, because the memory service then builds what it recalls again. The last choice is still known after it was turned off or its connection was removed.
+
+A server with no embedding model starts and answers chats as before. The page says which model is missing.
+
+**The cost** of a call is one usage record in the space of the connection, listed in Usage as memory ([02-data-model.md](02-data-model.md#sandboxes-files-secrets-audit)). No text is recorded.
+
+Proof: `test_memory_models_postgres.py` and `test_memory_relay.py`.
+
 ### Stored fallback chains
 
 In the shared client, **Settings → Fallback models** shows the space order to members. Owners and admins

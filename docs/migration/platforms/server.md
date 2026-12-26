@@ -74,12 +74,12 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Write skills and give them to bots](../capabilities.md#botsskills) | 19 | Missing |
 | [Knowledge bases of linked pages](../capabilities.md#botsknowledge) | 19 | Missing |
 | [Memory, compaction and note limits](../capabilities.md#botsmemory-settings) | 1 | Implemented |
-| [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 14 | Implemented |
+| [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 15 | Implemented |
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | 11 | Implemented |
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | 3 | Missing |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | 1 | Implemented |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | 1 | Implemented |
-| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | 10 | Implemented |
+| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | 19 | Implemented |
 | [Choose when a bot notifies you](../capabilities.md#botsnotify) | 2 | Implemented |
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | 13 | Partial |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | 10 | Missing |
@@ -95,6 +95,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | 13 | Partial |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 6 | Implemented |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Implemented |
+| [Memory models for the whole server](../capabilities.md#modelsmemory-models) | 3 | Implemented |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | 16 | Partial |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | 6 | Implemented |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Implemented |

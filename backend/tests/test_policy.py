@@ -23,7 +23,7 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 138
+    assert len(overrides) == 144
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
@@ -69,6 +69,12 @@ MATRIX = (
     ("MinScheduleIntervalMinutes", "1", "15"),
     ("InitiativeCheckMinutes", "15", "15"),
     ("InitiativePassMinutes", "30", "30"),
+    ("InitiativeDailyCostCents", "500", "500"),
+    ("MaxInitiativeDailyCostCents", "No limit", "No limit"),
+    ("MaxAwarenessEventDays", "30", "30"),
+    ("MaxAwarenessLogDays", "30", "30"),
+    ("LookAgainGapMinutes", "60", "60"),
+    ("MaxLooksPerDay", "20", "20"),
     ("MaxSchedulesPerSpace", "1000", "100"),
     ("MaxSchedulesPerBot", "20", "20"),
     ("AllowCallRoutines", "true", "false"),

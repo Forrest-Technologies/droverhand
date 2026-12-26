@@ -4,7 +4,7 @@ export type Origin = { threadId: string; messageId: string }
 export type Note = {
     id: string; text: string; writtenBy: string; changedAt: string; origin?: Origin; given?: boolean; tainted?: boolean
 }
-export type Memory = { enabled: boolean; nearlyFull: boolean; notes: Note[]; allowance?: number }
+export type Memory = { enabled: boolean; nearlyFull: boolean; notes: Note[]; allowance?: number; keptPrivate?: boolean }
 export type Exchange = Origin & {
     file: StoredFile
     fromBot: boolean

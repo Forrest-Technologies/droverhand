@@ -45,9 +45,11 @@ from drover.mcp import mcp_routes
 from drover.meaning.routes import meaning_routes
 from drover.memory import memory_routes, shared_memory_routes
 from drover.memory.dream_routes import dream_routes
+from drover.memory.model_choice import memory_model_routes
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
+from drover.models.embeddings import EmbeddingOptions, EmbeddingService
 from drover.models.fallbacks import fallback_routes
 from drover.models.picker import picker_routes
 from drover.pages import page_routes
@@ -128,6 +130,7 @@ def create_app(
     client_files: ClientFiles | None = None,
     max_streams: int = MAX_STREAMS,
     stopping: Stopping | None = None,
+    memory_relay: bool = False,
 ) -> FastAPI:
     limits = limits or RateLimits()
     stopping = stopping or Stopping()
@@ -377,6 +380,16 @@ def create_app(
     app.include_router(dream_routes(auth, pool, policy))
     app.include_router(meaning_routes(auth, pool, policy))
     app.include_router(knowledge_routes(auth, pool, policy, files))
+    app.include_router(
+        memory_model_routes(
+            auth,
+            pool,
+            vault,
+            policy,
+            EmbeddingService(pool, vault, policy, EmbeddingOptions.load(os.environ)),
+            listening=memory_relay,
+        )
+    )
     app.include_router(page_routes(auth, pool, policy))
     app.include_router(usage_routes(auth, pool))
     app.include_router(signin_routes(auth, pool, vault, policy))

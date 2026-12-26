@@ -54,7 +54,7 @@ def _settings(budget: dict[str, object] | None = None) -> dict[str, object]:
 async def _stored_cost(database: asyncpg.Connection[Any]) -> tuple[str, str | None]:
     row = await database.fetchrow(
         """SELECT jsonb_typeof(daily_budget->'cost') kind,daily_budget->>'cost' cost
-           FROM bot_initiative"""
+           FROM person_initiative"""
     )
     assert row is not None
     return row["kind"], row["cost"]
@@ -134,19 +134,19 @@ async def test_daily_cost_budget_rejects_what_is_not_a_positive_amount(
     body = json.dumps(_settings({"cost": "COST"})).replace('"COST"', cost)
     refused = await client.put(url, content=body, headers={"content-type": "application/json"})
     assert refused.status_code == 400, refused.text
-    assert not await database.fetchval("SELECT count(*) FROM bot_initiative")
+    assert not await database.fetchval("SELECT count(*) FROM person_initiative")
 
 
 @pytest.mark.parametrize(
-    ("budget", "may_run"),
-    [("0.3000000000000000000001", True), ("0.3", False)],
+    ("budget", "stop"),
+    [("0.3000000000000000000001", None), ("0.3", "limit")],
 )
 async def test_cost_budget_is_compared_with_spend_exactly(
     seeded: Seeded,
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
     budget: str,
-    may_run: bool,
+    stop: str | None,
 ) -> None:
     client, url, access, bot_id = seeded
     saved = await client.put(url, json=_settings({"cost": budget}))
@@ -167,10 +167,9 @@ async def test_cost_budget_is_compared_with_spend_exactly(
         bot_id,
     )
     dispatcher = InitiativeDispatcher(app_pool)
-    assert (
-        await dispatcher.recheck_before_inference(access.space_id, bot_id, access.user_id)
-        is may_run
-    )
+    await database.execute("UPDATE runs SET trigger='initiative' WHERE id=$1", queued[1])
+    found = await dispatcher.stop_before_inference(access.space_id, bot_id, access.user_id)
+    assert found == stop
 
 
 def _assert_midnight(paused_until: str, zone: str) -> None:
@@ -206,7 +205,7 @@ async def test_pause_before_any_save_ends_at_the_device_midnight(
     client, url, access, bot_id = seeded
     # The row a first conversation enrolls: every default, so UTC that nobody chose.
     await database.execute(
-        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
+        """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,next_check_at)
            VALUES($1,$2,$3,now())""",
         access.space_id,
         bot_id,
@@ -215,8 +214,9 @@ async def test_pause_before_any_save_ends_at_the_device_midnight(
     paused = await client.put(f"{url}/pause", json={"paused": True, "timeZone": "Asia/Kolkata"})
     assert paused.status_code == 200, paused.text
     _assert_midnight(paused.json()["pausedUntil"], "Asia/Kolkata")
-    # Pausing is not saving settings: the stored quiet hours are left as they were.
-    assert paused.json()["quietHours"]["timeZone"] == "UTC"
+    # Nobody chose UTC, so the device's zone is kept from here on, with the first brief in it.
+    assert paused.json()["quietHours"]["timeZone"] == "Asia/Kolkata"
+    assert paused.json()["nextBriefAt"] is not None
 
 
 async def test_pause_after_a_save_keeps_the_saved_zone(seeded: Seeded) -> None:
@@ -236,7 +236,7 @@ async def test_settings_of_another_person_stay_untouched_by_a_first_pause(
     client, url, access, bot_id = seeded
     other = uuid4()
     await database.execute(
-        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,level)
+        """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level)
            VALUES($1,$2,$3,'act')""",
         access.space_id,
         bot_id,
@@ -246,13 +246,13 @@ async def test_settings_of_another_person_stay_untouched_by_a_first_pause(
     assert paused.status_code == 200, paused.text
     assert paused.json()["level"] == "draft"
     theirs = await database.fetchrow(
-        """SELECT paused_until,quiet_hours->>'time_zone' zone FROM bot_initiative
+        """SELECT paused_until,quiet_hours->>'time_zone' zone FROM person_initiative
            WHERE audience_user_id=$1""",
         other,
     )
     assert theirs is not None
     assert (theirs["paused_until"], theirs["zone"]) == (None, "UTC")
-    assert await database.fetchval("SELECT count(*) FROM bot_initiative") == 2
+    assert await database.fetchval("SELECT count(*) FROM person_initiative") == 2
 
 
 @pytest.mark.parametrize("tokens", [42, "42", "9223372036854775807"])
@@ -275,7 +275,7 @@ async def test_resume_repairs_only_enabled_unscheduled_rows(
 ) -> None:
     client, url, access, bot_id = seeded
     await database.execute(
-        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,level,paused_until)
+        """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,paused_until)
            VALUES($1,$2,$3,$4,now())""",
         access.space_id,
         bot_id,

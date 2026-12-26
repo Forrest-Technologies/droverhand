@@ -321,3 +321,10 @@ test('unreadable usage answers fail closed and unknown actions stay unmapped', a
     assert.throws(() => readBotRunsUsage(runs({ runs: [run({ runId: 'nope' })] })), CrewUsageProblem)
     assert.throws(() => periodOf({ period: 'year' }), /today, 7d, or 30d/)
 })
+
+test('memory has its own total, which belongs to no bot', () => {
+    const view = readCrewUsage(crew({ crew: [], memory: figure({ cost: 0.4, inputTokens: 50, outputTokens: 8 }) }))
+    assert.deepEqual(view.rows, [])
+    assert.deepEqual(view.memory, { cost: 'USD 0.40', input: '50', output: '8' })
+    for (const memory of [null, undefined]) assert.equal('memory' in readCrewUsage(crew({ memory })), false)
+})

@@ -242,6 +242,42 @@
       "enforcedBy": "InitiativeChecks, which holds back a pass started by a change"
     },
     {
+      "rule": "InitiativeDailyCostCents",
+      "setting": "500",
+      "isEnforced": true,
+      "enforcedBy": "The initiative check, for a person who chose no daily limit of their own"
+    },
+    {
+      "rule": "MaxInitiativeDailyCostCents",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "Initiative settings, when a person saves a daily limit, and the initiative check"
+    },
+    {
+      "rule": "MaxAwarenessEventDays",
+      "setting": "30",
+      "isEnforced": true,
+      "enforcedBy": "InitiativeDispatcher, at each check for a person: older rows of awareness_events are removed"
+    },
+    {
+      "rule": "MaxAwarenessLogDays",
+      "setting": "30",
+      "isEnforced": true,
+      "enforcedBy": "InitiativeDispatcher, at each check for a person: older lines of awareness_log are removed"
+    },
+    {
+      "rule": "LookAgainGapMinutes",
+      "setting": "60",
+      "isEnforced": true,
+      "enforcedBy": "plan.look_again, and the initiative check when a look has to wait"
+    },
+    {
+      "rule": "MaxLooksPerDay",
+      "setting": "20",
+      "isEnforced": true,
+      "enforcedBy": "The initiative check, before a look at an open matter starts a planning pass"
+    },
+    {
       "rule": "MaxSchedulesPerSpace",
       "setting": "1000",
       "isEnforced": true,
@@ -689,7 +725,7 @@
       "rule": "AllowMemoryService",
       "setting": "true",
       "isEnforced": true,
-      "enforcedBy": "Memory service registration at server start, MemoryFeed, and RunExecutor"
+      "enforcedBy": "Memory service registration and the private model address for it at server start, MemoryFeed, and RunExecutor"
     },
     {
       "rule": "AllowMemorySearch",

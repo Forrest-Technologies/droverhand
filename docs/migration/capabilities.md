@@ -701,11 +701,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Read, change, forget and restore memory notes.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Evidence, 2026-12-24: Chromium sample covers notes for every bot, import, search and export of notes, the memory service switch, the context meter and the model picker, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/memory.mjs](../../client/browser/memory.mjs)
-- Tests: [client/tests/memory.test.mjs](../../client/tests/memory.test.mjs), [backend/tests/test_memory_postgres.py](../../backend/tests/test_memory_postgres.py), [client/tests/memory-notes.test.mjs](../../client/tests/memory-notes.test.mjs), [client/tests/shared-memory.test.mjs](../../client/tests/shared-memory.test.mjs), [backend/tests/test_shared_memory_postgres.py](../../backend/tests/test_shared_memory_postgres.py)
-- Current source: [client/src/BotRecords.tsx](../../client/src/BotRecords.tsx), [client/src/AboutYou.tsx](../../client/src/AboutYou.tsx), [client/src/ChatNoteLine.tsx](../../client/src/ChatNoteLine.tsx), [client/src/ImportNotes.tsx](../../client/src/ImportNotes.tsx), [client/src/MemoryPanel.tsx](../../client/src/MemoryPanel.tsx), [client/src/NoteRow.tsx](../../client/src/NoteRow.tsx), [client/src/sharedMemoryHandlers.ts](../../client/src/sharedMemoryHandlers.ts)
+- Tests: [client/tests/memory.test.mjs](../../client/tests/memory.test.mjs), [backend/tests/test_memory_postgres.py](../../backend/tests/test_memory_postgres.py), [client/tests/memory-notes.test.mjs](../../client/tests/memory-notes.test.mjs), [client/tests/shared-memory.test.mjs](../../client/tests/shared-memory.test.mjs), [backend/tests/test_shared_memory_postgres.py](../../backend/tests/test_shared_memory_postgres.py), [backend/tests/test_awareness_postgres.py](../../backend/tests/test_awareness_postgres.py)
+- Current source: [client/src/BotRecords.tsx](../../client/src/BotRecords.tsx), [client/src/AboutYou.tsx](../../client/src/AboutYou.tsx), [client/src/ChatNoteLine.tsx](../../client/src/ChatNoteLine.tsx), [client/src/ImportNotes.tsx](../../client/src/ImportNotes.tsx), [client/src/MemoryPanel.tsx](../../client/src/MemoryPanel.tsx), [client/src/KeepPrivate.tsx](../../client/src/KeepPrivate.tsx), [client/src/NoteRow.tsx](../../client/src/NoteRow.tsx), [client/src/sharedMemoryHandlers.ts](../../client/src/sharedMemoryHandlers.ts)
 - Old source: [src/Drover.Native/Chat/MemoryPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/MemoryPanel.cs)
-- Server operations: `ListMemoryNotes`, `AddMemoryNote`, `RestoreMemoryNote`, `RemoveMemoryNote`, `ChangeMemoryNote`, `ForgetMemoryNote`, `ListSharedNotes`, `AddSharedNote`, `ChangeSharedNote`, `RemoveSharedNote`, `ProposeImportedNotes`, `SetChatNotePreference`, `UndoChatNote`, `SaveImportedNotes`
-- Client actions: `memory`, `addNote`, `changeNote`, `forgetNote`, `restoreNote`
+- Server operations: `ListMemoryNotes`, `AddMemoryNote`, `RestoreMemoryNote`, `RemoveMemoryNote`, `ChangeMemoryNote`, `ForgetMemoryNote`, `ListSharedNotes`, `AddSharedNote`, `ChangeSharedNote`, `RemoveSharedNote`, `ProposeImportedNotes`, `SetChatNotePreference`, `UndoChatNote`, `SaveImportedNotes`, `KeepBotPrivate`
+- Client actions: `memory`, `addNote`, `changeNote`, `forgetNote`, `restoreNote`, `keepBotPrivate`
 - Bot settings: `secondary.chat_bot_memory_notes`
 
 ### bots.routines
@@ -786,7 +786,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Initiative settings and the bot's plan.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
-- Gap: Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
+- Gap: Verify enabled planning, live spending and the daily limit on a running server.
 - Work package: [space-automation](work-packages.md#space-automation)
 - Evidence, 2026-12-20: Chromium fixtures exercise initiative settings, plan edits, pause and resume, space routine paging and member turn-off at 360 and 1280 px in light and dark. [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs)
 - Evidence, 2026-12-20: The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach. [client/integration/bot-initiative.mjs](../../client/integration/bot-initiative.mjs)
@@ -794,8 +794,8 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/Initiative.tsx](../../client/src/Initiative.tsx), [client/src/InitiativeFields.tsx](../../client/src/InitiativeFields.tsx), [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts), [client/src/DreamLine.tsx](../../client/src/DreamLine.tsx), [client/src/dreamHandlers.ts](../../client/src/dreamHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotInitiativePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotInitiativePage.cs)
 - Old routes: `/bots/{BotId}/initiative`
-- Server operations: `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`, `ListDreams`, `DecideDream`, `UndoDream`
-- Client actions: `botInitiative`, `setBotInitiative`, `pauseBotInitiative`, `botPlan`, `addBotPlanEntry`, `changeBotPlanEntry`, `removeBotPlanEntry`, `dreams`, `answerDream`, `undoDream`
+- Server operations: `GetPersonInitiative`, `SetPersonInitiative`, `PausePersonInitiative`, `SetInitiativeLead`, `WatchSource`, `GetPersonPlan`, `AddPersonPlanEntry`, `RemovePersonPlanEntry`, `ChangePersonPlanEntry`, `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`, `ListDreams`, `DecideDream`, `UndoDream`
+- Client actions: `botInitiative`, `setBotInitiative`, `setInitiativeLead`, `watchSource`, `pauseBotInitiative`, `botPlan`, `addBotPlanEntry`, `changeBotPlanEntry`, `removeBotPlanEntry`, `dreams`, `answerDream`, `undoDream`
 - Bot settings: `secondary.bot_initiative_and_plan`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1254](https://github.com/Forrest-Technologies/droverhand/issues/1254), [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259)
 
@@ -1049,6 +1049,19 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Server operations: `DisconnectDecisionModel`, `GetDecisionModel`, `SetDecisionModel`, `SetFastComputerUse`, `ReplaceDecisionModelKey`, `TestDecisionModel`
 - Client actions: `decisionModel`, `setDecisionModel`, `testDecisionModel`, `rekeyDecisionModel`, `removeDecisionModel`, `setFastComputerUse`
 - Related issues: [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018)
+
+### models.memory-models
+
+**Memory models for the whole server.** .NET: not applicable. Wave 4: missing. develop: implemented. Tested: sample in an app.
+
+- Gap: Verify with a running memory service and a live provider, and on native devices.
+- Work package: [models-admin](work-packages.md#models-admin)
+- Evidence, 2026-12-25: Chromium sample covers choosing, confirming, refusing and turning off the memory models, a person who does not own the server, and memory in Usage, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/memoryModels.mjs](../../client/browser/memoryModels.mjs)
+- Tests: [client/tests/memory-models.test.mjs](../../client/tests/memory-models.test.mjs), [client/browser/memoryModels.mjs](../../client/browser/memoryModels.mjs), [backend/tests/test_memory_models_postgres.py](../../backend/tests/test_memory_models_postgres.py), [backend/tests/test_memory_relay.py](../../backend/tests/test_memory_relay.py)
+- Current source: [client/src/memoryModels.ts](../../client/src/memoryModels.ts), [client/src/memoryModelsHandlers.ts](../../client/src/memoryModelsHandlers.ts), [client/src/MemoryModelsSetting.tsx](../../client/src/MemoryModelsSetting.tsx)
+- Server operations: `GetMemoryModels`, `ChooseMemoryModel`, `TurnOffMemoryModel`
+- Client actions: `memoryModels`, `chooseMemoryModel`, `turnOffMemoryModel`
+- Tracking issues: [#2098](https://github.com/Forrest-Technologies/droverhand/issues/2098)
 
 ## Tools and extensions
 

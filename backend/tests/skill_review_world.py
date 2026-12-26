@@ -77,7 +77,7 @@ async def check(world: _World, policy: Policy = DEFAULT) -> list[UUID]:
     """The next check of the initiative loop, and the reviews that wait to run after it. The person
     lets the planning pass read no conversation, so only a review starts."""
     await world.database.execute(
-        """UPDATE bot_initiative SET next_check_at=now()-interval '1 minute',sources='["notes"]'"""
+        """UPDATE person_initiative SET next_check_at=now()-interval '1 minute',sources='["notes"]'"""
     )
     await InitiativeDispatcher(world.pool, policy).run_due()
     return [

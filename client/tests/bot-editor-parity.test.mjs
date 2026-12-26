@@ -187,6 +187,8 @@ test('every bot-configuration endpoint in contracts/openapi/v1.json is covered b
         '/api/spaces/{spaceId}/bots/{botId}/files',
         '/api/spaces/{spaceId}/bots/{botId}/knowledge',
         '/api/spaces/{spaceId}/bots/{botId}/main-thread',
+        // Whose chats a person keeps apart is theirs, not the bot's. The register has it under bots.memory-notes.
+        '/api/spaces/{spaceId}/bots/{botId}/memory/private',
         '/api/spaces/{spaceId}/bots/{botId}/side-chats',
         // Skills arrived after this dated audit. The migration register records them as bots.skills.
         '/api/spaces/{spaceId}/bots/{botId}/skills',

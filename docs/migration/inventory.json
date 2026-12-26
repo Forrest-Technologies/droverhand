@@ -593,6 +593,12 @@
       "shows": "Chromium sample covers knowledge pages, their history, links, import, export and sharing, and search by meaning, at 360 and 1280 px in light and dark. No running server or physical device.",
       "source": "client/browser/knowledge.mjs",
       "date": "2026-12-24"
+    },
+    "react-memory-models": {
+      "level": "sample",
+      "shows": "Chromium sample covers choosing, confirming, refusing and turning off the memory models, a person who does not own the server, and memory in Usage, at 360 and 1280 px in light and dark. No running server or physical device.",
+      "source": "client/browser/memoryModels.mjs",
+      "date": "2026-12-25"
     }
   },
   "decisions": {
@@ -3589,14 +3595,16 @@
         "ProposeImportedNotes",
         "SetChatNotePreference",
         "UndoChatNote",
-        "SaveImportedNotes"
+        "SaveImportedNotes",
+        "KeepBotPrivate"
       ],
       "actions": [
         "memory",
         "addNote",
         "changeNote",
         "forgetNote",
-        "restoreNote"
+        "restoreNote",
+        "keepBotPrivate"
       ],
       "legacySources": [
         "src/Drover.Native/Chat/MemoryPanel.cs"
@@ -3607,6 +3615,7 @@
         "client/src/ChatNoteLine.tsx",
         "client/src/ImportNotes.tsx",
         "client/src/MemoryPanel.tsx",
+        "client/src/KeepPrivate.tsx",
         "client/src/NoteRow.tsx",
         "client/src/sharedMemoryHandlers.ts"
       ],
@@ -3615,7 +3624,8 @@
         "backend/tests/test_memory_postgres.py",
         "client/tests/memory-notes.test.mjs",
         "client/tests/shared-memory.test.mjs",
-        "backend/tests/test_shared_memory_postgres.py"
+        "backend/tests/test_shared_memory_postgres.py",
+        "backend/tests/test_awareness_postgres.py"
       ],
       "evidence": [
         "react-memory"
@@ -3887,6 +3897,15 @@
         "secondary.bot_initiative_and_plan"
       ],
       "operations": [
+        "GetPersonInitiative",
+        "SetPersonInitiative",
+        "PausePersonInitiative",
+        "SetInitiativeLead",
+        "WatchSource",
+        "GetPersonPlan",
+        "AddPersonPlanEntry",
+        "RemovePersonPlanEntry",
+        "ChangePersonPlanEntry",
         "GetBotInitiative",
         "SetBotInitiative",
         "PauseBotInitiative",
@@ -3907,6 +3926,8 @@
       "actions": [
         "botInitiative",
         "setBotInitiative",
+        "setInitiativeLead",
+        "watchSource",
         "pauseBotInitiative",
         "botPlan",
         "addBotPlanEntry",
@@ -3951,7 +3972,7 @@
           "role": "related"
         }
       ],
-      "gap": "Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.",
+      "gap": "Verify enabled planning, live spending and the daily limit on a running server.",
       "package": "space-automation"
     },
     {
@@ -4932,6 +4953,49 @@
       "package": "models-admin",
       "evidence": [
         "react-decision-model"
+      ]
+    },
+    {
+      "id": "models.memory-models",
+      "title": "Memory models for the whole server",
+      "scope": "shared",
+      "states": {
+        "dotnet": "not_applicable",
+        "develop": "implemented",
+        "wave4": "missing"
+      },
+      "tested": "sample",
+      "operations": [
+        "GetMemoryModels",
+        "ChooseMemoryModel",
+        "TurnOffMemoryModel"
+      ],
+      "actions": [
+        "memoryModels",
+        "chooseMemoryModel",
+        "turnOffMemoryModel"
+      ],
+      "sources": [
+        "client/src/memoryModels.ts",
+        "client/src/memoryModelsHandlers.ts",
+        "client/src/MemoryModelsSetting.tsx"
+      ],
+      "tests": [
+        "client/tests/memory-models.test.mjs",
+        "client/browser/memoryModels.mjs",
+        "backend/tests/test_memory_models_postgres.py",
+        "backend/tests/test_memory_relay.py"
+      ],
+      "issues": [
+        {
+          "number": 2098,
+          "role": "tracks"
+        }
+      ],
+      "gap": "Verify with a running memory service and a live provider, and on native devices.",
+      "package": "models-admin",
+      "evidence": [
+        "react-memory-models"
       ]
     },
     {

@@ -176,7 +176,7 @@ async def test_a_planning_pass_is_given_facts_only_when_it_may_read_the_conversa
     await database.execute("UPDATE runs SET trigger='initiative' WHERE id=$1", c.run)
     await database.execute("UPDATE bots SET initiative_allowed=true WHERE id=$1", c.bot)
     await database.execute(
-        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,level,sources)
+        """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,sources)
            VALUES($1,$2,$3,'suggest','["notes"]')""",
         c.space,
         c.bot,
@@ -186,7 +186,8 @@ async def test_a_planning_pass_is_given_facts_only_when_it_may_read_the_conversa
         assert await _facts(feed, c) is None
         assert not provider.requests
         await database.execute(
-            """UPDATE bot_initiative SET sources='["conversations"]' WHERE bot_id=$1""", c.bot
+            """UPDATE person_initiative SET sources='["conversations"]' WHERE lead_bot_id=$1""",
+            c.bot,
         )
         assert await _facts(feed, c) is not None
         # Facts come from the person's conversations and never from the bot's own passes.

@@ -3,6 +3,7 @@
 import asyncio
 import re
 import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ import asyncpg
 import httpx
 from aiohttp import web
 from cryptography.fernet import Fernet
+from test_awareness_postgres import _add, _claim
 from test_mcp_postgres import _seed_execution
 from test_run_shaping_postgres import _chunks, _world
 
@@ -17,11 +19,13 @@ from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
 from drover.agents import ToolCallRequest, ToolOutcome
 from drover.app import create_app
+from drover.awareness import events, evidence
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.meaning.indexer import _Index, _record, _Waiting
 from drover.models.embeddings import EmbeddingBatch
 from drover.policy import DEFAULT, Policy
 from drover.push.service import Devices
+from drover.schedules.service import Access
 from drover.threads.handoff import plain_text, reference_text
 from drover.threads.host import CHAT_TOOLS, chat_host
 from drover.vault import Vault
@@ -30,6 +34,35 @@ from drover.worker.delegation import begin
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim
 from drover.worker.runtime import Runtime
+
+
+async def test_personal_chats_stay_out_of_the_leads_plan_and_activity(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as w:
+        user = await database.fetchval("SELECT id FROM users")
+        access = Access(w.space, user, "owner")
+        lead = await _claim(database, app_pool, access, UUID(w.bot))
+        await _add(app_pool, lead, "Send Ana the scope")
+        await database.execute("UPDATE runs SET status='completed' WHERE id=$1", lead.run)
+        since = datetime.now(UTC)
+        chat = (await w.client.post(w.prefix + "/chats")).json()["id"]
+        run = await w.run(chat, "Personal chat only")
+        assert (await w.status(run))["status"] == "completed"
+        assert "Send Ana the scope" not in str(w.called)
+        message = await database.fetchval("SELECT trigger_message_id FROM runs WHERE id=$1", run)
+        async with lead.begin(app_pool) as work:
+            db = work.connection
+            await events.notice_activity(
+                db, user, since - timedelta(minutes=1), datetime.now(UTC), conversations=True
+            )
+            assert await db.fetchval(
+                "SELECT count(*) FROM awareness_events WHERE bot_id=$1", lead.bot
+            )
+            assert not await db.fetchval(
+                "SELECT count(*) FROM awareness_events WHERE bot_id=$1", w.space
+            )
+            assert await evidence.find(db, user, lead.run, str(message)) is None
 
 
 async def test_first_chats_are_private_and_stream_independently(
@@ -167,7 +200,7 @@ async def test_first_chats_are_private_and_stream_independently(
             assert (
                 await database.fetchval("SELECT count(*) FROM runs WHERE status='completed'") == 2
             )
-            assert not await database.fetchval("SELECT count(*) FROM bot_initiative")
+            assert not await database.fetchval("SELECT count(*) FROM person_initiative")
             assert len((await client.get(prefix + "/chats")).json()["chats"]) == 2
             assert len((await client.get(prefix + "/threads")).json()) == 2
             assert (await w.client.get(paths[0])).status_code == 404
