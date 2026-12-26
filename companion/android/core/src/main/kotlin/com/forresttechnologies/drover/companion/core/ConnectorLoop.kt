@@ -17,9 +17,13 @@ class ConnectorLoop(
     private val statePublisher: suspend (ConnectorStateRequest) -> Unit = { api.sendState(it) },
     private val executor: suspend (ConnectorJobAssignment) -> LocalJobOutcome,
     private val onStatusChange: (ConnectionStatus) -> Unit = {},
-    private val onRemoved: suspend () -> Unit = {},
+    /** Gets the sentence for the person. */
+    private val onRemoved: suspend (String) -> Unit = {},
     private val heartbeatIntervalMs: Long = 15_000L,
     private val stateIntervalMs: Long = 30_000L,
+    /** How long the server keeps a job after its last heartbeat. */
+    private val leaseMs: Long = 45_000L,
+    private val retryMs: Long = 1_000L,
     /** Takes the picture of the window after a step, or answers null when there may be none. */
     private val frame: suspend (ConnectorJobAssignment) -> ByteArray? = { null },
 ) {
@@ -55,9 +59,9 @@ class ConnectorLoop(
             } catch (cancelled: CancellationException) {
                 onStatusChange(ConnectionStatus.Stopped)
                 throw cancelled
-            } catch (_: ConnectorRemovedException) {
+            } catch (removed: ConnectorRemovedException) {
                 onStatusChange(ConnectionStatus.Removed)
-                onRemoved()
+                onRemoved(removed.message.orEmpty())
                 return
             } catch (error: Exception) {
                 onStatusChange(ConnectionStatus.Backoff(error.message ?: "Connection interrupted"))
@@ -71,12 +75,18 @@ class ConnectorLoop(
     private suspend fun executeWithHeartbeat(scope: CoroutineScope, job: ConnectorJobAssignment) {
         var workJob: Job? = null
         val heartbeatJob = scope.launch {
+            var heardAt = System.nanoTime()
             while (isActive) {
                 delay(heartbeatIntervalMs)
                 val keepGoing = try {
-                    api.heartbeat(job)
+                    api.heartbeat(job).also { heardAt = System.nanoTime() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: ConnectorRemovedException) {
+                    false
                 } catch (_: Exception) {
-                    true
+                    // The server may be restarting. The job stays this phone's until its lease ends.
+                    System.nanoTime() - heardAt < leaseMs * 1_000_000L
                 }
                 if (!keepGoing) {
                     workJob?.cancel()
@@ -92,12 +102,29 @@ class ConnectorLoop(
             }
             workJob.join()
             outcome?.let {
-                api.submitResult(job, it)
-                if (ScreenFrames.wanted(job, it)) sendFrame(scope, job)
+                if (submit(job, it) && ScreenFrames.wanted(job, it)) sendFrame(scope, job)
             }
         } finally {
             heartbeatJob.cancel()
         }
+    }
+
+    /** The step was done. Without its result the server would hand the job out, and have it done, again. */
+    private suspend fun submit(job: ConnectorJobAssignment, outcome: LocalJobOutcome): Boolean {
+        var wait = retryMs
+        repeat(RESULT_TRIES - 1) {
+            try {
+                return api.submitResult(job, outcome)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (removed: ConnectorRemovedException) {
+                throw removed
+            } catch (_: Exception) {
+                delay(wait)
+                wait *= 2
+            }
+        }
+        return api.submitResult(job, outcome)
     }
 
     /** Runs beside the next claim. Whatever goes wrong with it is nobody's concern. */
@@ -111,5 +138,9 @@ class ConnectorLoop(
                 // The person's conversation goes on without this picture.
             }
         }
+    }
+
+    private companion object {
+        const val RESULT_TRIES = 4
     }
 }

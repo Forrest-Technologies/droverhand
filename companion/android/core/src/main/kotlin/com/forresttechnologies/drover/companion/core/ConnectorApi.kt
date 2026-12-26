@@ -1,6 +1,7 @@
 package com.forresttechnologies.drover.companion.core
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -29,6 +30,9 @@ class ConnectorApi(
 
     companion object {
         const val REFRESH_MARGIN_MS: Long = 2 * 60 * 1000L
+
+        /** The server's word that a job is no longer this phone's. Any other failure can pass. */
+        private val JOB_GONE = setOf(404, 409, 410)
 
         val wireJson: Json = Json {
             ignoreUnknownKeys = true
@@ -157,15 +161,18 @@ class ConnectorApi(
         return wireJson.decodeFromString<ConnectorJobAssignment>(response.body)
     }
 
+    /** False only when the server says that the job is over. Throws when it says nothing certain. */
     suspend fun heartbeat(job: ConnectorJobAssignment): Boolean {
         val body = wireJson.encodeToString(ConnectorJobHeartbeatRequest(job.claimId))
         val response = send("POST", "/api/connector/jobs/${job.id}/heartbeat", body)
-        if (!response.isSuccessful) return false
+        if (response.code in JOB_GONE) return false
+        if (!response.isSuccessful) throw ConnectorRefusedException("Job heartbeat failed (${response.code}).")
         if (response.body.isBlank()) return true
         return !wireJson.decodeFromString<ConnectorJobHeartbeatResponse>(response.body).cancel
     }
 
-    suspend fun submitResult(job: ConnectorJobAssignment, outcome: LocalJobOutcome) {
+    /** False when the server says that the job is over, so nobody waits for its result. */
+    suspend fun submitResult(job: ConnectorJobAssignment, outcome: LocalJobOutcome): Boolean {
         val pictureBase64 = outcome.pictureBytes?.let { Base64.getEncoder().encodeToString(it) }
         val payload = wireJson.encodeToString(
             ConnectorJobResultRequest(
@@ -176,9 +183,11 @@ class ConnectorApi(
             ),
         )
         val response = send("POST", "/api/connector/jobs/${job.id}/result", payload)
+        if (response.code in JOB_GONE) return false
         if (!response.isSuccessful) {
             throw ConnectorRefusedException("Submitting job result failed (${response.code}).")
         }
+        return true
     }
 
     /**
@@ -206,12 +215,18 @@ class ConnectorApi(
         if (existing != null && nowMillis() + REFRESH_MARGIN_MS < accessExpiresAtMillis) {
             return@withLock
         }
+        // The server replaces the old token as it answers. Stopping before the new one is kept would
+        // leave the phone with a token that the server no longer knows.
+        withContext(NonCancellable) { exchangeToken() }
+    }
+
+    private suspend fun exchangeToken() {
         val credential = store.load() ?: throw ConnectorRemovedException()
         val payload = wireJson.encodeToString(ConnectorRefreshRequest(credential.refreshToken))
         val response = withContext(Dispatchers.IO) {
             ConnectorHttp.request("POST", "$origin/api/connector/refresh", payload)
         }
-        if (response.code == 401 || response.code == 403) {
+        if (response.code == 401) {
             clearToken()
             throw ConnectorRemovedException()
         }
@@ -219,11 +234,11 @@ class ConnectorApi(
             throw ConnectorRefusedException("Token refresh failed (${response.code}).")
         }
         val refreshed = wireJson.decodeFromString<RefreshedTokens>(response.body)
-        accessToken = refreshed.accessToken
-        accessExpiresAtMillis = nowMillis() + (refreshed.expiresIn * 1000L)
         if (refreshed.refreshToken != credential.refreshToken) {
             store.save(credential.copy(refreshToken = refreshed.refreshToken))
         }
+        accessToken = refreshed.accessToken
+        accessExpiresAtMillis = nowMillis() + (refreshed.expiresIn * 1000L)
     }
 
     private suspend fun send(
@@ -238,18 +253,33 @@ class ConnectorApi(
                 ConnectorHttp.request(method, "$origin$path", body, token)
             }
             if (response.code != 401) return response
-            if (attempt > 0) {
-                clearToken()
-                throw ConnectorRemovedException()
-            }
-            clearToken()
-            refresh()
+            // Another request may have renewed the token meanwhile, which ends the one used here.
+            if (accessToken == token) clearToken()
+            if (attempt == 0) refresh()
         }
-        throw ConnectorRemovedException()
+        // The refresh just worked, so the server still knows this phone.
+        throw ConnectorRefusedException("The server did not take this phone's new token.")
     }
 
     private fun clearToken() {
         accessToken = null
         accessExpiresAtMillis = 0L
+    }
+}
+
+/**
+ * One [ConnectorApi] for each pairing. Two would each renew the token, and the one that comes with a
+ * token the other already used would take the phone for removed.
+ */
+class ConnectorClients(private val store: ConnectorTokenStore) {
+    private var pairing: Pair<String, String>? = null
+    private var api: ConnectorApi? = null
+
+    @Synchronized
+    fun of(credential: ConnectorCredential): ConnectorApi {
+        val wanted = credential.origin to credential.connectorId
+        api?.takeIf { pairing == wanted }?.let { return it }
+        pairing = wanted
+        return ConnectorApi(credential.origin, store).also { api = it }
     }
 }

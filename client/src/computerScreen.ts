@@ -9,6 +9,11 @@ import type { ConnectorComputer } from './connectors.ts'
 export const connectorCommand = 'drover-connector'
 export const expiredCodeSentence = 'That code has run out. Add the computer again for a new one.'
 
+/** The release that holds the newest Android companion and browser extension. */
+export const companionRelease = 'https://github.com/Forrest-Technologies/droverhand/releases/tag/companion'
+export const applePhoneSentence =
+    'Bots can’t control an iPhone or iPad, but you can chat with them there while they use an Android phone, computer or browser you paired.'
+
 export type BotChoice = { onlyChosenBots: boolean; botIds: string[] }
 export type BotOption = { id: string; name: string; detail?: string; missing?: boolean }
 export type PermissionLabel = { key: 'routines' | 'shared'; label: string; allowed: boolean }
@@ -20,6 +25,11 @@ export function pairingCommand(origin: string, code: string): string {
     if (!/^https?:\/\/(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::[0-9]{1,5})?$/i.test(address)) return ''
     if (!/^[a-z0-9]{4}(?:-[a-z0-9]{4}){2}$/i.test(code.trim())) return ''
     return `${connectorCommand} ${address} ${code.trim()}`
+}
+
+/** The companion's "Paste from clipboard" fills its address and its code from this. */
+export function phonePairingText(origin: string, code: string): string {
+    return pairingCommand(origin, code).slice(connectorCommand.length + 1)
 }
 
 export function pairingExpired(expiresAt: string, now: number): boolean {

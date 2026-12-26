@@ -12,6 +12,8 @@ import com.forresttechnologies.drover.companion.core.CellularPoll
 import com.forresttechnologies.drover.companion.core.ConnectorApi
 import com.forresttechnologies.drover.companion.core.ConnectorCredential
 import com.forresttechnologies.drover.companion.core.ConnectorRemovedException
+import com.forresttechnologies.drover.companion.core.simSetup
+import com.forresttechnologies.drover.companion.core.takesCalls
 import java.io.DataInputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -22,6 +24,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
@@ -31,13 +35,13 @@ internal class CellularSession(
     private val context: Context,
     private val api: ConnectorApi,
     private val credential: ConnectorCredential,
-    private val state: () -> CompanionUiState,
+    private val state: StateFlow<CompanionUiState>,
     private val status: (String?) -> Unit,
 ) {
     private val preferences = context.getSharedPreferences("cellular-calling", Context.MODE_PRIVATE)
 
     private fun session(): String? {
-        val current = state()
+        val current = state.value
         if (current.simPaused || current.cellularSetupInProgress || current.credential != credential) return null
         return CellularCalls.session(context)
     }
@@ -45,6 +49,11 @@ internal class CellularSession(
     suspend fun run() {
         if (Build.VERSION.SDK_INT < 36) return
         while (currentCoroutineContext().isActive) {
+            state.first {
+                simSetup(
+                    Build.VERSION.SDK_INT, it.cellularSetupInProgress, it.cellularEnabled, it.simPaused, it.cellularConfigured,
+                ).takesCalls
+            }
             val started = SystemClock.elapsedRealtime()
             try {
                 val session = session()
@@ -52,7 +61,7 @@ internal class CellularSession(
                     delay(3_000)
                     continue
                 }
-                val settings = state().settings
+                val settings = state.value.settings
                 val poll = CellularPoll(Build.FINGERPRINT, session, settings.askBeforeContinuing, settings.announceAsAi)
                 val offer = api.pollCellular(poll)
                 currentCoroutineContext().ensureActive()
@@ -88,7 +97,7 @@ internal class CellularSession(
             val accepted = async(Dispatchers.IO) { input.readUnsignedByte() }
             check(withTimeout(15_000) { accepted.await() } == 1)
             api.runCellular(offer, poll, input, output, {
-                val settings = state().settings
+                val settings = state.value.settings
                 session() == poll.session && poll.askBeforeContinuing == settings.askBeforeContinuing &&
                     poll.announceAsAi == settings.announceAsAi
             }, ::shutdown)

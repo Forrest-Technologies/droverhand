@@ -41,7 +41,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.forresttechnologies.drover.companion.BuildConfig
+import com.forresttechnologies.drover.companion.core.AccessibilitySetup
 import com.forresttechnologies.drover.companion.core.SimSetup
+import com.forresttechnologies.drover.companion.core.accessibilitySetup
+import com.forresttechnologies.drover.companion.core.batterySentence
+import com.forresttechnologies.drover.companion.core.mayNeedRestrictedSettings
+import com.forresttechnologies.drover.companion.core.sentence
 import com.forresttechnologies.drover.companion.core.simSetup
 import com.forresttechnologies.drover.companion.CompanionUiState
 import com.forresttechnologies.drover.companion.core.ConnectorLoop
@@ -65,6 +70,8 @@ fun CompanionHomeScaffold(
     onChooseFolder: () -> Unit,
     onClearFolder: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenSecuritySettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onRequestPostNotifications: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -123,6 +130,8 @@ fun CompanionHomeScaffold(
                             SetupSection(
                                 state = state,
                                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                                onOpenSecuritySettings = onOpenSecuritySettings,
+                                onOpenBatterySettings = onOpenBatterySettings,
                                 onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
                                 onRequestPostNotifications = onRequestPostNotifications,
                                 onOpenNotificationSettings = onOpenNotificationSettings,
@@ -163,6 +172,8 @@ fun CompanionHomeScaffold(
                     SetupSection(
                         state = state,
                         onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                        onOpenSecuritySettings = onOpenSecuritySettings,
+                        onOpenBatterySettings = onOpenBatterySettings,
                         onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
                         onRequestPostNotifications = onRequestPostNotifications,
                         onOpenNotificationSettings = onOpenNotificationSettings,
@@ -371,6 +382,8 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 private fun SetupSection(
     state: CompanionUiState,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenSecuritySettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onRequestPostNotifications: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -378,6 +391,7 @@ private fun SetupSection(
 ) {
     val colors = LocalCompanionColors.current
     val notificationsBlocked = state.notificationsPermissionGranted && !state.notificationsReady
+    val accessibility = accessibilitySetup(state.accessibilityEnabled, state.advancedProtection, state.onACall)
     Section("Set up this phone") {
         CompanionCard {
             SettingRow(
@@ -405,7 +419,7 @@ private fun SetupSection(
                     else -> { { RowAction("Allow", onRequestPostNotifications) } }
                 },
             )
-            if (!state.accessibilityEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (mayNeedRestrictedSettings(Build.VERSION.SDK_INT, accessibility)) {
                 CompanionDivider()
                 SettingRow(
                     title = "Android blocked the switch?",
@@ -417,18 +431,35 @@ private fun SetupSection(
             CompanionDivider()
             SettingRow(
                 title = "Accessibility service",
-                detail = if (state.accessibilityEnabled) {
-                    "On. Bots you allow can see and use apps."
-                } else {
-                    "Needed before any bot can use this screen."
-                },
+                detail = accessibility.sentence,
                 icon = CompanionIcons.Shield,
-                status = if (state.accessibilityEnabled) "On" else "Off",
-                statusColor = if (state.accessibilityEnabled) colors.ok else colors.warn,
-                action = if (state.accessibilityEnabled) {
+                status = when (accessibility) {
+                    AccessibilitySetup.ON -> "On"
+                    AccessibilitySetup.ADVANCED_PROTECTION -> "Blocked"
+                    AccessibilitySetup.ON_A_CALL, AccessibilitySetup.OFF -> "Off"
+                },
+                statusColor = if (accessibility == AccessibilitySetup.ON) colors.ok else colors.warn,
+                action = when (accessibility) {
+                    AccessibilitySetup.ON -> null
+                    AccessibilitySetup.ADVANCED_PROTECTION -> {
+                        { RowAction("Open security settings", onOpenSecuritySettings) }
+                    }
+                    AccessibilitySetup.ON_A_CALL, AccessibilitySetup.OFF -> {
+                        { RowAction("Open accessibility", onOpenAccessibilitySettings) }
+                    }
+                },
+            )
+            CompanionDivider()
+            SettingRow(
+                title = "Stay connected in the background",
+                detail = batterySentence(state.batteryUnrestricted),
+                icon = CompanionIcons.Phone,
+                status = if (state.batteryUnrestricted) "On" else "Optional",
+                statusColor = if (state.batteryUnrestricted) colors.ok else colors.textSecondary,
+                action = if (state.batteryUnrestricted) {
                     null
                 } else {
-                    { RowAction("Open accessibility", onOpenAccessibilitySettings) }
+                    { RowAction("Open battery settings", onOpenBatterySettings) }
                 },
             )
             CompanionDivider()
@@ -439,7 +470,7 @@ private fun SetupSection(
                 } else {
                     "Optional. Lets a bot read the notifications showing when it asks."
                 },
-                icon = CompanionIcons.Phone,
+                icon = CompanionIcons.Bell,
                 status = if (state.notificationAccessEnabled) "On" else "Optional",
                 statusColor = if (state.notificationAccessEnabled) colors.ok else colors.textSecondary,
                 action = if (state.notificationAccessEnabled) {
@@ -533,15 +564,15 @@ private fun SafeguardsSection(
             )
             CompanionDivider()
             SwitchRow(
-                title = "Allow password and money apps",
-                detail = "Password managers, banks, wallets, and trading apps stay refused unless you allow them. A bot's model sees what they show.",
+                title = PhoneGuide.SENSITIVE_APPS_SWITCH,
+                detail = "Off keeps bots out of the password, bank, wallet and trading apps Companion recognizes. It does not know every one. A bot's model sees what an app shows.",
                 checked = settings.allowSensitiveApps,
                 onCheckedChange = { allow -> onUpdateSettings { it.copy(allowSensitiveApps = allow) } },
             )
             CompanionDivider()
             SwitchRow(
                 title = "Pause when I touch the screen",
-                detail = "Touching the app a bot is using pauses access. You can still chat and answer permission requests.",
+                detail = "Touching an app pauses the bot, also between its steps and for two minutes after the last one. You can still chat in DroverHand and answer permission requests.",
                 checked = settings.pauseOnTouch,
                 onCheckedChange = { pause -> onUpdateSettings { it.copy(pauseOnTouch = pause) } },
             )
@@ -734,6 +765,8 @@ private fun CompanionHomeDarkPreview() {
             onChooseFolder = {},
             onClearFolder = {},
             onOpenAccessibilitySettings = {},
+            onOpenSecuritySettings = {},
+            onOpenBatterySettings = {},
             onOpenNotificationAccessSettings = {},
             onRequestPostNotifications = {},
             onOpenNotificationSettings = {},
@@ -758,6 +791,8 @@ private fun CompanionHomeLightPreview() {
             onChooseFolder = {},
             onClearFolder = {},
             onOpenAccessibilitySettings = {},
+            onOpenSecuritySettings = {},
+            onOpenBatterySettings = {},
             onOpenNotificationAccessSettings = {},
             onRequestPostNotifications = {},
             onOpenNotificationSettings = {},

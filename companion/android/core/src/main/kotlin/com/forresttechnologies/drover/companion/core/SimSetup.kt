@@ -11,3 +11,6 @@ fun simSetup(api: Int, checking: Boolean, enabled: Boolean, paused: Boolean, con
     configured -> SimSetup.RECHECK
     else -> SimSetup.OFF
 }
+
+/** Whether a bot's call can come at all. Before setup, and while it is paused, nothing has to ask. */
+val SimSetup.takesCalls: Boolean get() = this == SimSetup.ENABLED || this == SimSetup.RECHECK
