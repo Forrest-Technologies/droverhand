@@ -96,8 +96,8 @@ async function signedIn(routes, { mode = 'browser' } = {}) {
     return { request, calls }
 }
 
-test('all nine actions are registered', () => {
-    assert.equal(botInitiativeActions.length, 9)
+test('all initiative actions are registered', () => {
+    assert.equal(botInitiativeActions.length, 11)
     for (const action of botInitiativeActions) assert.ok(implementedActions.includes(action), action)
 })
 
@@ -335,4 +335,47 @@ test('a space switch or sign-out between the read and the write stops the write'
             assert.equal(calls.some((call) => call.route.startsWith('PUT')), false, action)
         }
     }
+})
+
+test('open items, quiet decisions and a message use only the signed-in person’s activity', async () => {
+    const empty = { items: [], activity: [] }
+    const path = root + '/initiative/activity?'
+    const { request, calls } = await signedIn({
+        ['GET ' + path + 'view=open']: () => Response.json(empty),
+        ['GET ' + path + 'view=quiet']: () => Response.json(empty),
+        ['GET ' + path + 'messageId=' + ids.entry]: () => Response.json(empty),
+    })
+    for (const target of [{ view: 'open' }, { view: 'quiet' }, { message: ids.entry }]) {
+        assert.deepEqual(await request('leadActivity', { ...scope, ...target }), empty)
+    }
+    await assert.rejects(request('leadActivity', { ...scope, message: '../other' }))
+    await assert.rejects(request('leadActivity', { ...scope, view: 'someone-else' }))
+    assert.equal(calls.length, 3)
+})
+
+test('marking an item done requires confirmation and checks the reviewed entry', async () => {
+    const done = 'POST ' + plan + '/' + ids.entry + '/done'
+    const { request, calls } = await signedIn({
+        ['GET ' + plan]: () => Response.json([wireEntry]),
+        [done]: () => new Response(null, { status: 204 }),
+    })
+    const args = { ...scope, entryId: ids.entry }
+    await assert.rejects(request('finishPlanEntry', args))
+    const [reviewed] = await request('botPlan', scope)
+    await assert.rejects(request('finishPlanEntry', { ...args, confirmed: true, reviewed: { ...reviewed, text: 'old' } }), /changed/)
+    await request('finishPlanEntry', { ...args, confirmed: true, reviewed })
+    assert.equal(calls.filter(c => c.route === done).length, 1)
+})
+
+test('morning only keeps the choices for when the person turns it off again', async () => {
+    const kinds = { ...settings.kinds, morningBrief: true, morningOnly: true }
+    const { request, calls } = await signedIn({
+        [read]: () => Response.json(wireInitiative),
+        [write]: () => Response.json({ ...wireInitiative, kinds }),
+    })
+    const saved = await request('setBotInitiative', {
+        ...scope, changes: { kinds: { morningBrief: true, morningOnly: true } },
+    })
+    assert.deepEqual(calls.at(-1).body.kinds, kinds)
+    assert.deepEqual(saved.kinds, kinds)
 })

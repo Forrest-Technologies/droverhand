@@ -1,4 +1,4 @@
-// Initiative and plan for the #1854 smoke: the nine shared actions for one person. The first write
+// Initiative and plan for the #1854 smoke: the shared actions for one person. The first write
 // turns the level off, so the server schedules no check or brief for it, and nothing here asks a
 // model for anything.
 import { isDeepStrictEqual } from 'node:util'
@@ -51,7 +51,7 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
         dailyBudget: { cost: 2.375, tokens: null },
         actAfterUntrusted: 'allow',
         mutedTopics: ['Sample 1854 muted topic'],
-        kinds: { morningBrief: false, headsUp: true, readyDraft: false },
+        kinds: { morningBrief: false, headsUp: true, readyDraft: false, morningOnly: false },
         dreamApply: 'auto',
         changeFeeds: [],
     }
@@ -149,5 +149,11 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
     holds(await run('setInitiativeLead', { bot: sibling }), 'lead chosen again')
     await refuse(run('watchSource', { kind: 'mail', on: false }), 'mail that was never checked refused', { status: 404 })
     await reads('refused source')
+    const task = await add({ list: 'loops', text: 'Sample 1854 open item' })
+    const open = async () => (await run('leadActivity', { view: 'open' })).items.map(item => item.id)
+    same(await open(), [task.id], 'activity shows only open items')
+    await run('finishPlanEntry', { entryId: task.id, reviewed: task, confirmed: true })
+    same(await open(), [], 'a completed item leaves activity')
+    await planReads('marking done kept the goal')
     await request('logout')
 }

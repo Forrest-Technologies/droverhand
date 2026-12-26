@@ -3,6 +3,7 @@ import { Platform, View } from 'react-native'
 import AgentCardView from './AgentCard'
 import type { AgentCard, CardAnswer } from './agentCards'
 import type { Activity, Bot, Message, Request, StoredFile, Thread } from './client'
+import { WhyThis, SteeringCard } from './LeadActivity'
 import { ChatNoteLine } from './ChatNoteLine'
 import ConnectCard from './ConnectCard'
 import { Outreach, SuggestedRule } from './ConversationCard'
@@ -222,6 +223,9 @@ export default React.memo(function ChatMessageItem(props: ChatMessageItemProps) 
                     index={position}
                     marks={props.marks}
                 />
+                {props.thread.isMain && !props.thread.isShared && !item.edited && item.owned && item.role === 'user' && (
+                    <SteeringCard key={item.id} message={item} messages={messages} request={props.request} thread={props.thread.id} />
+                )}
                 {suggestionCards}
                 {fixLines}
                 {dreamLines}
@@ -657,10 +661,13 @@ function SingleMessage({
                             card={outreach}
                             settings={
                                 outreach.introduction &&
-                                bot && <Initiative bot={bot} request={request} label="Settings" />
+                                bot && <Initiative openSource={actions.openDreamMessage} bot={bot} request={request} label="Settings" />
                             }
                             {...cardControls}
                         />
+                    )}
+                    {outreach && !thread.isShared && (
+                        <WhyThis request={request} message={m.id} openSource={actions.openDreamMessage} />
                     )}
                 </View>
                 {quiet && buttons}

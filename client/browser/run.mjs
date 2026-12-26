@@ -45,6 +45,7 @@ import { checkSearch } from './search.mjs'
 import { checkKnowledge } from './knowledge.mjs'
 import { checkMemory } from './memory.mjs'
 import { checkDreams } from './dreams.mjs'
+import { checkLeadActivity } from './leadActivity.mjs'
 import { checkLiveScreen } from './liveScreen.mjs'
 
 const frontOffice = process.argv.includes('--front-office')
@@ -203,6 +204,7 @@ async function main() {
     await checkKnowledge(owned.browser, built.out)
     await checkMemory(owned.browser, built.out)
     await checkDreams(owned.browser, built.out)
+    await checkLeadActivity(owned.browser, built.out)
     await checkLiveScreen(owned.browser, built.out)
     await checkDecisionModel(context, origin, checkLayouts)
     await checkModelManagement(context, origin, checkLayouts)

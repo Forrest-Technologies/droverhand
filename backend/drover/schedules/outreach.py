@@ -215,6 +215,23 @@ class Outreach:
                 await self._introduce_itself(now)
             await self._drop_closed(now)
             for item in [i for i in self.items if i["state"] == "held" and i["send_at"] <= now]:
+                # A reminder may have waited through a settings change. Fixed notices
+                # (new lead, new source) have no run and always reach the person.
+                if item["run_id"] and item["kind"] != "morning_brief":
+                    muted = is_muted(self.muted, item["text"], item["ref"])
+                    if muted or self.kinds.get("morning_only"):
+                        await self._withdraw(item, now)
+                        await log.note(
+                            self.db,
+                            self.bot["space_id"],
+                            self.user,
+                            "muted" if muted else "kind_off",
+                            now,
+                            item=item["item_id"],
+                            bot=self.bot["id"],
+                            run=item["run_id"],
+                        )
+                        continue
                 main = main or await main_thread(self.db, self.bot["id"], self.user, now)
                 await self._post(item, main, now)
             for item in self.items:
@@ -394,6 +411,8 @@ class Outreach:
 
     def _stays_quiet(self, candidate: words.Candidate, matter: _Matter | None) -> log.Reason | None:
         """Why this is not said, or None when it is."""
+        if self.kinds.get("morning_only"):
+            return "kind_off"
         if candidate.kind in {"heads_up", "prep"}:
             on = bool(self.kinds.get("heads_up", True))
         elif candidate.kind == "draft_ready":
@@ -615,15 +634,23 @@ class Outreach:
             f"waiting {words.waited(now - (call['waiting_since'] or now))}"
             for call in approvals
         ] + [f"Due: {matter.title}" for matter in due if matter.kind == "promise"]
-        prepared = [draft["text"] for draft in drafts]
+        prepared = [
+            draft["text"] for draft in drafts if not is_muted(self.muted, draft["text"], None)
+        ]
         if notes:
             prepared.append(f"Updated {notes} {'note' if notes == 1 else 'notes'} about you")
         text = words.compose_brief(
-            found.calendar if found else [],
+            [line for line in found.calendar if not is_muted(self.muted, line, None)]
+            if found
+            else [],
             needs_you,
             prepared,
             [matter.title for matter in due if matter.kind == "watch"]
-            + (found.suggestions if found else []),
+            + (
+                [line for line in found.suggestions if not is_muted(self.muted, line, None)]
+                if found
+                else []
+            ),
         )
         self.brief = (now, text is not None)
         if text is not None:
@@ -654,7 +681,7 @@ class Outreach:
             list(_HOLDS_SCREEN),
             _MOST_DRAFTS,
         )
-        if not waiting or not self.kinds.get("ready_draft", True):
+        if not waiting or self.kinds.get("morning_only") or not self.kinds.get("ready_draft", True):
             return
         await self.db.execute(
             """UPDATE threads SET archived_at=NULL,last_activity_at=$2,

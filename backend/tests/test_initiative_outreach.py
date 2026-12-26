@@ -968,3 +968,37 @@ async def test_a_feed_that_cannot_be_reached_is_the_word_and_not_its_hash(
     # InitiativeRunner.ReadFeed returns Unavailable itself when there is no endpoint or the call throws.
     feed = _Feed(uuid4(), "feed.read", None)
     assert await InitiativeDispatcher(app_pool)._read_feed(feed) == "unavailable"
+
+
+async def test_morning_only_keeps_the_brief_and_skips_even_previously_queued_reminders(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    space, bot, user = await _person(database)
+    at = datetime.now(UTC) + timedelta(hours=3)
+    await _pass(
+        database,
+        app_pool,
+        space,
+        bot,
+        user,
+        _candidates(("prep", "Read the budget.", at.isoformat())),
+    )
+    await database.execute("""UPDATE person_initiative SET kinds='{"morning_only":true}',
+                              muted_topics='["sample flights"]'""")
+    await _let_its_time_come(database, app_pool)
+    await _pass(
+        database,
+        app_pool,
+        space,
+        bot,
+        user,
+        _candidates(("heads_up", "The review is at ten.", "now")),
+    )
+    assert await _spoken(database) == []
+    assert (
+        await database.fetchval("SELECT count(*) FROM awareness_log WHERE reason='kind_off'") == 2
+    )
+    brief = '{"brief":{"calendar":["Review at ten", "Sample flights"],"suggestions":["Book sample flights"]}}'
+    await _pass(database, app_pool, space, bot, user, brief, brief=True)
+    [said] = await _spoken(database)
+    assert "Review at ten" in said["parts"] and "flights" not in said["parts"]

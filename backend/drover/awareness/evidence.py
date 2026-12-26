@@ -67,11 +67,11 @@ def joined(known: Sequence[Mapping[str, Any]], found: Evidence) -> list[dict[str
     return [found.stored(), *others][:_MOST_KEPT]
 
 
-_FROM_MESSAGE: Final = """
-SELECT m.created_at,m.tainted OR coalesce(r.tainted,false) AS tainted
+VISIBLE_MESSAGES: Final = """
+SELECT m.id,m.thread_id,m.created_at,m.tainted OR coalesce(r.tainted,false) AS tainted
   FROM messages m JOIN threads t ON t.space_id=m.space_id AND t.id=m.thread_id
   LEFT JOIN runs r ON r.id=m.run_id
- WHERE m.id=$1 AND t.bot_id<>t.space_id AND t.audience_user_id=$2 AND t.owner_user_id=$2
+ WHERE m.id=ANY($1::uuid[]) AND t.bot_id<>t.space_id AND t.audience_user_id=$2 AND t.owner_user_id=$2
    AND t.origin NOT IN ('initiative','delegation')
    AND m.position IS NOT NULL AND m.deleted_at IS NULL AND m.shelved_at IS NULL AND NOT m.withheld
    AND m.schedule_id IS NULL AND m.mark IS DISTINCT FROM 'initiative'
@@ -103,7 +103,7 @@ async def find(db: Connection, user: UUID, run: UUID, named: object) -> Evidence
     except ValueError:
         message = None
     if message is not None:
-        said = await db.fetchrow(_FROM_MESSAGE, message, user)
+        said = await db.fetchrow(VISIBLE_MESSAGES, [message], user)
         if said is not None:
             return Evidence(
                 CONVERSATION, str(message), said["created_at"], tainted=bool(said["tainted"])

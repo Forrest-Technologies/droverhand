@@ -1666,6 +1666,7 @@ class Initiative:
                 "morningBrief": stored_kinds.get("morning_brief", True),
                 "headsUp": stored_kinds.get("heads_up", True),
                 "readyDraft": stored_kinds.get("ready_draft", True),
+                "morningOnly": stored_kinds.get("morning_only", False),
             }
             feeds = cast(list[str], _json(row["feeds_text"], []))
         plan = MemoryPlans._plan_entries(stored_plan or {})
@@ -1751,6 +1752,8 @@ class Initiative:
             brief = time.fromisoformat(body.briefTime)
         except (CronProblem, ValueError) as error:
             raise ScheduleProblem("Choose a known time zone for quiet hours.") from error
+        if body.kinds.morningOnly and not body.kinds.morningBrief:
+            raise ScheduleProblem("Turn on the morning brief to get reminders only in the morning.")
         if body.dailyBudget.cost is not None and body.dailyBudget.tokens is not None:
             raise ScheduleProblem("Choose a daily budget in cost or tokens, not both.")
         if (body.dailyBudget.cost is not None and body.dailyBudget.cost <= 0) or (
@@ -1816,6 +1819,7 @@ class Initiative:
                         "morning_brief": body.kinds.morningBrief,
                         "heads_up": body.kinds.headsUp,
                         "ready_draft": body.kinds.readyDraft,
+                        "morning_only": body.kinds.morningOnly,
                     }
                 ),
                 body.dreamApply,

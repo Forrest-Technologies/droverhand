@@ -31,7 +31,7 @@ export type InitiativeSpend = {
     /** A call went through a plan or the person's own server, which counts as nothing. */
     zeroCost: boolean
 }
-export type InitiativeKinds = { morningBrief: boolean; headsUp: boolean; readyDraft: boolean }
+export type InitiativeKinds = { morningBrief: boolean; headsUp: boolean; readyDraft: boolean; morningOnly?: boolean }
 export type ChangeFeed = { toolId: string; name: string; connection: string; selected: boolean }
 
 export type BotPlanEntry = {
@@ -237,6 +237,7 @@ export function readBotInitiative(value: unknown): BotInitiative {
             morningBrief: flagOf(kinds.morningBrief, 'initiative kinds'),
             headsUp: flagOf(kinds.headsUp, 'initiative kinds'),
             readyDraft: flagOf(kinds.readyDraft, 'initiative kinds'),
+            ...(kinds.morningOnly === undefined ? {} : { morningOnly: flagOf(kinds.morningOnly, 'initiative kinds') }),
         },
         dreamApply: choiceOf(record.dreamApply, dreamApplyChoices, 'memory review choice'),
         changeFeeds: listOf(record.changeFeeds ?? [], 'change feeds').map(readChangeFeed),
@@ -333,7 +334,7 @@ function quietChangesOf(value: unknown): Partial<QuietHours> {
 function kindChangesOf(value: unknown): Partial<InitiativeKinds> {
     const out: Partial<InitiativeKinds> = {}
     for (const [key, item] of Object.entries(argObject(value))) {
-        if (key !== 'morningBrief' && key !== 'headsUp' && key !== 'readyDraft') throw invalidChange()
+        if (key !== 'morningBrief' && key !== 'headsUp' && key !== 'readyDraft' && key !== 'morningOnly') throw invalidChange()
         if (typeof item !== 'boolean') throw invalidChange()
         out[key] = item
     }

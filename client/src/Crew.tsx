@@ -62,6 +62,7 @@ import type { StarterListing, StarterPreview } from './starterTemplates'
 import { deviceZone } from './routineSchedule'
 
 type Props = {
+    openSource: (place: { threadId: string; messageId: string }) => void
     beforeLeave: Guard
     manage: boolean
     panel?: CrewPanel
@@ -88,6 +89,7 @@ type Panel =
     | { view: 'edit' | 'move' | 'tools'; bot: Bot; sandbox?: boolean; behavior?: boolean; routine?: string; copied?: boolean; imported?: boolean }
 const wrap = [s.row, { gap: 6, flexWrap: 'wrap' as const }]
 export default function Crew({
+    openSource,
     beforeLeave,
     manage,
     panel,
@@ -121,7 +123,7 @@ export default function Crew({
         if (beforeLeave.current) beforeLeave.current(back)
         else back()
     })
-    if (panel?.view === 'initiative') return <InitiativePanel bot={panel.bot} request={request} close={back} />
+    if (panel?.view === 'initiative') return <InitiativePanel openSource={openSource} bot={panel.bot} request={request} close={back} />
     if (panel?.view === 'skills') return (
         <BotSkillPanel key={panel.bot.id} bot={panel.bot} {...{ request, manage, openSkill, backTitle }}
             back={returnToChat ?? back} />

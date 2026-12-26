@@ -73,7 +73,7 @@ async function exercise(fault) {
                 return Response.json({ accessToken: 'access', refreshToken: 'refresh', expiresIn: 600 })
             }
             if (pathname === '/api/sign-out') return new Response(null, { status: 204 })
-            const [, area, rest] = pathname.match(/\/me\/(initiative|plan)(?:\/([^/]+))?$/) ?? []
+            const [, area, rest] = pathname.match(/\/me\/(initiative|plan)(?:\/([^/]+))?(?:\/done)?$/) ?? []
             if (!area) return problem(404)
             const body = init.body ? JSON.parse(init.body) : undefined
             const answer = () =>
@@ -83,6 +83,12 @@ async function exercise(fault) {
                     plan: state.plan,
                 })
             if (area === 'initiative') {
+                if (rest === 'activity') {
+                    return Response.json({ items: state.plan.filter(entry => entry.list === 'loops').map(entry => ({
+                        id: entry.id, kind: 'promise', title: entry.text, due: entry.due, state: 'open',
+                        nextCheckAt: null, noticedBy: null, sources: [],
+                    })), activity: [] })
+                }
                 if (rest === 'lead') {
                     if (body.botId === bot) return problem(400)
                     if (body.botId !== sibling) return problem(404)
@@ -103,7 +109,7 @@ async function exercise(fault) {
             }
             if (init.method === 'GET') return Response.json(state.plan)
             const index = state.plan.findIndex((entry) => entry.id === rest)
-            if (init.method === 'DELETE') {
+            if (init.method === 'DELETE' || (init.method === 'POST' && pathname.endsWith('/done'))) {
                 if (index < 0) return problem(404)
                 if (fault !== 'remove-ignored') state.plan.splice(index, 1)
                 return new Response(null, { status: 204 })
@@ -131,7 +137,7 @@ async function exercise(fault) {
 test('the initiative phase uses only sign-in and the person’s own initiative and plan routes', async () => {
     const seen = await exercise()
     const routes = seen.filter((route) => !/\/api\/(antiforgery|sign-in|sign-out|native\/session)$/.test(route))
-    assert.ok(routes.every((route) => /\/me\/(initiative(\/(pause|lead|watched\/mail))?|plan(\/[^/]+)?)$/.test(route)))
+    assert.ok(routes.every((route) => /\/me\/(initiative(\/(pause|lead|activity|watched\/mail))?|plan(\/[^/]+(\/done)?)?)$/.test(route)))
 })
 
 for (const [fault, failure] of [
@@ -148,7 +154,7 @@ for (const [fault, failure] of [
     })
 }
 
-test('the smoke runs all nine actions beside the paused imported copy', () => {
+test('the smoke runs all initiative actions beside the paused imported copy', () => {
     const phase = fs.readFileSync(new URL('../integration/bot-initiative.mjs', import.meta.url), 'utf8')
     for (const action of botInitiativeActions) assert.match(phase, new RegExp(`'${action}'`))
     assert.match(phase, /level: 'off'/)

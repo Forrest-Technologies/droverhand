@@ -513,7 +513,14 @@ class MemoryPlans:
             await work.commit()
         return entry
 
-    async def remove_plan(self, access: Access, bot_id: UUID | None, entry_id: UUID) -> bool | None:
+    async def remove_plan(
+        self,
+        access: Access,
+        bot_id: UUID | None,
+        entry_id: UUID,
+        *,
+        closed: items.Closed = "dismissed",
+    ) -> bool | None:
         async with self._scope(access).begin() as work:
             if await self._plan_limits(work.connection, access, bot_id) is None:
                 return None
@@ -526,6 +533,8 @@ class MemoryPlans:
             if found is None:
                 return None
             list_name, index, _ = found
+            if closed == "done" and list_name not in ("loops", "upcoming"):
+                return None
             cast(list[object], content[list_name]).pop(index)
             await items.save_plan(
                 work.connection,
@@ -534,7 +543,7 @@ class MemoryPlans:
                 before,
                 content,
                 datetime.now(UTC),
-                closed="dismissed",
+                closed=closed,
             )
             await work.commit()
         return True

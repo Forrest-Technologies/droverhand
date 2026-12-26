@@ -170,7 +170,7 @@ export function SettingsFields({
                 <Toggle
                     label={kinds.morningBrief}
                     value={draft.kinds.morningBrief}
-                    change={morningBrief => update({ kinds: { ...draft.kinds, morningBrief } })}
+                    change={morningBrief => update({ kinds: { ...draft.kinds, morningBrief, ...(!morningBrief && { morningOnly: false }) } })}
                 />
                 {draft.kinds.morningBrief && (
                     <Field
@@ -203,7 +203,12 @@ export function SettingsFields({
             </View>
             <View style={card}>
                 <T kind="chatName">Other messages</T>
-                {(['headsUp', 'readyDraft'] as const).map(key => (
+                <Toggle
+                    label="Only in the morning brief"
+                    value={!!draft.kinds.morningOnly}
+                    change={morningOnly => update({ kinds: { ...draft.kinds, morningOnly, ...(morningOnly && { morningBrief: true }) } })}
+                />
+                {!draft.kinds.morningOnly && (['headsUp', 'readyDraft'] as const).map(key => (
                     <Toggle
                         key={key}
                         label={kinds[key]}
