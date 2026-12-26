@@ -203,7 +203,12 @@ def plan_version(
     for key in ("upcoming", "loops"):
         for entry in entries.get(key) or []:
             # What somebody else owes is looked at by itself when it is due (awareness/checks.py).
-            waits = isinstance(entry, dict) and not entry.get("owed_by")
+            # A pattern the dream saw is for the brief of its day.
+            waits = (
+                isinstance(entry, dict)
+                and not entry.get("owed_by")
+                and entry.get("kind") != "watch"
+            )
             due = _parse_moment(entry.get("due") if waits else None)
             if due is not None:
                 deadline = to_database_precision(due)

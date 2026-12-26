@@ -58,6 +58,16 @@ test('overnight changes are read, answered and undone', async () => {
     for (const action of dreamActions) assert.ok(implementedActions.includes(action), action)
 })
 
+test('a link keeps both entries available for review and undo', async () => {
+    const linked = { ...dream.changes[0], kind: 'linked', list: 'loops', after: null }
+    const { request } = await signedIn(() => Response.json({
+        dreams: [{ ...dream, status: 'applied', canUndo: true, changes: [linked] }],
+    }))
+    const [row] = await request('dreams', { ...scope, bot })
+    assert.equal(row.canUndo, true)
+    assert.deepEqual(row.changes, [linked])
+})
+
 test('a refusal keeps the server’s sentence, and a failure says how to go on', async () => {
     let answer
     const { request, calls } = await signedIn(() => answer())

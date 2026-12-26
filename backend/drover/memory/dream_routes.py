@@ -85,6 +85,7 @@ def _entry(stored: Stored) -> DreamEntry:
 def _line(bot: str, changes: Sequence[Change]) -> str:
     """How many entries were merged and retired, and what is new."""
     counts = {
+        "linked": sum(len(c.before) for c in changes if c.kind == "linked"),
         "merged": sum(len(c.before) for c in changes if c.kind == "merged"),
         "reworded": sum(c.kind == "reworded" for c in changes),
         "retired": sum(c.kind == "retired" for c in changes),
@@ -95,8 +96,8 @@ def _line(bot: str, changes: Sequence[Change]) -> str:
         said.append(f"{loops} new loop{'s' if loops > 1 else ''}")
     if upcoming := added.count("upcoming"):
         said.append(f"{upcoming} new upcoming {'entries' if upcoming > 1 else 'entry'}")
-    tidied = f"{bot} tidied its notes overnight"
-    return f"{tidied}: {', '.join(said)}." if said else f"{tidied}."
+    subject = "your plan" if any(c.place == "plan" for c in changes) else "its notes"
+    return f"{bot} updated {subject} overnight." + (f" {', '.join(said)}." if said else "")
 
 
 def _view(row: asyncpg.Record, held: Held | None) -> Dream:
@@ -120,7 +121,11 @@ def _view(row: asyncpg.Record, held: Held | None) -> Dream:
     return Dream(
         id=row["id"],
         status=status,
-        line=_line(row["bot"], shown),
+        line=(
+            f"{row['bot']} suggested changes to its notes."
+            if status == "waiting" and all(c.place == "notes" for c in shown)
+            else _line(row["bot"], shown)
+        ),
         changes=[
             DreamChange.model_validate(
                 {

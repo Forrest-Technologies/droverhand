@@ -98,6 +98,7 @@ class _Matter:
     tainted: bool
     changed_at: datetime
     raised_at: datetime | None
+    related_item_ids: list[UUID]
 
     @classmethod
     def of(cls, row: asyncpg.Record) -> _Matter:
@@ -109,7 +110,8 @@ class _Matter:
         return self.raised_at is None or self.changed_at > self.raised_at
 
 
-_MATTER = """SELECT id,kind,title,state,due_at,evidence::text AS evidence,tainted,changed_at,raised_at
+_MATTER = """SELECT id,kind,title,state,due_at,evidence::text AS evidence,tainted,changed_at,raised_at,
+    related_item_ids
   FROM awareness_items WHERE audience_user_id=$1"""
 
 
@@ -360,6 +362,9 @@ class Outreach:
             await checks.look_later(self.db, self.user, missing.id, now + checks.gap(self.policy))
         for candidate in words.read_candidates(answer):
             matter = await self._matter(candidate.ref)
+            # A pattern belongs only in the brief on the day it matters.
+            if matter is not None and matter.kind == "watch":
+                continue
             quiet = self._stays_quiet(candidate, matter)
             if quiet is None and (
                 # What names nothing may be about what was not read.
@@ -455,7 +460,7 @@ class Outreach:
         row = await self.db.fetchrow(
             f"""{_MATTER} AND (id::text=$2
                   OR evidence @> jsonb_build_array(jsonb_build_object('ref',$2::text)))
-                ORDER BY state IN ('open','waiting') DESC,updated_at DESC LIMIT 1""",
+                ORDER BY kind='watch',state IN ('open','waiting') DESC,updated_at DESC LIMIT 1""",
             self.user,
             named,
         )
@@ -480,7 +485,9 @@ class Outreach:
     ) -> None:
         """The person hears about these now. No bot says it again until something changes."""
         await self.db.execute(
-            "UPDATE awareness_items SET raised_at=$3 WHERE audience_user_id=$1 AND id=ANY($2::uuid[])",
+            # What a dream linked to it is the same matter.
+            """UPDATE awareness_items SET raised_at=$3 WHERE audience_user_id=$1
+               AND (id=ANY($2::uuid[]) OR related_item_ids && $2::uuid[])""",
             self.user,
             [matter.id for matter in matters],
             now,
@@ -559,18 +566,25 @@ class Outreach:
             return
         since = self.settings["last_brief_at"] or now - timedelta(days=1)
         end_of_day = words.next_midnight(self.zone, now)
-        due = [
+        found_due = [
             matter
             for row in await self.db.fetch(
                 # What somebody else owes is raised by the look at its due time, once it is late.
-                f"""{_MATTER} AND kind='promise' AND state=ANY($2::text[])
-                    AND due_at<=$3 ORDER BY due_at,id""",
+                f"""{_MATTER} AND kind IN ('promise','watch') AND state=ANY($2::text[])
+                    AND due_at<$3 AND (kind='promise' OR due_at>=$4) ORDER BY due_at,id""",
                 self.user,
                 list(_OPEN),
                 end_of_day,
+                now.astimezone(self.zone).replace(hour=0, minute=0, second=0, microsecond=0),
             )
             if (matter := _Matter.of(row)).is_news and not is_muted(self.muted, matter.title, None)
-        ][:_MOST_BRIEF_LINES]
+        ]
+        due: list[_Matter] = []
+        for matter in found_due:
+            # What a dream linked is one matter, so it is one line.
+            if all(matter.id not in other.related_item_ids for other in due):
+                due.append(matter)
+        due = due[:_MOST_BRIEF_LINES]
         approvals = await self.db.fetch(
             """SELECT c.tool_name,t.title,r.waiting_since FROM tool_calls c
                JOIN runs r ON r.id=c.run_id JOIN tools t ON t.id=c.tool_id
@@ -588,8 +602,11 @@ class Outreach:
             _MOST_BRIEF_LINES,
         )
         notes = await self.db.fetchval(
-            """SELECT count(*) FROM memories WHERE bot_id IS NOT NULL AND audience_user_id=$1
-               AND updated_at>=$2""",
+            """SELECT count(*) FROM memories m WHERE bot_id IS NOT NULL AND audience_user_id=$1
+               AND updated_at>=$2 AND NOT EXISTS(SELECT FROM person_initiative i
+                 WHERE i.audience_user_id=$1 AND m.bot_id=ANY(i.private_bot_ids))
+               AND NOT EXISTS(SELECT FROM dreams d
+                 WHERE d.audience_user_id=$1 AND d.bot_id=m.bot_id AND d.decided_at=m.updated_at)""",
             self.user,
             since,
         )
@@ -597,7 +614,7 @@ class Outreach:
             f"Approve {_titled(call['title'], call['tool_name'])}, "
             f"waiting {words.waited(now - (call['waiting_since'] or now))}"
             for call in approvals
-        ] + [f"Due: {matter.title}" for matter in due]
+        ] + [f"Due: {matter.title}" for matter in due if matter.kind == "promise"]
         prepared = [draft["text"] for draft in drafts]
         if notes:
             prepared.append(f"Updated {notes} {'note' if notes == 1 else 'notes'} about you")
@@ -605,7 +622,8 @@ class Outreach:
             found.calendar if found else [],
             needs_you,
             prepared,
-            found.suggestions if found else [],
+            [matter.title for matter in due if matter.kind == "watch"]
+            + (found.suggestions if found else []),
         )
         self.brief = (now, text is not None)
         if text is not None:

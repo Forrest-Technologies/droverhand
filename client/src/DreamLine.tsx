@@ -80,7 +80,7 @@ function Changes({ dream, bot, openMessage, children }: Omit<Props, 'dreams'> & 
         <View role="group" accessibilityLabel={`What ${bot} tidied overnight`} style={[s.panel, { backgroundColor: c.panel }]}>
             {status === 'waiting' && <>
                 <T kind="name">Apply these changes?</T>
-                <T kind="sub">The notes and the plan stay as they are until you do.</T>
+                <T kind="sub">Only the changes shown here need your approval.</T>
             </>}
             {tainted && <T>Some of what {bot} read came from outside, so check these changes closely.</T>}
             {dreamKinds.map(kind => {
@@ -109,7 +109,7 @@ function Row({ change, openMessage }: { change: DreamChange } & Pick<Props, 'ope
             {before.map((entry, index) => <Entry key={index} entry={entry} label={both ? 'Before' : undefined} />)}
             {after && <Entry entry={after} label={both ? 'After' : undefined} />}
             {source && (
-                <Button title={'Go to message: ' + after?.text} press={() => openMessage(source)}
+                <Button title={'Go to message: ' + (after?.text ?? before[0]?.text ?? '')} press={() => openMessage(source)}
                     style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }}>
                     <T kind="name" color={c.intent}>Go to message</T>
                 </Button>

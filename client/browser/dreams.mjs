@@ -16,7 +16,8 @@ async function overnight(page, size) {
     const dreams = []
     const host = await skillHost(page, size, async ({ endpoint }) => {
         if (endpoint === '/bots/' + host.bot.id + '/dreams') return unread ? [{}, 503] : [{ dreams }]
-        if (endpoint === '/bots/' + host.bot.id + '/initiative') return [{
+        if (endpoint === '/me/initiative') return [{
+            lead: { botId: host.bot.id, name: host.bot.name },
             level: 'draft', sources: ['conversations', 'notes'], quietHours, briefTime: '08:00',
             dailyBudget: { cost: null, tokens: null }, actAfterUntrusted: 'ask', mutedTopics: [], dreamApply: 'review',
             kinds: { morningBrief: true, headsUp: true, readyDraft: true }, botAllowed: true, deploymentAllowed: true, budgetSpent: false,
@@ -51,6 +52,9 @@ async function overnight(page, size) {
             entry('Prefers trail reports before eight in the morning.'),
             entry('Wants the morning report early, and short enough to read on the way to the sample trailhead with one hand.'),
         ], after: entry('Wants a short trail report before eight in the morning.'), source: null },
+        { kind: 'linked', list: 'loops', before: [
+            entry('Send Sam the trail map.'), entry('Check that Sam has the route.'),
+        ], after: null, source: null },
         { kind: 'reworded', list: 'goals', before: [entry('Do the north thing')], after: entry('Reopen the north sample trail in spring'), source: null },
         { kind: 'added', list: 'loops', before: [], after: entry('Send the sample trail map to Sam', '2026-12-24T17:00:00Z'),
             source: { threadId: thread.id, messageId: messages[0].id } },
@@ -78,7 +82,7 @@ async function overnight(page, size) {
         await card.waitFor()
         await inView(text('Apply these changes?'))
         await capture('dream-review')
-        for (const name of ['Retired', 'Merged', 'Reworded', 'New']) await card.getByRole('group', { name, exact: true }).waitFor()
+        for (const name of ['Retired', 'Merged', 'Linked', 'Reworded', 'New']) await card.getByRole('group', { name, exact: true }).waitFor()
         await inView(button('Apply'))
         await capture('dream-buttons')
         await act('Go to message: Send the sample trail map to Sam')
@@ -150,7 +154,7 @@ async function overnight(page, size) {
         assert.equal(await text(first.line).count(), 0)
 
         // The choice sits with the initiative settings, and says when it happens. Without quiet hours there is no night.
-        const nightly = 'Once a night, after quiet hours start, the bot tidies its notes and plan if something changed. You can undo it for 7 days.'
+        const nightly = 'During quiet hours, your lead updates your plan automatically. You have 7 days to undo changes.'
         await page.goto(`${origin}/crew/${bot.id}/initiative`)
         await act('Edit settings')
         await text(nightly).waitFor()
@@ -159,7 +163,7 @@ async function overnight(page, size) {
         quietHours.end = quietHours.start
         await page.reload()
         await act('Edit settings')
-        await text('Set quiet hours to let the bot tidy its notes and plan at night.').waitFor()
+        await text('Set quiet hours so your lead can review the day.').waitFor()
         assert.deepEqual(errors, [])
     } catch (error) {
         await host.failed(error)

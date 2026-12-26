@@ -760,7 +760,12 @@ class InitiativeDispatcher:
             if settings is None or not await self._still_leads(db, settings, bot_id, user_id, now):
                 return
             may_read = words.json_value(settings["sources"], [])
-            if not await dreams.due(db, bot_id, user_id, pending.night, may_read):
+            due = await dreams.due(db, bot_id, user_id, pending.night, may_read)
+            if due is None:
+                return
+            if not due:
+                await dreams.close_stale(work, space_id, bot_id, user_id, now, self.policy)
+                await work.commit()
                 return
             run = await _start_hidden(
                 db, space_id, bot_id, user_id, dreams.TITLE, dreams.START, now
