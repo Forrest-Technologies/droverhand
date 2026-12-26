@@ -135,7 +135,7 @@ def test_the_server_keeps_files_and_keys_on_the_volumes_mounted_for_them(name: s
         assert f"drover-keys:{Path(environment[setting]).parent}" in volumes
 
 
-def test_the_memory_relay_is_private_and_only_the_api_gets_its_secret() -> None:
+def test_only_the_api_and_the_memory_service_get_the_memory_relays_secret() -> None:
     services = _services(MAIN)
     environment = services["drover"]["environment"]
     port = environment["Drover__Memory__Relay__Port"]
@@ -145,9 +145,53 @@ def test_the_memory_relay_is_private_and_only_the_api_gets_its_secret() -> None:
     assert "create /memory-relay/secret 1654:1654 0400" in str(services["init"]["command"])
     for name, service in services.items():
         assert not [published for published in service.get("ports", []) if port in str(published)]
-        if name not in {"init", "drover"}:
+        if name not in {"init", "drover", "mem0"}:
             assert "drover-memory-relay" not in str(service.get("volumes", []))
+        if name != "drover":
             assert "Drover__Memory__Relay__Port" not in str(service.get("environment", {}))
+    memory = services["mem0"]
+    assert memory["environment"]["MEMORY_MODELS_URL"] == f"http://drover:{port}/v1"
+    key = Path(memory["environment"]["MEMORY_MODELS_KEY_FILE"])
+    assert key.name == "secret"
+    assert f"drover-memory-relay:{key.parent.as_posix()}:ro" in memory["volumes"]
+
+
+def test_the_memory_service_is_closed_in_and_nothing_waits_for_it() -> None:
+    services = _services(MAIN)
+    memory = services["mem0"]
+    assert memory["user"] == "1654:1654"
+    assert "cap_add" not in memory and "ports" not in memory and "expose" not in memory
+    assert memory["networks"] == ["memory"]
+    assert _read(MAIN)["networks"]["memory"] == {"internal": True}
+    assert {name for name, body in services.items() if "memory" in body.get("networks", [])} == {
+        "db",
+        "drover",
+        "mem0",
+    }
+    assert memory["mem_limit"] and memory["pids_limit"] and memory["healthcheck"]
+    assert memory["restart"] == "unless-stopped"
+    for name, body in services.items():
+        assert "mem0" not in body.get("depends_on", {}), name
+
+
+def test_the_memory_service_gets_files_with_its_own_secrets_and_no_other() -> None:
+    services = _services(MAIN)
+    memory = services["mem0"]
+    assert set(memory["volumes"]) == {
+        "drover-mem0-database:/run/mem0-database:ro",
+        "drover-mem0-key:/run/mem0-key:ro",
+        "drover-memory-relay:/run/memory-relay:ro",
+    }
+    # Every secret is a file: `docker inspect` shows the environment.
+    assert {name for name in memory["environment"] if name.endswith(("PASSWORD", "KEY"))} == set()
+    for name, service in services.items():
+        if name not in {"init", "mem0"}:
+            assert "drover-mem0-database" not in str(service.get("volumes", [])), name
+    setup = services["database-init"]["environment"]["Database__Mem0PasswordFile"]
+    assert setup == "/run/secrets/mem0_password"
+    command = str(services["init"]["command"])
+    assert "create /secrets/mem0_password 0:0 0400" in command
+    assert "create /mem0-key/key 1654:1654 0400" in command
 
 
 def test_optional_services_stay_off_unless_their_profile_is_asked_for() -> None:
@@ -161,6 +205,7 @@ def test_optional_services_stay_off_unless_their_profile_is_asked_for() -> None:
         "drover",
         "worker",
         "claude-runner",
+        "mem0",
         "sandbox-image",
         "sandbox-desktop-image",
         "docker-proxy",
@@ -244,6 +289,7 @@ def _captain(name: str) -> Path:
         ("captain-definition", '["python", "-m", "drover.standalone"]'),
         ("captain-definition-claude-runner", '["python", "-m", "drover.claude_runner"]'),
         ("captain-definition-docker-gate", '["python", "-m", "drover.engine_gate"]'),
+        ("captain-definition-mem0", '["python", "-m", "memory_server"]'),
     ],
 )
 def test_each_captain_definition_builds_the_python_image_as_a_non_root_user(
@@ -263,6 +309,7 @@ def test_compose_builds_the_same_files_the_captain_definitions_name() -> None:
     for service, definition in (
         ("claude-runner", "captain-definition-claude-runner"),
         ("docker-gate", "captain-definition-docker-gate"),
+        ("mem0", "captain-definition-mem0"),
     ):
         build = services[service]["build"]
         assert build["context"] == "."

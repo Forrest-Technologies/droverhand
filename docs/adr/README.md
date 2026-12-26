@@ -85,3 +85,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0069](0069-a-quiet-routine-reports-in-the-main-conversation.md) | A quiet routine reports in the main conversation | Proposed in its pull request, amends 0035 |
 | [0070](0070-a-quiet-routines-card-is-answered-in-the-main-conversation.md) | A quiet routine's card is answered in the main conversation | Proposed in its pull request, amends 0069 |
 | [0071](0071-an-approval-for-fifteen-minutes-outlasts-the-screen-it-was-given-for.md) | An approval for fifteen minutes outlasts the screen it was given for | Accepted; extends 0063 and 0064 |
+| [0072](0072-mem0-is-the-memory-service-that-ships.md) | Mem0 is the memory service that ships | Accepted in the Wave 67 plan |

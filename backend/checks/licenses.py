@@ -15,6 +15,8 @@ import tomllib
 from importlib.metadata import distribution, metadata
 from pathlib import Path
 
+# This repository's own projects: the server, and the memory service in mem0/.
+OWN = {"drover-backend", "drover-memory-server"}
 ALLOWED = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "PostgreSQL", "MS-PL"}
 EXCEPTIONS = {
     ("aiohappyeyeballs", "2.7.1", "PSF-2.0"),
@@ -226,7 +228,7 @@ def verify(path: Path) -> list[str]:
     for package in lock["package"]:
         name = package["name"]
         version = package["version"]
-        if name == "drover-backend":
+        if name in OWN:
             continue
         if package["source"] != {"registry": "https://pypi.org/simple"} or not package["wheels"]:
             raise ValueError(f"Expected wheel artifacts from PyPI for {name}")

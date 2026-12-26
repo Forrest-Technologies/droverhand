@@ -11,6 +11,7 @@ from pathlib import Path
 import asyncpg
 
 from drover.config import Database
+from drover.schema import memory_database
 from drover.upgrade.state import MARKER_SQL, REFUSAL, UpgradeRequired, classify, record, unconverted
 
 _ROOT = Path(__file__).parent
@@ -245,6 +246,9 @@ async def initialize(admin_config: Database, owner_config: Database, app_config:
                 )
                 await admin.execute(statement)
             await admin.execute((_ROOT / "database.sql").read_text(encoding="utf-8"))
+        # Outside a transaction, which cannot create a database, and one process at a time.
+        async with holding_lock(admin):
+            await memory_database.provide(admin_config)
     finally:
         await admin.close()
     await _upgrade(owner_config)

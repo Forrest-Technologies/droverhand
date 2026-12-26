@@ -409,6 +409,8 @@ def test_a_key_that_could_be_a_pasted_secret_is_not_repeated() -> None:
         "Database__PasswordFile",
         "Database__OwnerPassword",
         "Database__OwnerPasswordFile",
+        "Database__Mem0Password",
+        "Database__Mem0PasswordFile",
     ],
 )
 def test_the_migration_credential_in_a_server_that_forbids_it_does_not_start_and_names_the_setting(

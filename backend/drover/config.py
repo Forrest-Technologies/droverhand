@@ -122,6 +122,8 @@ _SAME_NAME = (
             "OwnerPasswordFile",
             "AppPassword",
             "AppPasswordFile",
+            "Mem0Password",
+            "Mem0PasswordFile",
         )
     ),
     "Files__UnsentUploadDays",

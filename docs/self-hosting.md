@@ -259,6 +259,26 @@ The engine's conversation deletion and member removal hooks ask Honcho to forget
 
 The default Drover recall and write budgets are five seconds each. The individual HTTP requests also have a separate timeout (`Drover:Memory:Honcho:RequestTimeoutSeconds`, default 10 seconds) and JSON response limit (`Drover:Memory:Honcho:MaxResponseBytes`, default 1 MiB). A provider failure leaves the bot able to reply. After Honcho times out or cannot be reached, bots answer without it for 30 seconds before it is asked again, so an outage does not slow every message.
 
+### The service that ships
+
+`docker compose up` also starts `mem0`, a memory service that runs beside DroverHand ([ADR 0072](adr/0072-mem0-is-the-memory-service-that-ships.md)). There is nothing to set. Its secrets are made at the first start, and it keeps what it learns in a database of its own, `mem0`, on the same PostgreSQL. Its login cannot open DroverHand's database, and DroverHand's logins cannot open this one.
+
+It has no way to the internet and no port on the host. It reaches models only through the address in [Memory models](#memory-models), so it learns nothing until you choose them there. What was said waits for that, up to seven days.
+
+DroverHand does not wait for it and answers without it. To run without it, start with `docker compose up --scale mem0=0`.
+
+| `.env` variable | Default | What it does |
+| --- | --- | --- |
+| `DROVER_MEM0_MEMORY` | `512m` | The most memory the service may take. |
+
+What it keeps is in the four volumes of a [backup](#backup). A forgotten conversation is gone from its database at once, and stays in the backups you made before. To start again with nothing learned, stop the service and drop its database; the next `docker compose up` makes an empty one:
+
+```sh
+docker compose stop mem0
+docker compose exec db dropdb --username postgres mem0
+docker compose up -d
+```
+
 ### Memory models
 
 A memory service that you run beside DroverHand needs a chat model and an embedding model. It does not get a provider key. It calls a private address on the DroverHand server, and the server calls the model you chose with the connection's own key. Honcho, above, uses the models configured on its own instance and does not use this address.
@@ -312,14 +332,14 @@ Look for `drover_drover-db`, `drover_drover-keys`, `drover_drover-files`, and `d
 
 | Volume | Holds |
 | --- | --- |
-| `drover-db` | The database: accounts, bots, threads, connections |
+| `drover-db` | The database: accounts, bots, threads, connections, and the memory service's database |
 | `drover-keys` | The key ring that encrypts every stored model key, tool header, and sign-in |
 | `drover-files` | Files that bots and people add |
 | `drover-secrets` | The database passwords. A physical database restore needs the original PostgreSQL password. |
 
 A copy of the database without `drover-keys` cannot be read for stored secrets. Keep the key ring copy somewhere other than where the database copy lives.
 
-`drover-app-secrets` is generated again from `drover-secrets` on startup. Keep a copy of any Compose overrides, `.env` settings, and separately mounted secrets needed on the new machine.
+`drover-app-secrets` and `drover-mem0-database` are generated again from `drover-secrets` on startup, and `drover-mem0-key` and `drover-memory-relay` are made new. Keep a copy of any Compose overrides, `.env` settings, and separately mounted secrets needed on the new machine.
 
 Stop the stack so the copies are consistent, then copy each volume to an archive. Use the same Compose project name throughout. The commands default to `drover`. Set `COMPOSE_PROJECT_NAME` first if you use another name. Run from the checkout and use the same Compose files you started with.
 
@@ -388,7 +408,7 @@ Moving is a backup on the old machine and a restore on the new one. Use the same
 
 ## Upgrading
 
-Check out a newer tag or commit and run the same `docker compose up --build`. Pending database migrations apply before the server starts. Take a backup first. If a release needs a manual step, its notes say so.
+Check out a newer tag or commit and run the same `docker compose up --build`. Pending database migrations apply before the server starts. An install from before the memory service gets its login and database in the same step. Take a backup first. If a release needs a manual step, its notes say so.
 
 The first `up` on an older install backs up the database and key ring and converts them, with nothing to do by hand. Everyone signs in again and paired devices pair again. [Upgrading an older install](python-backend/upgrade.md) says what happens, where the backup is and how to restore it.
 

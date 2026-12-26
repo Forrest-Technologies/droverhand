@@ -119,6 +119,12 @@ services:
         # The secret a memory service calls the API's private model address with, on a volume of its own for the same
         # reason. It opens nothing else.
         create /memory-relay/secret 1654:1654 0400
+        # The memory service's own database password, copied to it alone, and the key it is called with.
+        create /secrets/mem0_password 0:0 0400
+        cp /secrets/mem0_password /mem0-database/password
+        chown 1654:1654 /mem0-database/password
+        chmod 0400 /mem0-database/password
+        create /mem0-key/key 1654:1654 0400
     volumes:
       - drover-secrets:/secrets
       - drover-app-secrets:/app-secrets
@@ -126,6 +132,8 @@ services:
       - drover-run:/run-drover
       - drover-runner-secret:/runner-secret
       - drover-memory-relay:/memory-relay
+      - drover-mem0-database:/mem0-database
+      - drover-mem0-key:/mem0-key
 
   db:
     image: *postgres-image
@@ -139,8 +147,8 @@ services:
       - /var/run/postgresql
       - /tmp
     # Every process holds its own pool, and up to 24 more sessions for sandbox command locks. The API takes 20 + 24,
-    # each worker 2 x Runs__Workers + 8 + 24 (48 at the default of 8), and PostgreSQL keeps 3 for itself: 95 for one
-    # API and one worker. 200 leaves room for a second worker or a larger Runs__Workers. Raise it when you add either;
+    # each worker 2 x Runs__Workers + 8 + 24 (48 at the default of 8), the memory service 5, and PostgreSQL keeps 3
+    # for itself: 100 for one API and one worker. 200 leaves room for a second worker or a larger Runs__Workers. Raise it when you add either;
     # docs/python-backend/self-hosting.md#database-connections has the sum.
     command: ["postgres", "-c", "max_connections=${DROVER_POSTGRES_MAX_CONNECTIONS:-200}"]
     environment:
@@ -148,6 +156,9 @@ services:
     volumes:
       - drover-db:/var/lib/postgresql/data
       - drover-secrets:/run/secrets:ro
+    networks:
+      - default
+      - memory
     depends_on:
       init:
         condition: service_completed_successfully
@@ -217,8 +228,8 @@ services:
       upgrade-backup:
         condition: service_completed_successfully
 
-  # Runs once: creates the roles and applies the migrations, then exits. The serving processes never hold the
-  # superuser or owner password.
+  # Runs once: creates the roles, the memory service's own database and the migrations, then exits. The serving
+  # processes never hold the superuser or owner password.
   database-init:
     build:
       context: .
@@ -227,7 +238,7 @@ services:
     user: "0:0"
     restart: "no"
     read_only: true
-    # Root only to read the three password files, each owned by the user that needs it.
+    # Root only to read the password files, each owned by the user that needs it.
     cap_drop: [ALL]
     cap_add: [DAC_READ_SEARCH]
     security_opt: ["no-new-privileges:true"]
@@ -239,6 +250,7 @@ services:
       Database__PasswordFile: /run/secrets/admin_password
       Database__OwnerPasswordFile: /run/secrets/owner_password
       Database__AppPasswordFile: /run/secrets/app_password
+      Database__Mem0PasswordFile: /run/secrets/mem0_password
     volumes:
       - drover-secrets:/run/secrets:ro
     depends_on:
@@ -279,6 +291,7 @@ services:
     networks:
       - default
       - claude-runner
+      - memory
     healthcheck:
       # The image has no curl. Python asks /health/ready; anything but 200 raises and fails the check.
       test:
@@ -346,6 +359,50 @@ services:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # Keeps what bots learn about people (docs/adr/0072), in a database of its own. It has no way to the internet and
+  # nothing published to the host: it reaches models only through the API's private address. Nothing waits for it, so
+  # bots answer without it while it is away.
+  mem0:
+    build:
+      context: .
+      dockerfile: backend/mem0.Dockerfile
+    image: drover-mem0:local
+    user: "1654:1654"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${DROVER_MEM0_MEMORY:-512m}
+    pids_limit: 128
+    tmpfs:
+      - /tmp
+    environment:
+      MEMORY_DATABASE_HOST: db
+      MEMORY_DATABASE_PASSWORD_FILE: /run/mem0-database/password
+      MEMORY_API_KEY_FILE: /run/mem0-key/key
+      MEMORY_MODELS_URL: http://drover:8082/v1
+      MEMORY_MODELS_KEY_FILE: /run/memory-relay/secret
+    volumes:
+      - drover-mem0-database:/run/mem0-database:ro
+      - drover-mem0-key:/run/mem0-key:ro
+      - drover-memory-relay:/run/memory-relay:ro
+    networks:
+      - memory
+    depends_on:
+      database-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # Anything but 200 raises and fails the check.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
       interval: 10s
       timeout: 5s
       retries: 3
@@ -438,6 +495,9 @@ networks:
     internal: true
   # The Claude runner's way out to the internet.
   claude-egress:
+  # The memory service, its database and the servers that call it, and nothing else. No way out.
+  memory:
+    internal: true
 
 volumes:
   drover-db:
@@ -451,5 +511,7 @@ volumes:
   drover-upgrade-backup:
   drover-runner-secret:
   drover-memory-relay:
+  drover-mem0-database:
+  drover-mem0-key:
   drover-claude-cli:
   drover-claude-profiles:

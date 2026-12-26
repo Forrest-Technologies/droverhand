@@ -81,6 +81,18 @@ Locked with `uv` for CPython 3.13. `backend/checks/licenses.py` checks every loc
 
 `drover/providers` turns a model connection into a chat client (`ProviderClientFactory`), a picture generator (`images.py`) or an embedder (`embeddings.py`). Each has its own conformance suite, and no vendor package is needed for any of them: the compatible wire is spoken over `aiohttp`.
 
+## Memory service dependencies (`backend/mem0/uv.lock`)
+
+The memory service ([ADR 0072](../adr/0072-mem0-is-the-memory-service-that-ships.md)) is an image of its own with a lock of its own. `backend/checks/licenses.py` checks it in the same way. Nothing in it needs an approval.
+
+| Dependency | License | Use |
+| --- | --- | --- |
+| `mem0ai` 2.2.1 | Apache-2.0 | Takes facts out of conversations and ranks them for a question |
+| `pytz` | MIT | Mem0 uses it for dates |
+| `asyncpg`, `pydantic`, `starlette`, `uvicorn` and what they need | As above | The same versions as `backend/uv.lock` |
+
+Mem0 declares six more packages, which are not installed. `override-dependencies` in `backend/mem0/pyproject.toml` leaves out `httpx`, `openai`, `posthog`, `protobuf`, `qdrant-client` and `sqlalchemy`, and with them `requests`, `certifi` (MPL-2.0), `tqdm` (MPL-2.0 AND MIT) and `numpy`. `psycopg` (LGPL-3.0) is an extra of Mem0 that is not asked for. Without `posthog` there is no telemetry to turn off.
+
 ## Client dependencies (`client/package-lock.json`)
 
 Shared React and React Native client dependencies under [ADR 0053](../adr/0053-shared-react-client.md) and [ADR 0058](../adr/0058-droverhand-is-react-clients-and-a-python-server.md).

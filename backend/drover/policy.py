@@ -67,6 +67,8 @@ _MIGRATION_SETTINGS = (
     "Database__PasswordFile",
     "Database__OwnerPassword",
     "Database__OwnerPasswordFile",
+    "Database__Mem0Password",
+    "Database__Mem0PasswordFile",
 )
 _PREFIX = "drover__policy__"
 

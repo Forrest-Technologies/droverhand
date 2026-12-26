@@ -24,14 +24,15 @@ The optional settings read the same `.env` variables the .NET server's compose f
 
 | Service | Image target | What it does |
 | --- | --- | --- |
-| `init` | PostgreSQL image | Runs once. Creates the database passwords, the server's three key files and the Claude runner secret if they are missing. A later start keeps them. |
+| `init` | PostgreSQL image | Runs once. Creates the database passwords, the server's three key files, the Claude runner secret and the memory service's secrets if they are missing. A later start keeps them. |
 | `db` | PostgreSQL with pgvector | The database. See [database connections](#database-connections). |
 | `upgrade-backup` | PostgreSQL image | Runs at every start. Does nothing unless the database holds .NET data not yet upgraded; then backs it up to `drover-upgrade-backup` and proves the backup restores. See [upgrade.md](upgrade.md). |
 | `upgrade` | `worker` | Runs at every start. Does nothing unless `upgrade-backup` has just backed up .NET data; then converts the stored secrets and the Web Push key in one transaction. |
-| `database-init` | `worker` | Runs once. Creates the roles and applies migrations with the superuser and owner passwords, which no serving process holds. |
+| `database-init` | `worker` | Runs once. Creates the roles and the memory service's database, and applies migrations with the superuser and owner passwords, which no serving process holds. |
 | `drover` | `api` | The API, live calls, and the sandbox egress proxy. Named `drover`, as the .NET server was, so `compose.proxy.yaml` applies unchanged. It is the only image with the avatar media stack. |
 | `worker` | `worker` | Claims and runs runs, and runs schedules, renewals, push and clean-up. `--scale worker=2` adds workers. Raise `max_connections` first. |
 | `claude-runner` | `claude-runner` | The Claude plan sidecar, on its own networks, with no way to the database. |
+| `mem0` | `mem0` | The memory service, on a network with only the database and `drover`, with no way out. Nothing waits for it. See [ADR 0072](../adr/0072-mem0-is-the-memory-service-that-ships.md). |
 | `docker-gate` | `engine-gate` | Reads every Docker request body and forwards only the sandbox adapter's requests. It answers `drover` and `worker` only. |
 | `docker-proxy` | socket-proxy | The only service that mounts the Docker socket. It answers `docker-gate` only. |
 | `sandbox-image`, `sandbox-desktop-image` | `sandbox-images/` | Run once. Build the sandbox images. |
@@ -48,9 +49,10 @@ Each process has its own pool. Sandbox command locks use a separate pool of up t
 | --- | --- | --- | --- |
 | API | 20 | 24 | 44 |
 | Worker | 2 × `Runs__Workers` + 8 (24 at the default of 8) | 24 | 48 |
+| Memory service | 5 | | 5 |
 | PostgreSQL reserve (`superuser_reserved_connections`) | | | 3 |
 
-`Database__MaxPoolSize` replaces a process's pool size, but not its 24 command lock sessions. One API and one worker need 95. PostgreSQL's default is 100, so a second worker exceeds it. `compose.yaml` sets `max_connections=200` (`DROVER_POSTGRES_MAX_CONNECTIONS` in `.env` changes it). That covers one API and three workers at the default `Runs__Workers`. On your own PostgreSQL, set `max_connections` to at least the sum of the totals for every process plus the reserve, and include anything else that connects.
+`Database__MaxPoolSize` replaces a process's pool size, but not its 24 command lock sessions. One API, one worker and the memory service need 100, which is PostgreSQL's default, so a second worker exceeds it. `compose.yaml` sets `max_connections=200` (`DROVER_POSTGRES_MAX_CONNECTIONS` in `.env` changes it). That covers one API and three workers at the default `Runs__Workers`. On your own PostgreSQL, set `max_connections` to at least the sum of the totals for every process plus the reserve, and include anything else that connects.
 
 A request to the API that waits 10 seconds for a connection from its pool is answered 503, and a WebSocket opened then is refused. A live stream that is already open stays open. It writes nothing while it cannot check access, and ends after three tries in a row, for its client to open again.
 
