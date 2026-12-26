@@ -76,7 +76,7 @@ from drover.worker.ledger import Claim, announce, append, take_asked
 from drover.worker.notes import NAMES, WRITES, approval_note, notes
 from drover.worker.plans import crew, plan
 from drover.worker.publication import PendingFile
-from drover.worker.remote import EXTERNAL, LOCAL, SCREEN, Remote, connected
+from drover.worker.remote import EXTERNAL, LOCAL, SCREEN, Remote, connected, phone_failure
 from drover.worker.replies import choose, show
 from drover.worker.routines import ROUTINES, routine
 
@@ -1421,9 +1421,11 @@ class Governor:
                         source,
                         mcp=grant.remote_name is not None,
                     )
+                except PhoneToolError as error:
+                    failure = ToolOutcome({"error": phone_failure(error)}, True)
+                    return await self._complete(work, row["id"], request, failure)
                 except (
                     McpAuthorizationError,
-                    PhoneToolError,
                     SandboxAuthorizationError,
                     PilotPlanError,
                 ):

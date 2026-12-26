@@ -65,12 +65,15 @@ from drover.voice.tools import (
 
 
 def test_phone_failure_exposes_only_fixed_setup_messages() -> None:
-    from drover.worker.remote import _phone_failure
+    from drover.worker.remote import phone_failure
 
     setup = "Enable cellular calling on one paired Android phone."
-    assert _phone_failure(PhoneToolError(setup)) == setup
-    assert _phone_failure(PhoneToolError("provider details")) == _phone_failure(OSError(setup))
-    assert _phone_failure(OSError(setup)) == "The phone request could not be completed."
+    assert phone_failure(PhoneToolError(setup)) == setup
+    with pytest.raises(PhoneToolError) as invalid:
+        _callable("(415) 555-0123")
+    assert "E.164" in phone_failure(invalid.value)
+    assert phone_failure(PhoneToolError("provider details")) == phone_failure(OSError(setup))
+    assert phone_failure(OSError(setup)) == "The phone request could not be completed."
 
 
 async def test_new_sim_setup_cannot_claim_the_previous_offer() -> None:
@@ -677,6 +680,20 @@ async def test_phone_tool_authority_fails_closed_after_grant_revocation() -> Non
         assert "no longer authorized" in str(error)
     else:
         raise AssertionError("revoked phone grant should stop invocation")
+
+
+@pytest.mark.parametrize("answer", [None, 0, "", "false", []])
+async def test_only_an_explicit_relay_answer_can_rule_out_a_sim(answer: object) -> None:
+    class Relay(CellularRelayClient):
+        async def _call(self, command: str, context: PhoneToolContext, **values: object) -> object:
+            assert command == "ready"
+            return answer
+
+    context = PhoneToolContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 2
+    )
+    with pytest.raises(PhoneToolError, match="relay is unavailable"):
+        await Relay(Path(Path.cwd().anchor) / "relay.sock").ready(context)
 
 
 class _ReassignedPhoneTools(PhoneToolHandlers):
