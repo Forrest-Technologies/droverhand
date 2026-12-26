@@ -177,6 +177,43 @@ async def test_a_database_only_the_other_server_migrated_upgrades_cleanly(
     assert state.verdict is MigrationVerdict.UP_TO_DATE
 
 
+async def test_files_shared_before_series_existed_become_their_own_first_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    earlier = PYTHON_MIGRATIONS.index("20261225130000_FileSeries")
+    files = {uuid4(): uuid4(), uuid4(): uuid4()}
+    async with _empty_database() as connection:
+        with monkeypatch.context() as earlier_build:
+            earlier_build.setattr(schema, "_PYTHON_STEPS", schema._PYTHON_STEPS[:earlier])
+            await migrate(connection)
+        await connection.execute("RESET ROLE")
+        # Only the file rows matter here, so their spaces and people are not made.
+        await connection.execute("SET session_replication_role = replica")
+        await connection.executemany(
+            """INSERT INTO files(id,space_id,audience_user_id,storage_key,name,content_type,size,
+                                 sha256,created_at)
+               VALUES($1,$2,$3,$4,'notes.txt','text/plain',4,$5,now())""",
+            [
+                (file, space, uuid4(), f"{space.hex}/{file.hex}", "d" * 64)
+                for file, space in files.items()
+            ],
+        )
+        await connection.execute("RESET session_replication_role")
+        await connection.execute("SET ROLE drover_owner")
+
+        await migrate(connection)
+        await connection.execute("RESET ROLE")
+        rows = await connection.fetch("SELECT id, series_id, version FROM files")
+        forced = await connection.fetchval(
+            "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='files'::regclass"
+        )
+
+    assert {(row["id"], row["series_id"], row["version"]) for row in rows} == {
+        (file, file, 1) for file in files
+    }
+    assert forced
+
+
 async def test_python_ids_an_earlier_build_wrote_to_the_ef_history_move_to_their_own_table(
     database: asyncpg.Connection,
 ) -> None:
