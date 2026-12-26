@@ -22,6 +22,7 @@ const settings: Record<Setting, [string, string?]> = {
     appearance: ['Appearance', 'theme mode light dark black accent text motion'],
     approvals: ['Approvals', 'tool requests'],
     defaults: ['Bot defaults', 'new bots'],
+    chatsModel: ['Model for your chats', 'new chat default'],
     device: ['Chat on this device', 'layout reading sending keyboard'],
     password: ['Change password'],
     'Fallback models': ['Fallback models'],

@@ -6,6 +6,7 @@ import { botPictureOptionsActions } from '../src/botPictureOptionsHandlers.ts'
 import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
 import { botDefaultsActions } from '../src/botDefaultsHandlers.ts'
 import { decisionModelActions } from '../src/decisionModelHandlers.ts'
+import { chatsModelActions } from '../src/chatsModelHandlers.ts'
 import { memoryModelActions } from '../src/memoryModelsHandlers.ts'
 import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
 import { botRuleActions } from '../src/botRulesHandlers.ts'
@@ -508,6 +509,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...modelConnectionActions,
         ...decisionModelActions,
         ...memoryModelActions,
+        ...chatsModelActions,
         ...botDefaultsActions,
         ...botTransferActions,
         ...waitingResponseActions,

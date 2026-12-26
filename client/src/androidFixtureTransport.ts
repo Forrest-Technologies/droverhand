@@ -963,6 +963,14 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 return undefined as T
             }
 
+            case 'chatsModel': {
+                const sample = {
+                    modelConnectionId: 'sample-conn-primary', model: 'sample/reasoning-v1',
+                    name: 'Sample Reasoning v1', connectionName: 'Sample Provider',
+                }
+                return { chosen: null, byDefault: null, current: sample } as T
+            }
+
             case 'models':
             case 'choose': {
                 return {

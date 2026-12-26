@@ -14,6 +14,8 @@ type Props = {
     rows: ModelChoice[]
     /** The key of the chosen row. Nothing is chosen when it is missing. */
     value?: string
+    /** What to call the chosen model until its row is here. */
+    name?: string
     choose: (key: string) => void
     disabled?: boolean
     /** The provider is being asked for its models. */
@@ -25,6 +27,8 @@ type Props = {
     request: Request
     /** The connection these models are of, for the person's favorites among them. */
     connection?: string
+    /** Below the whole list, such as connections that offer nothing now. */
+    footer?: React.ReactNode
 }
 
 /** Closed it says which model is chosen and the first of what is known about it. Pressed it opens the whole list. */
@@ -33,7 +37,7 @@ export default function ModelPicker(props: Props) {
     const c = useTheme()
     const [open, show] = useState(false)
     const row = rows.find(item => item.key === value)
-    const name = row?.name ?? value
+    const name = row?.name ?? props.name ?? value
     const facts = row?.facts.slice(0, 2) ?? []
     return (
         <View style={s.group} testID="ModelPickerButton">
@@ -50,12 +54,12 @@ export default function ModelPicker(props: Props) {
                     <Icon name="Next" color={c.sub} size={layout.smallIcon} />
                 </View>
             </Button>
-            {open && <Choosing {...props} close={() => show(false)} />}
+            {open && <ModelChooser {...props} close={() => show(false)} />}
         </View>
     )
 }
 
-function Choosing({ label, rows, value, choose, loading, notice, typed, request, connection, close }: Props & {
+export function ModelChooser({ label, rows, value, choose, loading, notice, typed, request, connection, footer, close }: Props & {
     close: () => void
 }) {
     const c = useTheme()
@@ -88,6 +92,7 @@ function Choosing({ label, rows, value, choose, loading, notice, typed, request,
                 search={search}
                 favorites={connection ? favorites : undefined}
                 choose={row => pick(row.key)}
+                footer={footer}
                 empty={loading ? <Pending>{loadingModels}</Pending> : <>{notice}</>}
             />
             {typed && (

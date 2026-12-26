@@ -6,14 +6,16 @@ from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
+from drover.ids import uuid7
 from drover.models.catalog import project
 from drover.models.connections import _KINDS, uses_sign_in
 from drover.policy import Policy
+from drover.threads.host import chat_model, follow_choice
 
 _KINDS_BY_ID = {r["kind"]: r["displayName"] for r in _KINDS}
 _LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"]
@@ -23,6 +25,28 @@ class Favorite(BaseModel):
     connectionId: UUID
     model: str
     favorite: StrictBool
+
+
+class ChatsModel(BaseModel):
+    """The model of every chat without its own. Neither field set follows the bot defaults."""
+
+    model_config = ConfigDict(extra="forbid")
+    modelConnectionId: UUID | None = None
+    model: str | None = Field(None, max_length=200)
+
+
+class NamedModel(BaseModel):
+    modelConnectionId: UUID
+    model: str
+    name: str
+    connectionName: str
+
+
+class ChatsModelState(BaseModel):
+    chosen: NamedModel | None
+    byDefault: NamedModel | None
+    # What a chat without its own model uses now. Null until a model is connected.
+    current: NamedModel | None
 
 
 class Choice(BaseModel):
@@ -158,6 +182,42 @@ async def _list(
     return models, unavailable
 
 
+async def _named(
+    work: TenantWork, connection: UUID | str | None, model: str | None
+) -> NamedModel | None:
+    row = await work.connection.fetchrow(
+        """SELECT c.id,c.name,m.display_name FROM model_connections c
+        LEFT JOIN model_catalog m ON m.model_connection_id=c.id AND m.model=$2
+        WHERE c.id::text=$1 AND $2<>''""",
+        str(connection) if connection else None,
+        model,
+    )
+    if not row:
+        return None
+    return NamedModel(
+        modelConnectionId=row["id"],
+        model=str(model),
+        name=row["display_name"] or str(model),
+        connectionName=row["name"],
+    )
+
+
+async def _chats_model(work: TenantWork, space: UUID) -> ChatsModelState:
+    db = work.connection
+    settings = json.loads(await db.fetchval("SELECT settings FROM spaces WHERE id=$1", space))
+    saved = [settings.get(key) or {} for key in ("chats", "bot_defaults")]
+    chosen, default = [
+        await _named(work, item.get("model_connection_id"), item.get("model")) for item in saved
+    ]
+    host = await db.fetchrow("SELECT model_connection_id,model FROM bots WHERE is_chat_host")
+    try:
+        # Before the first chat this is what that chat would start with.
+        now = tuple(host) if host else await chat_model(work)
+    except Problem:
+        now = None, None
+    return ChatsModelState(chosen=chosen, byDefault=default, current=await _named(work, *now))
+
+
 def picker_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
@@ -171,6 +231,55 @@ def picker_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> A
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             listed, unavailable = await _list(work, user, policy)
             return {"models": listed, "unavailable": unavailable}
+
+    @router.get("/chats/model", response_model=ChatsModelState)
+    async def chats_model(request: Request, space_id: UUID) -> ChatsModelState:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            return await _chats_model(work, space_id)
+
+    @router.put("/chats/model", response_model=ChatsModelState)
+    async def set_chats_model(
+        request: Request, space_id: UUID, body: ChatsModel
+    ) -> ChatsModelState:
+        who, role = await auth.require_member(request, space_id)
+        if role not in {"owner", "admin"}:
+            raise Problem(403)
+        name = (body.model or "").strip()
+        if bool(name) != bool(body.modelConnectionId):
+            raise Problem(400, "Choose a model connection and a model together, or neither.")
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, who.user_id)).begin() as work:
+            db = work.connection
+            await db.execute("SELECT FROM spaces WHERE id=$1 FOR UPDATE", space_id)
+            choice = None
+            if name:
+                listed, _ = await _list(work, who.user_id, policy)
+                if not any(
+                    (o["connectionId"], o["model"]) == (body.modelConnectionId, name)
+                    for o in listed
+                ):
+                    raise Problem(400, "That model is not offered by that connection.")
+                choice = json.dumps(
+                    {"model_connection_id": str(body.modelConnectionId), "model": name}
+                )
+            await db.execute(
+                """UPDATE spaces SET settings=CASE WHEN $2::jsonb IS NULL THEN settings-'chats'
+                   ELSE jsonb_set(settings,'{chats}',$2) END WHERE id=$1""",
+                space_id,
+                choice,
+            )
+            await follow_choice(work)
+            await db.execute(
+                """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                VALUES($1,$2,'user',$3,'space.chats_model_changed','space',$2,$4)""",
+                uuid7(),
+                space_id,
+                who.user_id,
+                choice or "{}",
+            )
+            state = await _chats_model(work, space_id)
+            await work.commit()
+            return state
 
     @router.put("/model-favorites", status_code=204)
     async def favorite(request: Request, space_id: UUID, body: Favorite) -> None:

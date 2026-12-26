@@ -14,9 +14,9 @@ import {
 import { failure, type Thread, type Project, type Request } from './client'
 import { Button, Input, Row, T, Problem, s } from './ui'
 import { Disclosure } from './Feedback'
-import type { ModelInfo } from './catalog'
 import { ApiError } from './http'
 import { conversationChoices, conversationKey, loadingModels } from './modelChoice'
+import { factsOf } from './modelFacts'
 import ModelList from './ModelList'
 import { Summary } from './Summary'
 import { layout, useTheme } from './theme'
@@ -40,17 +40,6 @@ type Choice = {
     webSearch?: string
     models: Model[]
     unavailable: { name: string; problem: string; connectionId: string }[]
-}
-/** What each connection's catalog says about its models. The list is whole without it, so a failure leaves only names. */
-async function factsOf(request: Request, choice: Choice) {
-    const connections = new Set([choice.botModelConnectionId, ...choice.models.map(item => item.connectionId)])
-    const facts = new Map<string, string[]>()
-    await Promise.allSettled([...connections].map(async connection => {
-        if (!connection) return
-        for (const { model, facts: known } of await request<ModelInfo[]>('catalog', { connection }))
-            if (known) facts.set(conversationKey(model, connection), known)
-    }))
-    return facts
 }
 type Option = { key: string; name: string; info?: string; chosen: boolean; apply?: () => void }
 type Props = {
@@ -89,7 +78,8 @@ export default function Options({ locked, bot, thread, request, close, updated, 
         const task =
             tab === 'Model'
                 ? request<Choice>('models', { thread: thread.id }).then(async (v) => {
-                      const facts = await factsOf(request, v)
+                      const facts = await factsOf(request,
+                          [v.botModelConnectionId, ...v.models.map(item => item.connectionId)])
                       if (mounted) setData({ ...v, facts })
                   })
                 : request<Project[]>('projects').then((v) => {

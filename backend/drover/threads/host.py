@@ -2,6 +2,8 @@
 
 from uuid import UUID
 
+import asyncpg
+
 from drover.data import TenantWork
 from drover.http import Problem
 from drover.websearch.tool import configured, ensure_search_tool
@@ -24,26 +26,48 @@ CHAT_TOOLS = frozenset(
 )
 
 
+async def chosen_model(work: TenantWork, excluding: UUID | None = None) -> asyncpg.Record | None:
+    """The model somebody chose for these chats, or else the default for new bots."""
+    return await work.connection.fetchrow(
+        """SELECT c.id,choice.value->>'model' AS model
+        FROM spaces s CROSS JOIN LATERAL (VALUES (1,s.settings->'chats'),
+            (2,s.settings->'bot_defaults')) choice(rank,value)
+        JOIN model_connections c ON c.space_id=s.id
+            AND c.id::text=choice.value->>'model_connection_id'
+        WHERE c.id IS DISTINCT FROM $1::uuid AND c.status<>'disabled'
+            AND choice.value->>'model'<>''
+        ORDER BY choice.rank LIMIT 1 FOR SHARE OF c""",
+        excluding,
+    )
+
+
 async def chat_model(work: TenantWork, excluding: UUID | None = None) -> tuple[UUID, str]:
-    row = await work.connection.fetchrow(
+    row = await chosen_model(work, excluding) or await work.connection.fetchrow(
         """SELECT c.id,choice.model
-        FROM model_connections c JOIN spaces s ON s.id=c.space_id
+        FROM model_connections c
         CROSS JOIN LATERAL (SELECT coalesce(
-            CASE WHEN c.id::text=s.settings#>>'{bot_defaults,model_connection_id}'
-                 THEN nullif(s.settings#>>'{bot_defaults,model}','') END,
             nullif(trim(c.default_model),''),
             (SELECT model FROM model_catalog WHERE model_connection_id=c.id
              AND state='available' AND NOT ('voice-only'=ANY(traits)) ORDER BY model LIMIT 1)) model) choice
         WHERE c.id IS DISTINCT FROM $1::uuid AND choice.model IS NOT NULL AND c.status<>'disabled'
-        ORDER BY (c.id::text=s.settings#>>'{bot_defaults,model_connection_id}') DESC NULLS LAST,
-            c.name,c.id LIMIT 1 FOR SHARE OF c""",
+        ORDER BY c.name,c.id LIMIT 1 FOR SHARE OF c""",
         excluding,
     )
-    if not row or not row["model"]:
+    if not row:
         if excluding:
             raise Problem(409, "Your chats use this connection. Connect another model first.")
         raise Problem(409, "Connect a model first.")
     return row["id"], row["model"]
+
+
+async def follow_choice(work: TenantWork) -> None:
+    """Move the chats there are to the chosen model. With none chosen they keep what they have."""
+    if row := await chosen_model(work):
+        await work.connection.execute(
+            "UPDATE bots SET model_connection_id=$1,model=$2 WHERE is_chat_host",
+            row["id"],
+            row["model"],
+        )
 
 
 async def chat_host(work: TenantWork, space: UUID) -> UUID:

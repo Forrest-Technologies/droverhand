@@ -71,6 +71,9 @@ import { SpeechButton, useChatSpeech } from './SpeechBar'
 import { layout, useTheme } from './theme'
 import { readingStyle, type ChatPreferences } from './typing'
 import { Button, Face, Icon, Problem, s, T } from './ui'
+import { NewChatModel } from './ChatsModelSetting'
+import type { ChatsModel, NamedModel } from './chatsModel'
+import type { ConversationModelOption } from './conversationModel'
 import { useConversationFind } from './useConversationFind'
 import { useDreams } from './useDreams'
 import { useSkillFixes } from './useSkillFixes'
@@ -229,10 +232,26 @@ export default function Chat({
     const key = scope + id
     const name = !id ? 'Start a chat' : bot?.name ?? label(thread)
     const made = useRef<Thread | undefined>(undefined)
+    // A new chat has no server record yet, so the model chosen for it waits here.
+    const [firstModel, setFirstModel] = useState<ConversationModelOption>()
+    const [newChat, setNewChat] = useState<NamedModel>()
     const startChat = useCallback(async () => {
-        made.current ??= await request<Thread>('startChat')
-        return made.current
-    }, [request])
+        if (made.current) return made.current
+        const created = await request<Thread>('startChat')
+        made.current = created
+        if (firstModel) {
+            try {
+                await request('choose', {
+                    thread: created.id, model: firstModel.model, connection: firstModel.connectionId,
+                })
+            } catch (error) {
+                // The first message must not go to a model the person did not choose.
+                await discardEmpty().catch(() => {})
+                throw error
+            }
+        }
+        return created
+    }, [request, firstModel])
     async function discardEmpty() {
         if (!made.current) return
         const created = made.current
@@ -374,8 +393,15 @@ export default function Chat({
     }, [controls, options, actionId, preview, work])
 
     useEffect(() => {
-        if (!id || !prefs.statusBar) return
         let active = true
+        if (!id) {
+            // Without an answer the chat still starts, on the model the server has for it.
+            request<ChatsModel>('chatsModel').then(({ current }) => {
+                if (active) setNewChat(current ?? undefined)
+            }, () => {})
+            return () => { active = false }
+        }
+        if (!prefs.statusBar) return
         request<{ chosen?: string; botModelName: string; models: { name: string; model: string }[] }>(
             'models',
             { thread: id },
@@ -1462,7 +1488,8 @@ export default function Chat({
                   : 'Rest'
 
     const liveMarks = find.marksFor(liveId)
-    const showModel = prefs.statusBar && !!model && !short && !speech.dictating && !run
+    const shownModel = id ? model : newChat ? firstModel?.name ?? newChat.name : ''
+    const showModel = prefs.statusBar && !!shownModel && !short && !speech.dictating && !run
     const meter = useContextMeter(request, thread.id, !!id && prefs.contextRing, !!run)
     const selected = messages.find((v) => v.id === actionId)
     useBackAction(!!preview, () => setPreview(undefined))
@@ -1897,7 +1924,11 @@ export default function Chat({
                     reconnecting={reconnecting}
                 />
             )}
-            {options && (
+            {options && !id && newChat && (
+                <NewChatModel {...{ request }} current={newChat} chosen={firstModel} choose={setFirstModel}
+                    close={() => setOptions(false)} />
+            )}
+            {options && !!id && (
                 <Options
                     locked={!!run || messages.some((m) => m.pending) || !ready}
                     {...{ thread, request, updated, inboxVersion }}
@@ -2279,7 +2310,7 @@ export default function Chat({
                     modalOpen={!!(work || preview || actionId || options || expandedCall)}
                     error={error}
                     unconfirmed={unconfirmed}
-                    model={model}
+                    model={shownModel}
                     showModel={showModel}
                     meter={meter}
                     memory={memory}

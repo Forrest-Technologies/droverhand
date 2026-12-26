@@ -4866,6 +4866,8 @@
       "operations": [
         "SetModelFavorite",
         "ListSpaceModels",
+        "GetChatsModel",
+        "SetChatsModel",
         "SetModelSettings",
         "ClearModelSettings",
         "SetModelVision",
@@ -4876,6 +4878,8 @@
       ],
       "actions": [
         "spaceModels",
+        "chatsModel",
+        "setChatsModel",
         "setModelFavorite",
         "setModelSettings",
         "clearModelSettings",
@@ -4885,6 +4889,8 @@
       "sources": [
         "client/src/Connections.tsx",
         "client/src/ModelPicker.tsx",
+        "client/src/ChatsModelSetting.tsx",
+        "client/src/chatsModel.ts",
         "client/src/ModelList.tsx",
         "client/src/ModelDetail.tsx",
         "client/src/ModelSettingsForm.tsx",
@@ -4892,6 +4898,8 @@
         "client/src/catalogSettingsHandlers.ts"
       ],
       "tests": [
+        "client/tests/chats-model.test.mjs",
+        "backend/tests/test_your_chats.py",
         "client/browser/modelManagement.mjs",
         "client/tests/model-management.test.mjs",
         "client/integration/run.mjs",
