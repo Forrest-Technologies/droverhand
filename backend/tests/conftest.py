@@ -3,13 +3,30 @@
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import asyncpg
 import pytest
+import pytest_asyncio
 
 from drover.data import DatabasePool
 from drover.schema import configure_database, migrate
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Gives each parallel worker a server of its own: roles, locks and sessions are shared by every
+    database of a server, and some tests change or count them."""
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if worker is None:
+        return
+    servers = os.environ.get("DROVER_TEST_POSTGRES", "").split()
+    number = int(worker.removeprefix("gw"))
+    if number >= len(servers):
+        raise pytest.UsageError(
+            "DROVER_TEST_POSTGRES must name one server for each worker, separated by spaces"
+        )
+    os.environ["DROVER_TEST_POSTGRES"] = servers[number]
 
 
 async def connect_test_database(
@@ -34,9 +51,10 @@ async def connect_test_database(
     )
 
 
-@pytest.fixture
-async def database() -> AsyncIterator[asyncpg.Connection]:
-    name = "drover_py_" + uuid4().hex
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def migrated() -> AsyncIterator[str]:
+    """The name of a migrated database that nothing connects to, so that it can be copied."""
+    name = "drover_template_" + uuid4().hex
     admin = await connect_test_database("postgres")
     try:
         await admin.execute(f"CREATE DATABASE {name}")
@@ -46,7 +64,26 @@ async def database() -> AsyncIterator[asyncpg.Connection]:
                 await configure_database(connection)
                 await connection.execute("SET ROLE drover_owner")
                 await migrate(connection)
-                await connection.execute("RESET ROLE")
+            finally:
+                await connection.close()
+            yield name
+        finally:
+            await admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
+    finally:
+        await admin.close()
+
+
+@pytest.fixture
+async def database(migrated: str) -> AsyncIterator[asyncpg.Connection]:
+    name = "drover_py_" + uuid4().hex
+    admin = await connect_test_database("postgres")
+    try:
+        await admin.execute(f"CREATE DATABASE {name} TEMPLATE {migrated}")
+        try:
+            connection = await connect_test_database(name)
+            try:
+                # A copy does not take the privileges on the database itself.
+                await configure_database(connection)
                 yield connection
             finally:
                 await connection.close()
@@ -86,8 +123,6 @@ async def app_pool(database: asyncpg.Connection) -> AsyncIterator[DatabasePool]:
 
 @pytest.fixture(autouse=True)
 def check_wire(monkeypatch: pytest.MonkeyPatch) -> None:
-    from typing import Any
-
     import httpx
     from wire import verify
 
@@ -108,7 +143,21 @@ def check_wire(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    if output := os.environ.get("DROVER_WIRE_REPORT"):
-        from wire import write_report
+    import wire
 
-        write_report(Path(output))
+    worker_output = getattr(session.config, "workeroutput", None)
+    if worker_output is not None:
+        worker_output["wire"] = [
+            [method, path, sorted(statuses)] for (method, path), statuses in wire.OBSERVED.items()
+        ]
+    elif output := os.environ.get("DROVER_WIRE_REPORT"):
+        wire.write_report(Path(output))
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node: Any, error: object) -> None:
+    """Adds what a parallel worker observed to the one report."""
+    import wire
+
+    for method, path, statuses in getattr(node, "workeroutput", {}).get("wire", []):
+        wire.OBSERVED.setdefault((method, path), set()).update(statuses)

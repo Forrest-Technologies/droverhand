@@ -51,14 +51,21 @@ jobs:
           export POSTGRES_PASSWORD
           echo "::add-mask::$POSTGRES_PASSWORD"
           image=$(docker compose -f ../compose.yaml config --format json | jq -er '.services.db.image')
-          docker run --name python-pg -d -p 127.0.0.1:15432:5432 -e POSTGRES_PASSWORD "$image"
-          trap 'docker rm -fv python-pg >/dev/null' EXIT
-          timeout 90 bash -c 'until docker exec python-pg pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
-          docker exec -i python-pg psql -v ON_ERROR_STOP=1 -U postgres < drover/schema/roles.sql
-          export DROVER_TEST_POSTGRES="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:15432/postgres"
+          trap 'docker rm -fv python-pg-0 python-pg-1 python-pg-2 python-pg-3 >/dev/null' EXIT
+          # One server for each of the four workers. Their data is thrown away, so nothing waits for the disk.
+          for worker in 0 1 2 3; do
+            docker run --name "python-pg-$worker" -d -p "127.0.0.1:1543$worker:5432" -e POSTGRES_PASSWORD "$image" \
+              -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+            DROVER_TEST_POSTGRES="${DROVER_TEST_POSTGRES:-} postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:1543$worker/postgres"
+          done
+          for worker in 0 1 2 3; do
+            timeout 90 bash -c "until docker exec python-pg-$worker pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done"
+            docker exec -i "python-pg-$worker" psql -v ON_ERROR_STOP=1 -U postgres < drover/schema/roles.sql
+          done
+          export DROVER_TEST_POSTGRES
           export DROVER_WIRE_REPORT="$RUNNER_TEMP/wire.json"
           # The sandbox conformance suite runs in the next step, as root.
-          python -m pytest -q --tb=short --ignore=tests/conformance/test_sandbox_conformance.py
+          python -m pytest -q --tb=short -n 4 --dist worksteal --durations=25 --ignore=tests/conformance/test_sandbox_conformance.py
       - name: Voice protocol contract fixtures
         run: node --test ../contracts/voice/protocol.test.mjs
       - name: Sandbox conformance

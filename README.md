@@ -324,7 +324,7 @@ The [self-hosting guide](docs/self-hosting.md) covers sandboxes, web search, HTM
 <details>
 <summary>Build and test from source (Python 3.13 and Node.js)</summary>
 
-Set `DROVER_TEST_POSTGRES` to a test database or run `eval "$(scripts/dev-postgres.sh start)"` from the repository root to start [a local test instance](scripts/dev-postgres.sh).
+Set `DROVER_TEST_POSTGRES` to a test database or run `eval "$(scripts/dev-postgres.sh start)"` from the repository root to start [a local test instance](scripts/dev-postgres.sh). To run the backend tests in parallel, name one server for each worker in `DROVER_TEST_POSTGRES`, separated by spaces, and add `-n` with their number.
 
 ```sh
 (cd backend && uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest -q)

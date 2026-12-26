@@ -57,7 +57,7 @@ Approval and merge of this section by a maintainer other than the author records
 
 ## Development-only tools
 
-Tools that never enter a serving image or shipping client bundle (such as `ruff`, `mypy`, `pytest`, `certifi`, and `pathspec` in Python dev environments, or `typescript` and `metro` in `client/devDependencies`) are separated from runtime exports. `backend/checks/licenses.py` refuses dev-only MPL packages in runtime CycloneDX SBOMs.
+Tools that never enter a serving image or shipping client bundle (such as `ruff`, `mypy`, `pytest`, `pytest-xdist` and its `execnet` (both MIT), `certifi`, and `pathspec` in Python dev environments, or `typescript` and `metro` in `client/devDependencies`) are separated from runtime exports. `backend/checks/licenses.py` refuses dev-only MPL packages in runtime CycloneDX SBOMs.
 
 ## Python backend dependencies (`backend/uv.lock`)
 
