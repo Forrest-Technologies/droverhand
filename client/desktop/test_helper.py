@@ -21,8 +21,9 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import helper
 from aiohttp import web
@@ -40,6 +41,7 @@ from drover.desktop_screen.checks import (
     ScreenState,
 )
 from drover.desktop_screen.models import ScreenAppAnswer
+from drover.desktop_screen.sentences import ACCESSIBILITY_OFF_SENTENCE
 from drover.desktop_overlay.painting import BLUE
 
 
@@ -117,6 +119,7 @@ class Server:
         self.pictures: list[bytes] = []
         self.removed = asyncio.Event()
         self.revoked = False
+        self.away = False
         self.origin = ""
 
     async def __aenter__(self) -> "Server":
@@ -137,6 +140,8 @@ class Server:
                 return web.Response(status=401)
             names = {"connectorName": "Test", "accountName": "Tester", "spaceName": "Local space"}
             return web.json_response({**self.renew(), **names, "connectorId": "1"})
+        if self.away:
+            return web.Response(status=503)
         if self.revoked:
             return web.Response(status=401)
         if request.path.endswith("/refresh"):
@@ -401,15 +406,19 @@ async def check_crash(command: list[str], home: Path, folder: Path, server: Serv
 
 async def check_screen(app: Program, server: Server) -> None:
     before = len(server.states)
+    app.send("check")
+    await asyncio.sleep(1)
+    while not app.states.empty():
+        app.state = app.states.get_nowait()
+    if (app.state["block"] or {}).get("fix") == "accessibility":
+        # Many Linux desktops start with it off.
+        app.send("allow", permission="accessibility")
+        await app.until(lambda state: state["block"] is None)
+    assert app.state["block"] is None, app.state["block"]
     app.send("start", folders=[], screen=True, control=False)
     state = await app.phase("starting")
     # The first use downloads the pinned driver.
     state = await app.until(lambda state: state["phase"] in ("sharing", "ready"), 120)
-    if state["notice"] == helper.ACCESSIBILITY_OFF:
-        # Many Linux desktops start with it off. The second start turns it on.
-        app.send("start", folders=[], screen=True, control=False)
-        await app.phase("starting")
-        state = await app.until(lambda state: state["phase"] in ("sharing", "ready"), 120)
     assert state["phase"] == "sharing", state["notice"]
     assert not state["screen"]["control"]
     async with asyncio.timeout(10):
@@ -714,42 +723,113 @@ async def check_old_system(home: Path) -> None:
     assert "macOS 14.4" in await desktop._unavailable(host)  # type: ignore[arg-type]
 
 
-async def check_accessibility(home: Path) -> None:
-    """The first start only says that the service is off. The next one turns it on."""
+async def check_block(home: Path) -> None:
+    """The app says what stands in the way of the screen before anyone starts, and it clears."""
+    found: list[ScreenCheck] = []
+    offered = True
+
+    async def report() -> ScreenReport:
+        return ScreenReport(tuple(found), offered)
+
+    def finds(kind: ScreenCheckKind, finding: ScreenFinding) -> None:
+        found[:] = [ScreenCheck(kind, finding)]
+
+    turned_on = AsyncMock()
+    sent: list[dict] = []
+    with (
+        patch.object(helper.sys, "platform", "linux"),
+        patch.object(helper, "screen_report", report),
+        patch.object(helper, "turn_on_accessibility", turned_on),
+    ):
+        desktop = helper.Desktop(home, lambda text: sent.append(json.loads(text)), "1.0.0")
+
+        async def block(**command: object) -> dict | None:
+            desktop.do(command or {"do": "check"})
+            await asyncio.gather(*desktop.checks)
+            return sent[-1]["block"]
+
+        finds(ScreenCheckKind.LINUX_SESSION, ScreenFinding.DESKTOP_NOT_SUPPORTED)
+        await desktop.load()
+        await asyncio.gather(*desktop.checks)
+        # Nobody asked for it, and nobody has paired yet.
+        assert sent[-1]["phase"] == "unpaired"
+        assert "Wayland" in sent[-1]["block"]["reason"] and sent[-1]["block"]["fix"] is None
+        count = len(sent)
+        await block()
+        assert len(sent) == count
+        await block(do="allow", permission="accessibility")
+        assert not turned_on.called
+
+        finds(ScreenCheckKind.LINUX_ACCESSIBILITY, ScreenFinding.ACCESSIBILITY_NOT_RUNNING)
+        off = {"reason": ACCESSIBILITY_OFF_SENTENCE, "fix": "accessibility"}
+        assert await block() == off and not turned_on.called
+        await block(do="allow", permission="recording")
+        assert not turned_on.called
+        stays_off = {"reason": helper.ACCESSIBILITY_STAYS_OFF, "fix": None}
+        assert await block(do="allow", permission="accessibility") == stays_off
+        assert turned_on.call_count == 1 and await block() == stays_off
+        # A start that failed for this reason said so too.
+        desktop.notice = helper.ACCESSIBILITY_STAYS_OFF
+        await block()
+        assert not desktop.notice
+        found.clear()
+        assert await block() is None
+        finds(ScreenCheckKind.LINUX_ACCESSIBILITY, ScreenFinding.ACCESSIBILITY_NOT_RUNNING)
+        assert await block() == off
+        offered = False
+        assert "this kind of computer" in (await block())["reason"]
+
+
+async def check_reasons(home: Path) -> None:
+    """A start that fails gives a reason in words."""
     desktop = helper.Desktop(home, lambda _text: None, "1.0.0")
-    person = ConnectorCredential("http://127.0.0.1:1", "secret", "1", "Name", "A", "S")
-    desktop.tokens.load = AsyncMock(return_value=person)  # type: ignore[method-assign]
-    await desktop.load()
-    fixes: list[ScreenFix] = []
+    host = FakeHost()
+    for finding in ScreenFinding:
+        host.checks = (ScreenCheck(ScreenCheckKind.SCREEN_LOCK, finding, "libX11.so.6"),)
+        host.fix = AsyncMock()
+        reason = await desktop._unavailable(host)  # type: ignore[arg-type]
+        assert reason.endswith(".") and "_" not in reason and len(reason) <= 240, reason
 
-    async def start(finding: ScreenFinding = ScreenFinding.ACCESSIBILITY_NOT_RUNNING) -> str:
-        host = FakeHost()
-        host.checks = (ScreenCheck(ScreenCheckKind.LINUX_ACCESSIBILITY, finding),)
-        host.fix = AsyncMock(side_effect=fixes.append)
-        host.open = host.set_allowed = host.close = AsyncMock()
-        host.add_changed, host.dispose, host.jobs = Mock(), Mock(), None
-        with patch.object(helper, "create_host", return_value=host):
-            desktop.do({"do": "start", "screen": True})
-            assert desktop.task
-            await desktop.task
-        return desktop.notice
 
-    assert await start() == helper.ACCESSIBILITY_OFF and not fixes
-    assert await start() == helper.ACCESSIBILITY_STAYS_OFF
-    assert fixes == [ScreenFix.TURN_ON_ACCESSIBILITY]
-    # Each time needs its own notice, and the person must have read it last.
-    assert await start() == helper.ACCESSIBILITY_OFF
-    desktop.do({"do": "start"})
-    assert await start() == helper.ACCESSIBILITY_OFF
-    desktop._remove = AsyncMock()  # type: ignore[method-assign]
-    desktop.do({"do": "unpair"})
-    assert desktop.task
-    await desktop.task
-    assert await start() == helper.ACCESSIBILITY_OFF and len(fixes) == 1
-    missing = await start(ScreenFinding.ACCESSIBILITY_NOT_INSTALLED)
-    assert "at-spi2-core" in missing
-    for notice in (helper.ACCESSIBILITY_OFF, helper.ACCESSIBILITY_STAYS_OFF, missing):
-        assert len(notice) <= 240
+async def check_offline(home: Path) -> None:
+    """The app hears when the server is away, and when it is back."""
+    sent: list[dict] = []
+    desktop = helper.Desktop(home / "kept", lambda text: sent.append(json.loads(text)), "1.0.0")
+    folder = home / "Folder"
+    folder.mkdir()
+    async with Server() as server:
+        server.jobs.clear()
+        await desktop.load()
+        desktop.do({"do": "pair", "origin": server.origin, "code": server.code})
+        await desktop.task
+        with patch.object(helper, "ConnectorLoop", partial(helper.ConnectorLoop, retry_after=0.05)):
+            desktop.do({"do": "start", "folders": [str(folder)]})
+            async with asyncio.timeout(10):
+                while desktop.phase != "sharing" or desktop.offline:
+                    await asyncio.sleep(0.01)
+                server.away = True
+                while not sent[-1]["offline"]:
+                    await asyncio.sleep(0.01)
+                assert sent[-1]["phase"] == "sharing"
+                server.away = False
+                while sent[-1]["offline"]:
+                    await asyncio.sleep(0.01)
+                assert sent[-1]["phase"] == "sharing"
+                server.away = True
+                while not sent[-1]["offline"]:
+                    await asyncio.sleep(0.01)
+            desktop.do({"do": "stop"})
+            async with asyncio.timeout(5):
+                while desktop.phase != "ready":
+                    await asyncio.sleep(0.01)
+            assert not sent[-1]["offline"]
+    await desktop.close()
+
+
+def check_recording() -> None:
+    """The setup of a Mac asks this each second, so nothing else is imported for it."""
+    source = Path(helper.__file__).read_text(encoding="utf8")
+    assert source.index("CGPreflightScreenCaptureAccess()") < source.index("\nfrom drover")
 
 
 async def check_setup(home: Path) -> None:
@@ -765,11 +845,13 @@ async def check_setup(home: Path) -> None:
     with (
         patch.object(helper.sys, "platform", "linux"),
         patch.object(helper, "mac_report", AsyncMock()) as unused,
+        patch.object(helper, "screen_report", AsyncMock(return_value=ScreenReport(()))),
     ):
         other = helper.Desktop(home, lambda _text: None, "1.0.0")
         other.do({"do": "check"})
         other.do({"do": "allow", "permission": "recording"})
-        assert other.snapshot()["setup"] is None and not other.checks and not unused.called
+        await asyncio.gather(*other.checks)
+        assert other.snapshot()["setup"] is None and not unused.called
     with patch.object(helper.sys, "platform", "darwin"):
         desktop = helper.Desktop(home, lambda text: sent.append(json.loads(text)), "1.0.0")
     await desktop.load()
@@ -829,13 +911,16 @@ async def main() -> None:
     command = [str(options.program)] if options.program else [sys.executable, "-B", str(source)]
     command.append("1.2.3")
     check_names()
+    check_recording()
     for check in (
         check_answers,
         check_stop_before_start,
         check_retry,
         check_app_pairing,
         check_old_system,
-        check_accessibility,
+        check_block,
+        check_reasons,
+        check_offline,
         check_setup,
     ):
         with tempfile.TemporaryDirectory() as home:

@@ -14,10 +14,11 @@ from collections.abc import Callable
 
 import pytest
 
-from drover.desktop_screen import windows_host
+from drover.desktop_screen import sentences, windows_host
 from drover.desktop_screen.checks import (
     ScreenFacts,
     ScreenReadiness,
+    screen_obstacle,
     screen_platform_report,
 )
 from drover.desktop_screen.driver_screen import ScreenSystem
@@ -650,3 +651,22 @@ def test_a_menu_is_looked_for_in_the_thread_of_the_window() -> None:
     api.failures, api.thread = set(), 0
     asked = api.count("thread_flags")
     assert not ask(77) and api.count("thread_flags") == asked
+
+
+@pytest.mark.parametrize(
+    ("session", "desktop", "folder", "sentence"),
+    [
+        (1, 4, r"C:\Users\sample\Driver", None),
+        (0, 4, r"C:\Users\sample\Driver", sentences.WINDOWS_SERVICE_SENTENCE),
+        (1, None, r"C:\Users\sample\Driver", sentences.SCREEN_LOCKED_SENTENCE),
+        (1, 4, r"C:\Program Files\WindowsApps\Sample\Driver", sentences.PROTECTED_FOLDER_SENTENCE),
+    ],
+)
+def test_windows_says_what_stands_in_the_way_before_anyone_shares(
+    session: int, desktop: int | None, folder: str, sentence: str | None
+) -> None:
+    api = FakeWin32()
+    api.session, api.desktop_handle = session, desktop
+    assert screen_obstacle(windows_host.screen_setup(folder, True, api=api)) == sentence
+    unsupported = windows_host.screen_setup(folder, False, api=api)
+    assert screen_obstacle(unsupported) == sentences.NO_SCREEN_SUPPORT_SENTENCE

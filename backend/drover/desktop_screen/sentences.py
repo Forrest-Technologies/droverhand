@@ -9,8 +9,8 @@ from __future__ import annotations
 from typing import Final
 
 NO_SCREEN_SENTENCE: Final = (
-    "This computer does not offer its screen. Its person can turn on "
-    '"Let bots use this screen" in the desktop app there.'
+    "This computer does not offer its screen. Its person can turn on Screen under Computers in "
+    "the DroverHand app there, then start sharing."
 )
 ROUTINE_SENTENCE: Final = (
     "A routine cannot use this computer's screen, because nobody may be at the computer."
@@ -180,17 +180,29 @@ CLIPBOARD_UNAVAILABLE_SENTENCE: Final = (
     "This computer's clipboard could not be used. Try again, or ask the person to copy it "
     "themselves."
 )
-DRIVER_START_FAILED_SENTENCE: Final = "This computer's screen could not be started."
+DRIVER_START_FAILED_SENTENCE: Final = (
+    "This computer's screen could not be started. Try again. If that does not help, restart this "
+    "computer."
+)
 DRIVER_FETCH_FAILED_SENTENCE: Final = (
-    "The screen driver could not be downloaded. Check this computer's connection, then try again."
+    "The screen component could not be downloaded. Check this computer's connection, then try "
+    "again. The download does not use a proxy, so it does not work on a network that needs one."
+)
+DRIVER_NOT_SAVED_SENTENCE: Final = (
+    "The screen component could not be saved. Check that this computer has free space and that its "
+    "antivirus software allows DroverHand, then try again."
+)
+DRIVER_BLOCKED_SENTENCE: Final = (
+    "This computer did not let the screen component start. Allow DroverHand in its antivirus "
+    "software, then try again."
 )
 MACOS_TOO_OLD_SENTENCE: Final = "Sharing this screen needs macOS 14.4 or later."
 DRIVER_WRONG_FILE_SENTENCE: Final = (
-    "The screen driver on this computer is not the file Drover expects, so it was not started "
-    "and the file was removed. Try again to fetch it."
+    "The screen component was changed or removed after its download, so it was not started. "
+    "Antivirus software can do that. Allow DroverHand there, then try again."
 )
 DRIVER_NOT_CONFIRMED_SENTENCE: Final = (
-    "Drover could not confirm the screen driver's identity, so screen sharing did not start. "
+    "DroverHand could not confirm the screen driver's identity, so screen sharing did not start. "
     "Try again."
 )
 ELEVATED_SENTENCE: Final = "That window runs as administrator, so a bot cannot use it."
@@ -198,10 +210,52 @@ NO_TREE_AVAILABLE_SENTENCE: Final = (
     "No accessibility tree was available. Use local_look with a picture."
 )
 SCREEN_LOCKED_REPEAT_SENTENCE: Final = "The screen locked. Look again before continuing."
+# What stands in the way of sharing this screen. The app shows it before anyone starts.
 NO_SESSION_SENTENCE: Final = (
-    "Drover found no desktop session here, so there is no screen for a bot to use. Open Drover "
-    "from your own desktop."
+    "DroverHand found no desktop session here, so there is no screen for a bot to use. Open "
+    "DroverHand from your own desktop."
 )
+WINDOWS_SERVICE_SENTENCE: Final = (
+    "DroverHand runs outside your Windows desktop, as a service does. Close it, then open it from "
+    "the Start menu."
+)
+PROTECTED_FOLDER_SENTENCE: Final = (
+    "Windows protects the folder of the screen component. Remove DroverHand, then install it with "
+    "its own installer."
+)
+WAYLAND_SENTENCE: Final = (
+    "Your desktop uses Wayland, which does not let apps control other windows yet. Sign out, choose "
+    "an X11 session at sign-in, then open DroverHand again. You can still share folders."
+)
+ACCESSIBILITY_OFF_SENTENCE: Final = (
+    "A bot reads windows through your desktop's accessibility service, which is off."
+)
+ACCESSIBILITY_MISSING_SENTENCE: Final = (
+    "The accessibility service (AT-SPI) is not installed. "
+    "Install at-spi2-core with your system's packages, then sign in again."
+)
+SCREEN_LOCKED_SENTENCE: Final = "This computer is locked. Unlock it to share its screen."
+LOCK_NOT_KNOWN_SENTENCE: Final = (
+    "Your desktop does not say whether it is locked, so a bot cannot use its screen. Sign out, then "
+    "sign in again on your system's sign-in screen. You can still share folders."
+)
+UNSIGNED_BUILD_SENTENCE: Final = (
+    "This build of DroverHand is not signed, so macOS does not keep its permissions. Install a "
+    "signed build to share the screen."
+)
+MAC_SESSION_SENTENCE: Final = (
+    "This Mac is locked or another person is using it. Sign in to its desktop, then start sharing."
+)
+NO_SCREEN_SUPPORT_SENTENCE: Final = (
+    "DroverHand cannot share the screen of this kind of computer. You can still share folders."
+)
+
+
+def libraries_sentence(names: str) -> str:
+    return (
+        f"The screen component needs {names}, which this computer does not have. "
+        "Install it with your system's packages."
+    )
 
 
 def in_use_sentence(computer: str, bot: str, idle_seconds: int) -> str:

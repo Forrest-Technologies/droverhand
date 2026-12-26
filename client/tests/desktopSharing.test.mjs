@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DesktopSharing, canSetUp, desktopActivity, desktopPlace, needsSetup, setupBlock, setupStep } from '../src/desktopSharing.ts'
+import { DesktopSharing, canSetUp, canShareScreen, desktopActivity, desktopPlace, needsSetup, setupBlock, setupStep } from '../src/desktopSharing.ts'
 
 const screen = { control: false, paused: false, inUse: false, bot: null, app: null, escStops: true, problem: null, asking: null }
 const asking = { id: 'q1', bot: 'Rowan', app: 'Notepad', canRemember: true }
@@ -107,6 +107,29 @@ test('the sharing bar says what is happening', () => {
     )
     assert.equal(desktopActivity(state('sharing', { screen: { ...screen, paused: true } })), 'Screen access is paused.')
     assert.equal(desktopActivity(state('sharing', { screen: { ...screen, problem: 'Driver gone.' } })), 'Driver gone.')
+})
+
+test('the sharing bar says that the server is away and clears when it is back', () => {
+    const away = 'The server cannot be reached. DroverHand keeps trying.'
+    assert.equal(desktopActivity(state('sharing', { offline: true })), away)
+    assert.equal(desktopActivity(state('sharing', { offline: true, screen: { ...screen, inUse: true } })), away)
+    assert.match(desktopActivity(state('stopping', { offline: true })), /^Stopping/)
+    assert.match(desktopActivity(state('sharing', { offline: false })), /folders you shared/)
+})
+
+test('a reason against the screen keeps it off, and an older helper gives none', async () => {
+    const block = { reason: 'Your desktop uses Wayland.', fix: null }
+    assert.equal(canShareScreen(state('ready', { block })), false)
+    assert.equal(canShareScreen(state('ready', { block: null })), true)
+    assert.equal(canShareScreen(state('ready')), true)
+    assert.equal(canShareScreen(state('ready', { block: null, setup: setup(true, false) })), false)
+
+    const { desktop, report } = host()
+    await desktop.open()
+    report(state('ready', { block }))
+    assert.deepEqual(desktop.get().block, block)
+    report(state('ready', { block: null }))
+    assert.equal(desktop.get().block, null)
 })
 
 test('a pairing with another server names that server', () => {

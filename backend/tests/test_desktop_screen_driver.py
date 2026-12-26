@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import sys
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -21,6 +22,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
+import aiohttp
 import pytest
 from test_desktop_screen_fakes import FakeStopKey, png_header
 
@@ -84,6 +86,11 @@ from drover.desktop_screen.picture_format import (
 from drover.desktop_screen.sentences import (
     CHANGED_TEXT_SENTENCE,
     CURSOR_STAYED_SENTENCE,
+    DRIVER_BLOCKED_SENTENCE,
+    DRIVER_FETCH_FAILED_SENTENCE,
+    DRIVER_NOT_SAVED_SENTENCE,
+    DRIVER_START_FAILED_SENTENCE,
+    DRIVER_WRONG_FILE_SENTENCE,
     LEFT_IN_FIELD_SENTENCE,
     SAME_FIELDS_SENTENCE,
     SECURE_FIELD_SENTENCE,
@@ -463,10 +470,7 @@ async def test_store_fetches_once_checks_hashes_and_removes_tampered_files(
     await asyncio.to_thread(program_path.write_bytes, bytes(changed))
     with pytest.raises(ScreenStartError) as raised:
         await store.ready()
-    assert str(raised.value) == (
-        "The screen driver on this computer is not the file Drover expects, so it was not "
-        "started and the file was removed. Try again to fetch it."
-    )
+    assert str(raised.value) == DRIVER_WRONG_FILE_SENTENCE
     assert not await asyncio.to_thread(program_path.exists)
     assert not any(fake.log())
     await store.ready()
@@ -480,10 +484,7 @@ async def test_store_refuses_wrong_or_oversized_packages_and_missing_artifacts(
     fake.package = fake.package[:-1] + bytes([fake.package[-1] ^ 0xFF])
     with pytest.raises(ScreenStartError) as bad_hash:
         await fake.store(tmp_path).ready()
-    assert str(bad_hash.value) == (
-        "The screen driver could not be downloaded. Check this computer's connection, then try "
-        "again."
-    )
+    assert str(bad_hash.value) == DRIVER_FETCH_FAILED_SENTENCE
     kept_folder = tmp_path / "kept" / FakeDriver.VERSION
     assert kept_folder.exists()
     assert list(kept_folder.iterdir()) == []
@@ -513,7 +514,7 @@ async def test_store_refuses_wrong_or_oversized_packages_and_missing_artifacts(
     store_no_artifact = DriverStore(fake.pin, "other-system", tmp_path / "third", fetch=fake.fetch)
     with pytest.raises(ScreenStartError) as no_artifact:
         await store_no_artifact.ready()
-    assert str(no_artifact.value) == "This computer's screen could not be started."
+    assert str(no_artifact.value) == DRIVER_START_FAILED_SENTENCE
 
 
 async def test_telemetry_off_clean_environment_and_tool_mapping(tmp_path: Path) -> None:
@@ -2084,3 +2085,60 @@ async def test_the_chat_picture_keeps_the_bots_numbers_and_shows_no_password(
         assert ("element_token", "s1:1") in fake.calls()[-1][1].items()
     finally:
         await screen.aclose()
+
+
+async def test_a_component_that_this_computer_does_not_keep_or_start_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Antivirus software can remove a file, hold it or keep it from starting."""
+    replace = os.replace
+
+    def held(*_: object) -> None:
+        raise PermissionError("held")
+
+    fake = FakeDriver(tmp_path / "held")
+    monkeypatch.setattr(os, "replace", held)
+    with pytest.raises(ScreenStartError) as error:
+        await fake.store(tmp_path / "held").ready()
+    assert str(error.value) == DRIVER_NOT_SAVED_SENTENCE
+    monkeypatch.setattr(os, "replace", replace)
+
+    gone = FakeDriver(tmp_path / "gone")
+    store = gone.store(tmp_path / "gone")
+    pinned = store._is_pinned
+
+    async def taken_away(path: Path, sha256: str, size: int) -> bool:
+        await asyncio.to_thread(path.unlink)
+        return await pinned(path, sha256, size)
+
+    monkeypatch.setattr(store, "_is_pinned", taken_away)
+    with pytest.raises(ScreenStartError) as error:
+        await store.ready()
+    assert str(error.value) == DRIVER_NOT_SAVED_SENTENCE
+
+    blocked = FakeDriver(tmp_path / "blocked")
+    source = DriverScreenSource(
+        blocked.pin, blocked.store(tmp_path / "blocked"), default_screen_system(), None, "1.0.0"
+    )
+    refused = AsyncMock(side_effect=PermissionError("blocked"))
+    monkeypatch.setattr(DriverScreenSource, "_launch", refused)
+    with pytest.raises(ScreenStartError) as error:
+        await source.start(lambda: None)
+    assert str(error.value) == DRIVER_BLOCKED_SENTENCE
+
+
+async def test_a_slow_download_ends_only_when_nothing_comes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    limits: list[aiohttp.ClientTimeout] = []
+
+    class Session:
+        def __init__(self, *, timeout: aiohttp.ClientTimeout, connector: Any, **_: object) -> None:
+            limits.append(timeout)
+            raise ConnectionError
+
+    monkeypatch.setattr(aiohttp, "ClientSession", Session)
+    with pytest.raises(ConnectionError):
+        await anext(https_fetch("https://packages.sample.invalid/driver.whl", 1))
+    assert limits[0].total is None
+    assert limits[0].sock_connect == limits[0].sock_read == 30

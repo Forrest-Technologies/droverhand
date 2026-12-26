@@ -60,10 +60,11 @@ Each module has the methods of the Windows module of the same name, so shared co
 
 Open **Computers** and choose **Pair this computer**. It works as in the [Windows app](../windows/README.md#desktop-control).
 
-- **The screen needs an X11 session.** Under Wayland the app says that the desktop does not let apps control other windows yet, and offers folders only. On the sign-in screen of Ubuntu, the gear button offers "Ubuntu on Xorg" where it is installed.
-- **Windows are read through AT-SPI**, the accessibility service. The package installs it. Many desktops keep it off. Then the first **Start sharing** says so, and the second one turns it on.
+- **The screen needs an X11 session.** Under Wayland the app says so and offers folders only. On the sign-in screen of Ubuntu, the gear button offers "Ubuntu on Xorg" where it is installed.
+- **Windows are read through AT-SPI**, the accessibility service. The package installs it. Many desktops keep it off. Then the card says so and has a button, **Turn on accessibility**.
 - **Esc pauses the screen** from any app while a bot uses it.
-- **The desktop must say whether it is locked.** Without that answer a bot can neither look nor act.
+- **The desktop must say whether it is locked.** Without that answer a bot can neither look nor act, and the card says why the screen is off.
+- **The driver needs `libX11.so.6`, `libXi.so.6` and `libxkbcommon.so.0`.** The card names the ones that are missing.
 - **A password field is the person's.** GTK 4 does not mark one, and hands its real text to anyone who reads the window. So a bot gets the words of a GTK 4 text field, and types in it, only when the program gives no sign that the screen shows something else. DroverHand types into such a field itself, because the driver picks another field when the one it was given takes no text. It types only into the field that the bot saw, and reads afterwards what the field made of the text.
 
 `DroverHandDesktop` does the work, over standard input and output as on Windows. It keeps the pairing in `~/.config/droverhand/desktop`, which only the person's account can read. Closing the pipe stops sharing, and a second process ends the commands of a bot when the helper crashes.

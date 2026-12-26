@@ -12,20 +12,21 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from drover.desktop_screen.checks import (
-    LinuxDesktop,
     ScreenFacts,
     ScreenFix,
     ScreenProbes,
     ScreenReport,
+    platform_report,
     read_screen_facts,
     screen_fix_link,
-    screen_platform_report,
 )
 from drover.desktop_screen.driver_pin import DriverPin
 from drover.desktop_screen.driver_process import DriverProcess
 from drover.desktop_screen.driver_screen import CuaDriverScreen, ScreenSystem
 from drover.desktop_screen.driver_store import DriverStore
+from drover.desktop_screen.errors import ScreenStartError
 from drover.desktop_screen.screen import Screen
+from drover.desktop_screen.sentences import DRIVER_BLOCKED_SENTENCE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,24 +122,7 @@ class DriverScreenSource:
         )
 
     async def check(self) -> ScreenReport:
-        here = self._facts()
-        if (
-            self.probes is not None
-            and here.system == "linux"
-            and here.has_driver
-            and here.linux.session == LinuxDesktop.X11
-        ):
-            accessibility = await self.probes.accessibility()
-            here = ScreenFacts(
-                here.system,
-                here.session,
-                here.driver_folder,
-                here.has_driver,
-                here.version,
-                here.linux,
-                accessibility,
-            )
-        return screen_platform_report(here)
+        return await platform_report(self._facts(), self.probes)
 
     async def request(self) -> None:
         return None
@@ -167,7 +151,13 @@ class DriverScreenSource:
         if self.process_factory is not None:
             driver = await self.process_factory(program, self.pin)
         else:
-            driver = await self._launch(program)
+            try:
+                driver = await self._launch(program)
+            except OSError as error:
+                (self.logger or _LOGGER).warning(
+                    "The screen driver was not allowed to start (%s).", type(error).__name__
+                )
+                raise ScreenStartError(DRIVER_BLOCKED_SENTENCE) from None
         try:
             await driver.initialize(self.client_version, START_LIMIT_SECONDS)
         except BaseException:

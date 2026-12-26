@@ -59,8 +59,8 @@ Open **Computers** and choose **Pair this computer**. For each session, turn on 
 
 `DroverHandDesktop.exe` does the work. It runs the same connector and screen host as the command line connector, and speaks one JSON object on each line over standard input and output:
 
-- The app sends `pair`, `unpair`, `start`, `stop`, `pause`, `resume`, `answer` and `load`.
-- The helper answers with its whole state whenever it changes. The pairing credential is never part of it.
+- The app sends `pair`, `unpair`, `start`, `stop`, `pause`, `resume`, `answer`, `load`, `check` and `allow`.
+- The helper answers with its whole state whenever it changes. The pairing credential is never part of it. `block` in the state is what stands in the way of the screen, and the app shows it before the person starts ([details](../../docs/architecture/22-your-own-computer.md#before-the-person-shares)).
 - The helper ends when the app closes the pipe. A Windows job object ends it, and everything it started, if the app crashes.
 
 It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier companion kept it. Bots cannot use DroverHand's own windows, because the screen host refuses every program whose name contains the product name.

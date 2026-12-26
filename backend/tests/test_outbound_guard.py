@@ -1,6 +1,7 @@
 """The private-address rule holds on the address a request really connects to."""
 
 import ast
+import ipaddress
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -110,6 +111,128 @@ def test_refused_addresses(value: str) -> None:
 @pytest.mark.parametrize("value", _PUBLIC_LITERALS)
 def test_public_addresses(value: str) -> None:
     assert not transport.is_refused_address(value)
+
+
+_OWN_SERVER_LITERALS = (
+    "10.0.0.0",
+    "10.255.255.255",
+    "172.16.0.0",
+    "172.31.255.255",
+    "192.168.0.0",
+    "192.168.255.255",
+    "100.64.0.0",
+    "100.127.255.255",
+    "fc00::",
+    "fd7a:115c:a1e0::1",
+    "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+)
+
+_CARRIED = ("10.0.0.1", "192.168.1.1", "100.64.0.1", "100.100.100.200", "169.254.169.254")
+
+_NEVER_AN_OWN_SERVER = (
+    "169.254.0.1",
+    "169.254.169.254",
+    "169.254.255.255",
+    "192.0.0.192",
+    "127.0.0.1",
+    "0.0.0.0",  # noqa: S104 - a destination under test, not a bind address
+    "198.18.0.1",
+    "224.0.0.1",
+    "240.0.0.1",
+    "255.255.255.255",
+    "::",
+    "::1",
+    "fe80::1",
+    "febf::1",
+    "fec0::1",
+    "ff02::1",
+    "64:ff9b:1::808:808",
+    # The machine credentials of a cloud, also as an address with a zone.
+    "100.100.100.200",
+    "fd00:ec2::254",
+    "fd00:ec2::254%1",
+    "fd20:ce::254",
+    # Every IPv6 form that carries an IPv4 address.
+    *(f"::ffff:{value}" for value in _CARRIED),
+    *(f"::{value}" for value in _CARRIED),
+    *(f"64:ff9b::{value}" for value in _CARRIED),
+    *(
+        str(ipaddress.IPv6Address((0x2002 << 112) | (int(ipaddress.IPv4Address(value)) << 80)))
+        for value in _CARRIED
+    ),
+)
+
+
+@pytest.mark.parametrize("value", _OWN_SERVER_LITERALS)
+def test_own_server_may_have_a_private_address(value: str) -> None:
+    assert not transport.is_refused_own_server(value)
+    # The rule of every other request is as it was.
+    assert transport.is_refused_address(value)
+    host = f"[{value}]" if ":" in value else value
+    transport.outbound_host(f"https://{host}", allow_private_network=False, own_server=True)
+    with pytest.raises(OutboundBlockedError):
+        transport.outbound_host(f"https://{host}", allow_private_network=False)
+
+
+@pytest.mark.parametrize("value", _NEVER_AN_OWN_SERVER)
+def test_own_server_is_never_at_these_addresses(value: str) -> None:
+    assert transport.is_refused_own_server(value)
+    family = socket.AF_INET6 if ":" in value else socket.AF_INET
+    with pytest.raises(OutboundBlockedError):
+        transport._own_server_socket((family, socket.SOCK_STREAM, 0, "", (value, 443)))
+
+
+@pytest.mark.parametrize(
+    "value", (*_PUBLIC_LITERALS, "172.15.255.255", "172.32.0.0", "100.128.0.0")
+)
+def test_own_server_may_have_a_public_address(value: str) -> None:
+    assert not transport.is_refused_own_server(value)
+
+
+@pytest.mark.parametrize("host", _LOOPBACK_SPELLINGS)
+async def test_own_server_connector_never_reaches_loopback(host: str) -> None:
+    async with (
+        _listener() as (port, reached),
+        aiohttp.ClientSession(
+            connector=transport.guarded_connector(False, own_server=True)
+        ) as session,
+    ):
+        with pytest.raises((aiohttp.ClientError, ValueError, OSError)):
+            await session.get(f"http://{host}:{port}/")
+    assert reached == []
+
+
+async def test_own_server_is_judged_by_the_address_in_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A name on a home network can have a link-local address beside its private one."""
+
+    async def resolve(*_: object) -> list[tuple[str, int, int]]:
+        return [("169.254.1.1", port, socket.AF_INET), ("127.0.0.1", port, socket.AF_INET)]
+
+    async with _listener() as (port, reached):
+        monkeypatch.setattr(transport, "_resolve", resolve)
+        # Loopback stands in for the private address, which a test machine may not have.
+        monkeypatch.setattr(transport, "_OWN_SERVER", (ipaddress.IPv4Network("127.0.0.0/8"),))
+        async with (
+            aiohttp.ClientSession(
+                connector=transport.guarded_connector(False, own_server=True)
+            ) as session,
+            session.get(f"http://server.test:{port}/") as answer,
+        ):
+            assert answer.status == 200
+        async with aiohttp.ClientSession(connector=transport.guarded_connector(False)) as session:
+            with pytest.raises(aiohttp.ClientError):
+                await session.get(f"http://server.test:{port}/")
+    assert reached == ["/"]
+
+
+def test_only_the_connector_program_may_use_the_wider_rule() -> None:
+    """The server's own requests must never get it."""
+    users = {
+        str(path.relative_to(ROOT)).replace("\\", "/")
+        for path in ROOT.rglob("*.py")
+        if "own_server" in path.read_text(encoding="utf-8")
+    }
+    assert users == {"providers/transport.py", "connector_cli/api.py"}
 
 
 @pytest.mark.parametrize("host", _LOOPBACK_SPELLINGS)

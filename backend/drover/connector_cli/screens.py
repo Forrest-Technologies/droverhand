@@ -8,8 +8,8 @@ from typing import Final, Protocol
 from drover.connector_cli.models import JobOutcome
 
 NO_SCREEN_SENTENCE: Final = (
-    'This computer does not offer its screen. Its person can turn on "Let bots use this screen" '
-    "in the desktop app there."
+    "This computer does not offer its screen. Its person can turn on Screen under Computers in "
+    "the DroverHand app there, then start sharing."
 )
 ROUTINE_SCREEN_SENTENCE: Final = (
     "A routine cannot use this computer's screen, because nobody may be at the computer."

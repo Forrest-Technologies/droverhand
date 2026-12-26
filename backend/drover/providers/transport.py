@@ -21,6 +21,22 @@ _BLOCKED = "This server does not allow requests to private addresses."
 _LOCAL_NAT64 = ipaddress.IPv6Network("64:ff9b:1::/48")
 _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 _IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+# Where a server that a person hosts themselves can be: the private networks of RFC 1918, the shared
+# range that VPNs such as Tailscale give out, and the unique local addresses of IPv6.
+_OWN_SERVER = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("100.64.0.0/10"),
+    ipaddress.IPv6Network("fc00::/7"),
+)
+# The addresses within those ranges at which clouds give a machine its credentials: Alibaba Cloud,
+# Amazon and Google. The others use link-local addresses, which are in none of the ranges.
+_METADATA = (
+    ipaddress.IPv4Network("100.100.100.200/32"),
+    ipaddress.IPv6Network("fd00:ec2::254/128"),
+    ipaddress.IPv6Network("fd20:ce::254/128"),
+)
 # A last label of digits or 0x-hex makes the platform resolver read the whole
 # host as an IPv4 address in one of its legacy forms.
 _NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
@@ -389,6 +405,7 @@ def guarded_connector(
     ttl_dns_cache: int = 10,
     keepalive_timeout: float = 15,
     reuse: bool = True,
+    own_server: bool = False,
 ) -> aiohttp.TCPConnector:
     """Build the one connector every outbound client uses.
 
@@ -398,10 +415,15 @@ def guarded_connector(
     connection passes, whatever the host looked like, so the rule is held there
     on the address the socket is about to connect to. It costs no lookup and no
     round trip: the address is already in hand.
+
+    ``own_server`` is for a person's own computer that connects to the one server the person chose,
+    and for nothing else. It also allows the addresses ``is_refused_own_server`` names. The name of
+    such a server may have a link-local address too, so only the address in use is judged.
     """
+    checked = _own_server_socket if own_server else _checked_socket
     return aiohttp.TCPConnector(
-        resolver=ValidatedResolver(allow_private_network),
-        socket_factory=None if allow_private_network else _checked_socket,
+        resolver=ValidatedResolver(allow_private_network or own_server),
+        socket_factory=None if allow_private_network else checked,
         use_dns_cache=True,
         ttl_dns_cache=ttl_dns_cache,
         limit=limit,
@@ -412,13 +434,14 @@ def guarded_connector(
     )
 
 
-def outbound_host(url: str, *, allow_private_network: bool) -> str:
+def outbound_host(url: str, *, allow_private_network: bool, own_server: bool = False) -> str:
     """Return the host a request to this address connects to, as aiohttp reads it.
 
     Refuses a host that only becomes an address after normalization, one in a
     legacy numeric form, one with a zone, and, unless private addresses are
     allowed, a literal the address rule refuses. A name is returned unresolved;
-    the connector judges what it resolves to.
+    the connector judges what it resolves to. ``own_server`` is as in
+    ``guarded_connector``.
     """
     try:
         written = urlsplit(url).hostname
@@ -431,7 +454,8 @@ def outbound_host(url: str, *, allow_private_network: bool) -> str:
     if literal is not None:
         if not written.isascii():
             raise ValueError("Write an address host in plain digits.")
-        if not allow_private_network and is_refused_address(literal):
+        refused = is_refused_own_server if own_server else is_refused_address
+        if not allow_private_network and refused(literal):
             raise OutboundBlockedError(_BLOCKED)
     return host
 
@@ -461,6 +485,19 @@ def is_refused_address(value: str | ipaddress.IPv4Address | ipaddress.IPv6Addres
     return address.is_multicast or address.is_site_local or not address.is_global
 
 
+def is_refused_own_server(value: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Say whether a computer must not connect to its person's own server at this address.
+
+    Refused: what ``is_refused_address`` refuses, but for the ranges of ``_OWN_SERVER``. An IPv6
+    address that carries an IPv4 address of those ranges stays refused, whatever its form.
+    """
+    address = ipaddress.ip_address(value) if isinstance(value, str) else value
+    own = any(address in network for network in _OWN_SERVER)
+    if own and not any(address in network for network in _METADATA):
+        return False
+    return is_refused_address(address)
+
+
 def _refused_ipv4(address: ipaddress.IPv4Address) -> bool:
     # ipaddress counts multicast as global; nothing outbound may use it.
     return address.is_multicast or not address.is_global
@@ -486,6 +523,13 @@ def address_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address 
 def _checked_socket(addr_info: aiohttp.AddrInfoType) -> socket.socket:
     family, kind, protocol, _, address = addr_info
     if is_refused_address(str(address[0])):
+        raise OutboundBlockedError(_BLOCKED)
+    return socket.socket(family=family, type=kind, proto=protocol)
+
+
+def _own_server_socket(addr_info: aiohttp.AddrInfoType) -> socket.socket:
+    family, kind, protocol, _, address = addr_info
+    if is_refused_own_server(str(address[0])):
         raise OutboundBlockedError(_BLOCKED)
     return socket.socket(family=family, type=kind, proto=protocol)
 
