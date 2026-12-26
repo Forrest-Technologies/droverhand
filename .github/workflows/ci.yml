@@ -229,6 +229,30 @@ jobs:
             echo "the memory service can open DroverHand's database"
             exit 1
           fi
+          # DroverHand's own adapter against the real service, from where the bots run. No model is chosen, so
+          # nothing is learned: this proves the key, the network and the form of every call.
+          docker compose exec -T worker python - <<'PY'
+          import asyncio
+          from uuid import uuid4
+
+          from drover.memory.registry import load_memory
+          from drover.policy import DEFAULT
+
+          async def main() -> None:
+              memory = load_memory(DEFAULT)
+              assert memory is not None and memory.kind == "mem0"
+              space, person, bot, thread = (uuid4() for _ in range(4))
+              turn = [(person, "I like tea.", "2026-12-26T12:00:00+00:00"), (bot, "Noted.", "2026-12-26T12:00:01+00:00")]
+              assert await memory.state() == "waiting"
+              await memory.remember(space, person, bot, thread, turn)
+              await memory.remember(space, person, bot, thread, turn)
+              assert await memory.recall(space, person, bot, [thread], "What do I like?", 4000, [uuid4()]) == ""
+              await memory.forget(space, person, thread)
+              await memory.forget(space, person, None)
+              await memory.aclose()
+
+          asyncio.run(main())
+          PY
           docker compose stop mem0
           docker compose restart drover
           docker compose up -d --wait --wait-timeout 120 --no-build --no-deps drover

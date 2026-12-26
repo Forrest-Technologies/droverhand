@@ -166,6 +166,7 @@ def test_the_memory_service_is_closed_in_and_nothing_waits_for_it() -> None:
     assert {name for name, body in services.items() if "memory" in body.get("networks", [])} == {
         "db",
         "drover",
+        "worker",
         "mem0",
     }
     assert memory["mem_limit"] and memory["pids_limit"] and memory["healthcheck"]
@@ -192,6 +193,21 @@ def test_the_memory_service_gets_files_with_its_own_secrets_and_no_other() -> No
     command = str(services["init"]["command"])
     assert "create /secrets/mem0_password 0:0 0400" in command
     assert "create /mem0-key/key 1654:1654 0400" in command
+
+
+@pytest.mark.parametrize("name", ["drover", "worker"])
+def test_the_server_uses_the_memory_service_unless_env_says_otherwise(name: str) -> None:
+    service, memory = _services(MAIN)[name], _services(MAIN)["mem0"]
+    environment = service["environment"]
+    # Without a colon, so that an empty value in .env still means none.
+    assert environment["Drover__Memory__Provider"] == "${DROVER_MEMORY_PROVIDER-mem0}"
+    assert environment["Drover__Memory__Mem0__BaseUrl"] == "http://mem0:8000"
+    assert environment["Drover__Memory__Mem0__ApiKeyFile"] == "/run/mem0-key/key"
+    assert "Drover__Memory__Mem0__ApiKey" not in environment
+    assert memory["environment"]["MEMORY_API_KEY_FILE"] == "/run/mem0-key/key"
+    for body in (service, memory):
+        assert "drover-mem0-key:/run/mem0-key:ro" in body["volumes"]
+        assert "memory" in body["networks"]
 
 
 def test_optional_services_stay_off_unless_their_profile_is_asked_for() -> None:

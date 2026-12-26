@@ -151,7 +151,8 @@ async def test_the_bot_editor_is_told_the_service_and_whether_it_answers(
     monkeypatch.delenv("Drover__Memory__Provider", raising=False)
     assert await status() is None
     monkeypatch.setenv("Drover__Memory__Provider", "honcho")
-    assert await status() == {"name": "Honcho", "working": True}
+    quiet = {"waiting": False, "leadRecalls": False}
+    assert await status() == {"name": "Honcho", "working": True} | quiet
     assert await status(Policy.resolve(overrides={"AllowMemoryService": "false"})) is None
 
     for ago, working in ((timedelta(minutes=59), False), (timedelta(minutes=61), True)):
@@ -161,7 +162,7 @@ async def test_the_bot_editor_is_told_the_service_and_whether_it_answers(
             claim.space,
             ago,
         )
-        assert await status() == {"name": "Honcho", "working": working}
+        assert await status() == {"name": "Honcho", "working": working} | quiet
 
 
 async def test_the_switch_is_on_until_it_is_turned_off_and_an_older_client_leaves_it(
@@ -232,6 +233,6 @@ def test_an_unknown_memory_service_stops_the_start_and_lists_the_known_ones(
     said = capsys.readouterr().err
     assert (
         "Drover__Memory__Provider names a memory service this server does not know. "
-        "Set it to one of: honcho. Leave it empty for no memory service.\n"
+        "Set it to one of: honcho, mem0. Leave it empty for no memory service.\n"
     ) in said
     assert "elsewhere" not in said

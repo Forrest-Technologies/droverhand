@@ -42,6 +42,22 @@ test('The not answering line shows when the service is not working', () => {
         'Sample Recall isn’t answering right now. This bot still works and still keeps its own notes.')
 })
 
+test('A service without models says who chooses them, and one that is not answering says only that', () => {
+    const service = { name: 'Sample Recall', working: true, waiting: true }
+    assert.equal(serviceWords(service, true).silent,
+        'Sample Recall is waiting for models, so it isn’t learning yet. The server owner chooses them in Settings.')
+    assert.match(serviceWords({ ...service, working: false }, true).silent, /isn’t answering/)
+    assert.deepEqual(readMemoryService(service), service)
+    assert.deepEqual(readMemoryService({ name: 'Sample Recall', working: true, waiting: false, leadRecalls: false }),
+        { name: 'Sample Recall', working: true })
+})
+
+test('A person is told that their lead can recall it, where it can', () => {
+    const service = readMemoryService({ name: 'Sample Recall', working: true, leadRecalls: true })
+    assert.match(serviceWords(service, true).about,
+        / removes it there too\. Your lead bot can recall it too, unless you keep these chats private\.$/)
+})
+
 test('The service’s name comes from the server, and an answer without one shows nothing', () => {
     assert.deepEqual(readBotDetail(detail({}, { memoryService: { name: 'Sample Recall', working: false } })).memoryService,
         { name: 'Sample Recall', working: false })
@@ -53,7 +69,7 @@ test('The service’s name comes from the server, and an answer without one show
 test('No provider is named in client source', () => {
     const src = new URL('../src/', import.meta.url)
     const named = readdirSync(src, { recursive: true }).filter(file => /\.(ts|tsx)$/.test(file))
-        .filter(file => /honcho/i.test(readFileSync(new URL(file.replaceAll('\\', '/'), src), 'utf8')))
+        .filter(file => /honcho|mem0/i.test(readFileSync(new URL(file.replaceAll('\\', '/'), src), 'utf8')))
     assert.deepEqual(named, [])
 })
 

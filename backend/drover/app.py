@@ -46,6 +46,7 @@ from drover.meaning.routes import meaning_routes
 from drover.memory import memory_routes, shared_memory_routes
 from drover.memory.dream_routes import dream_routes
 from drover.memory.model_choice import memory_model_routes
+from drover.memory.watch import MemoryWatch
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
@@ -131,6 +132,7 @@ def create_app(
     max_streams: int = MAX_STREAMS,
     stopping: Stopping | None = None,
     memory_relay: bool = False,
+    memory: MemoryWatch | None = None,
 ) -> FastAPI:
     limits = limits or RateLimits()
     stopping = stopping or Stopping()
@@ -301,6 +303,7 @@ def create_app(
             sandbox_problem=(
                 sandbox_provider.problem if isinstance(sandbox_provider, SandboxReadiness) else None
             ),
+            memory=memory,
         )
     )
     app.include_router(push_routes(auth, pool, policy, push, vault))
@@ -333,7 +336,7 @@ def create_app(
     app.include_router(rule_routes(auth, pool, policy, vault=vault))
     app.include_router(approval_routes(auth, pool, policy))
     app.include_router(default_routes(auth, pool, policy))
-    app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider))
+    app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider, memory))
     app.include_router(look_routes(auth, pool, files, policy, vault))
     app.include_router(project_routes(auth, pool, files))
     app.include_router(skill_routes(auth, pool, policy, files))

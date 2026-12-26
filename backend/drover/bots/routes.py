@@ -29,6 +29,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
 from drover.http import Problem
 from drover.limits import Limits
+from drover.memory.watch import MemoryWatch
 from drover.policy import DEFAULT, UNLIMITED, Policy
 from drover.sandboxes.protocol import SandboxProvider
 from drover.schedules.service import ScheduleProblem
@@ -40,11 +41,12 @@ def bot_routes(
     policy: Policy = DEFAULT,
     files: FileSettings | None = None,
     sandbox: SandboxProvider | None = None,
+    memory: MemoryWatch | None = None,
 ) -> APIRouter:
     root = APIRouter()
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots")
     templates = APIRouter(prefix="/api/spaces/{space_id:uuid}/bot-templates")
-    bots = Bots(pool, policy, files, sandbox)
+    bots = Bots(pool, policy, files, sandbox, memory)
     starters = BotTemplates(pool, policy, bots)
 
     async def access(request: Request, space_id: UUID, *, admin: bool = False) -> Access:

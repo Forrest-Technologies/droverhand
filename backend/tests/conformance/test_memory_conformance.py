@@ -5,7 +5,12 @@ Honcho v3 API that keeps workspaces, sessions and messages the way HonchoFixture
 session stops being listed while its stored facts outlive it; a workspace is refused deletion while
 a session is still active), records every identifier it is sent, and answers a set failure with the
 status .NET's fixture uses, echoing the key in its body as a careless service would. A new provider
-joins by adding a rig.
+joins by adding a rig. Mem0's stand-in is mem0_stand_in.py.
+
+The services differ in one thing. Mem0 has deleted a forgotten conversation when it answers. Honcho
+answers 202, stops listing the session, and deletes its messages and conclusions some time later,
+with no way to ask whether it has (Honcho's documentation, "Deleting data"). Until then only
+DroverHand's own list of conversations, which a recall is limited to, keeps them out.
 """
 
 from collections.abc import AsyncIterator
@@ -16,6 +21,7 @@ from typing import Any
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from mem0_stand_in import mem0_service
 
 pytest.register_assert_rewrite("memory_suite")
 
@@ -48,6 +54,12 @@ class HonchoStandIn:
     identifiers: list[str] = field(default_factory=list)
     failure: MemoryFailure | None = None
     workspaces: dict[str, dict[str, _Session]] = field(default_factory=dict)
+
+    def clean_up(self) -> None:
+        """The deletion that Honcho does in the background after it answered."""
+        for sessions in self.workspaces.values():
+            for thread in [thread for thread, session in sessions.items() if not session.active]:
+                del sessions[thread]
 
     async def answer(self, request: web.Request) -> web.Response:
         if self.failure is not None:
@@ -135,13 +147,24 @@ async def honcho(api_key: str) -> AsyncIterator[MemoryUnderTest]:
             api_key,
             lambda: stand_in.identifiers,
             lambda failure: setattr(stand_in, "failure", failure),
+            stand_in.clean_up,
         )
     finally:
         await transport.aclose()
         await server.close()
 
 
-ADAPTERS: dict[str, Rig] = {"honcho": honcho}
+@asynccontextmanager
+async def mem0(api_key: str) -> AsyncIterator[MemoryUnderTest]:
+    async with mem0_service(api_key) as (service, stand_in):
+
+        def fail(failure: MemoryFailure | None) -> None:
+            stand_in.status = _FAILURE_STATUS[failure] if failure else None
+
+        yield MemoryUnderTest(service, api_key, lambda: stand_in.identifiers, fail)
+
+
+ADAPTERS: dict[str, Rig] = {"honcho": honcho, "mem0": mem0}
 
 
 @pytest.mark.parametrize("check", list(CHECKS))
@@ -157,7 +180,7 @@ def test_every_memory_service_the_server_knows_passes_the_suite() -> None:
 def test_every_adapter_is_asked_every_scenario() -> None:
     """The memory suite has no claims: every scenario applies to every provider, so each adapter
     is asked all of them, the five failures of the key check included."""
-    assert len(CHECKS) == 16
+    assert len(CHECKS) == 17
     assert {name for name in CHECKS if name.startswith("The_key_is_in_no_exception_message")} == {
         f"The_key_is_in_no_exception_message[{failure.name}]" for failure in MemoryFailure
     }

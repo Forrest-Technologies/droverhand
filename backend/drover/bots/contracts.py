@@ -92,6 +92,11 @@ class MemoryServiceBody(WireModel):
 
     name: str
     working: bool
+    waiting: bool = False
+    """It answers and has no models to learn with, which the server owner chooses."""
+
+    leadRecalls: bool = False
+    """What it learns with this bot is given to the person's lead too, unless they keep it private."""
 
 
 class ScreenReaderBody(WireModel):

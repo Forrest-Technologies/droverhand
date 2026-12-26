@@ -348,7 +348,7 @@ addresses from it with the host's firewall if that matters (see self-hosting).
 
 ## 8. The memory service
 
-`drover-mem0` keeps what bots learn about people ([self-hosting](self-hosting.md#the-service-that-ships)). DroverHand runs without it, so an existing install can add it at any time. It holds no provider key: it reaches the models you chose through a private port of the serving app ([Memory models](self-hosting.md#memory-models)).
+`drover-mem0` keeps what bots learn about people ([self-hosting](self-hosting.md#the-service-that-ships)). DroverHand answers without it, so an existing install can add it at any time. It holds no provider key: it reaches the models you chose through a private port of the serving app ([Memory models](self-hosting.md#memory-models)).
 
 1. Make two long random secrets, each at least 32 characters: the **service key** and the **models key**.
 2. Give the memory service a database. Set `Database__Mem0Password` where the superuser password is: on the initialization app, or on the simple path on the serving app together with `Database__Password`. Deploy once. It creates the login `mem0` and the database `mem0`. After that you may remove both variables from the serving app.
@@ -364,8 +364,14 @@ addresses from it with the host's firewall if that matters (see self-hosting).
 | `drover-mem0` | `MEMORY_MODELS_KEY` | The models key |
 | `drover` (serving app) | `Drover__Memory__Relay__Port` | `8082` |
 | `drover` (serving app) | `Drover__Memory__Relay__Secret` | The models key |
+| `drover` (serving app) | `Drover__Memory__Mem0__BaseUrl` | `http://srv-captain--drover-mem0:8000` |
+| `drover` (serving app) | `Drover__Memory__Mem0__ApiKey` | The service key |
 
 Each secret can be a file instead: add `_FILE` to a name of `drover-mem0`, or `File` to a name of `drover`, and give the path. `MEMORY_DATABASE_PORT`, `MEMORY_DATABASE_NAME` and `MEMORY_DATABASE_USER` are needed only when they differ from `5432`, `mem0` and `mem0`.
+
+With the last two set, DroverHand uses the service unless `Drover__Memory__Provider` says otherwise. An install that has `honcho` there goes on using Honcho until you remove that variable or set it to `mem0`. What Honcho learned is not moved. If the workers are an app of their own, give it the same two variables.
+
+Then sign in with the account made at first setup and choose the models in **Settings**, **Memory models**. **Status** says when the service is working.
 
 The platform publishes the serving app's container port 8080 only. Do not map port 8082 to the host or to a domain. The server does not start when both ports are the same.
 

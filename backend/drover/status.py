@@ -1,6 +1,7 @@
 """Admin-only status from local state and stored observations.
 
-The one live question is the sandbox provider's readiness, answered from its 30-second memory.
+The live questions are the sandbox provider's readiness and how the memory service is. Both are
+answered from what was heard seconds ago.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from drover.data import (
 from drover.data.wakes import RECONNECT_SECONDS, gone
 from drover.http import Problem
 from drover.meaning.index import IndexState, read_state
+from drover.memory.registry import service_name
+from drover.memory.watch import MemoryWatch, Seen
 from drover.policy import Policy
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 
@@ -127,6 +130,18 @@ def _sandboxes(configured: bool, problem: str | None) -> dict[str, object]:
     )
 
 
+def _memory(name: str | None, seen: Seen) -> dict[str, object]:
+    state, summary = {
+        "working": ("ok", f"{name} is working."),
+        "waiting": (
+            "warning",
+            f"{name} is waiting for models. The server owner chooses them in Settings, Memory models.",
+        ),
+        "unreachable": ("problem", f"{name} can't be reached. Bots still answer without it."),
+    }[seen]
+    return _row("Memory service", state if name else "off", summary if name else "Turned off.")
+
+
 def status_routes(
     auth: Authentication,
     pool: DatabasePool,
@@ -137,8 +152,10 @@ def status_routes(
     keys: bool,
     push: bool,
     sandbox_problem: Callable[[], Awaitable[str | None]] | None = None,
+    memory: MemoryWatch | None = None,
 ) -> APIRouter:
     router = APIRouter()
+    memory_name = service_name(policy)
 
     @router.get("/api/spaces/{space_id:uuid}/status")
     async def status(request: Request, space_id: UUID) -> dict[str, object]:
@@ -149,6 +166,7 @@ def status_routes(
         rows = []
         # Asked before the tenant scope opens: no transaction is held across the engine's answer.
         problem = await sandbox_problem() if server and sandbox and sandbox_problem else None
+        seen: Seen | None = await memory.state() if server and memory else None
         scope = TenantScope(pool.raw_pool, TenantContext(space_id, identity.user_id))
         async with scope.begin() as work:
             db = work.connection
@@ -161,6 +179,13 @@ def status_routes(
                 public = os.getenv("DROVER_PUBLIC_URL", "").startswith("https://")
                 current = state.verdict == MigrationVerdict.UP_TO_DATE
                 last = scheduler.last
+                if seen is None:
+                    # A service that does not say how it is: what this space's last call found.
+                    failed = await db.fetchval(
+                        """SELECT EXISTS(SELECT FROM memory_service_status
+                            WHERE failed_at > now()-interval '1 hour')"""
+                    )
+                    seen = "unreachable" if failed else "working"
                 recent = last and datetime.now(UTC) - last <= timedelta(seconds=90)
                 expired = health["expired_leases"]
                 rows.extend(
@@ -207,6 +232,7 @@ def status_routes(
                             last,
                         ),
                         _sandboxes(sandbox, problem),
+                        _memory(memory_name, seen),
                         _row(
                             "Notifications",
                             "ok" if push else "off",

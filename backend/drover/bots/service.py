@@ -35,7 +35,8 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
 from drover.files.storage import LocalFiles
 from drover.ids import uuid7
-from drover.memory.registry import service_name
+from drover.memory.registry import lead_recalls_all, service_name
+from drover.memory.watch import MemoryWatch
 from drover.models.fallbacks import validate_fallbacks
 from drover.policy import DEFAULT, Policy
 from drover.sandboxes import (
@@ -154,7 +155,9 @@ def _summary(row: asyncpg.Record) -> BotSummary:
     )
 
 
-def _detail(row: asyncpg.Record, shares: list[UUID], memory_service: str | None) -> BotDetail:
+def _detail(
+    row: asyncpg.Record, shares: list[UUID], memory_service: MemoryServiceBody | None
+) -> BotDetail:
     summary = _summary(row)
     face = _json(row["avatar_text"])
     return BotDetail(
@@ -198,11 +201,7 @@ def _detail(row: asyncpg.Record, shares: list[UUID], memory_service: str | None)
             strict=False,
             extra="ignore",
         ),
-        memoryService=(
-            MemoryServiceBody(name=memory_service, working=not row["memory_service_failed"])
-            if memory_service
-            else None
-        ),
+        memoryService=memory_service,
         sandboxPolicy=row["sandbox_policy"],
         sandboxSettings=SandboxSettingsBody.model_validate(
             _api_json(
@@ -280,12 +279,15 @@ class Bots:
         policy: Policy = DEFAULT,
         files: FileSettings | None = None,
         sandbox: SandboxProvider | None = None,
+        memory: MemoryWatch | None = None,
     ) -> None:
         self.sandbox = sandbox
+        self._memory = memory
         self.files = files
         self._pool = pool
         self.policy = policy
         self._memory_service = service_name(policy)
+        self._lead_recalls = lead_recalls_all(policy) and policy.enabled("AllowInitiative")
 
     def _scope(self, access: Access) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(access.space_id, access.user_id))
@@ -308,6 +310,8 @@ class Bots:
         return _summary(row) if row is not None else None
 
     async def detail(self, access: Access, bot_id: UUID) -> BotDetail | None:
+        # Asked before the tenant scope opens: no transaction is held across the service's answer.
+        seen = await self._memory.state() if self._memory else None
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
                 f"""SELECT {_BOT_COLUMNS}, ARRAY(
@@ -321,7 +325,19 @@ class Bots:
                 bot_id,
             )
             await work.commit()
-        return _detail(row, row["shares"], self._memory_service) if row else None
+        if row is None:
+            return None
+        service = None
+        if self._memory_service:
+            # What it says of itself now is newer than the last call a bot made.
+            failed = row["memory_service_failed"] if seen is None else seen == "unreachable"
+            service = MemoryServiceBody(
+                name=self._memory_service,
+                working=not failed,
+                waiting=seen == "waiting",
+                leadRecalls=self._lead_recalls,
+            )
+        return _detail(row, row["shares"], service)
 
     async def create(
         self,

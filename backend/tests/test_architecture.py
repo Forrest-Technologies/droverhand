@@ -46,7 +46,10 @@ def test_backend_import_boundaries() -> None:
 
 
 def test_no_module_outside_memory_names_a_memory_service() -> None:
-    """A service is added or replaced in drover/memory alone. Comments count: the text is read."""
+    """A service is added or replaced in drover/memory alone. Comments count: the text is read.
+    Set-up is the exception: it makes the database of the service that ships (ADR 0072)."""
+    set_up = "schema/memory_database.py"
+    its_password = {"config.py", "policy.py"}
     names = {name.lower() for a in ADAPTERS.values() for name in (a.kind, a.name)}
     assert names
     violations = [
@@ -56,5 +59,7 @@ def test_no_module_outside_memory_names_a_memory_service() -> None:
         for number, line in enumerate(path.read_text(encoding="utf-8").lower().splitlines(), 1)
         for name in sorted(names)
         if name in line
+        and path.relative_to(ROOT).as_posix() != set_up
+        and not (path.relative_to(ROOT).as_posix() in its_password and "mem0password" in line)
     ]
     assert not violations, violations

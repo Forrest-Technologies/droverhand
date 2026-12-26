@@ -241,31 +241,36 @@ Eligible Google AI Pro and Ultra plans include monthly Google Cloud developer cr
 
 ## Memory service
 
-Honcho can learn from a bot's private conversations and bring relevant facts into later conversations with that bot. Enable **Memory** on the bot and configure Honcho on the DroverHand server. The hosted deployment policy disables external memory services.
+A bot with **Memory** on learns from its private conversations with a person and is given what fits when they talk again. Mem0 does this. It is part of the stack and starts with everything else. It learns nothing until the server owner chooses a chat model and an embedding model for it in [Memory models](#memory-models). Bots answer when it is away.
 
-1. Use Honcho Cloud or [run Honcho](https://honcho.dev/docs/v3/documentation/introduction/overview) on an address reachable from the DroverHand server. For self-hosting, use Honcho v3.6.2 or later, with session allowlists on the representation endpoint. If authentication is enabled, use a key that can create and delete DroverHand's workspaces.
-2. For Docker Compose, set these variables in the deployment's `.env` and recreate the DroverHand server container. Use the URL as seen by the container. If both services run in Docker, this can be a service address on a shared network.
-3. For other installations, set the corresponding environment variables and restart the server.
+**What it is sent.** After a run, the person's new messages that run read, then the bot's final reply. Each message is sent with one run only. The reply is left out when the run read untrusted text. Attachments, tool calls, tool results and approval answers are never sent. Only conversations private to one person count. Mem0 is given ids for the person, the bot and the conversation, never a name or an address.
 
-| Docker Compose | Server environment variable | Value |
-| --- | --- | --- |
-| `DROVER_MEMORY_PROVIDER` | `Drover__Memory__Provider` | `honcho` |
-| `DROVER_HONCHO_BASE_URL` | `Drover__Memory__Honcho__BaseUrl` | The server URL, for example `https://api.honcho.dev`, without `/v3`. |
-| `DROVER_HONCHO_API_KEY` | `Drover__Memory__Honcho__ApiKey` | The Honcho key. Leave this empty for a self-hosted instance with authentication disabled. |
+**What a bot is given back.** Before a run, DroverHand asks with the first 4,000 characters of the person's last message. Mem0 looks only in the conversations it is given: up to 1,000 of the most recent ones that person had with that bot, in that space. Facts come with the day they were learned, the newest first. Mem0 adds facts and never replaces one, so when two disagree the newer one is above. What does not fit is counted.
 
-Honcho receives the first 4,000 characters of the latest user message as a search query. After a qualifying run, it receives each new eligible user message that run consumed, followed by the bot's final reply. DroverHand sends each consumed message with that run only, withholds the reply from tainted runs, and excludes attachments, tool calls, tool results, and approval answers. Honcho processes the text using the models configured on that instance. DroverHand uses separate Honcho workspaces for each person in each DroverHand space. Recall uses the bot's own perspective and facts from up to 1,000 of its most recently active private conversations with that person. It blends a bounded share of semantically relevant and frequently derived facts with recent facts, keeps the recalled text inside the configured character allowance, and reports when facts do not fit. Honcho may take time to derive facts after receiving a message.
+**A person's lead is given more.** It also recalls what the person's other bots learned from them, in the same space. It does not get anything from a bot the person keeps private, from one with **Memory** or the memory service off, or when their initiative is off or may not read conversations. Nobody else's conversations are ever included.
 
-The engine's conversation deletion and member removal hooks ask Honcho to forget the corresponding data. The request is sent within a minute, and one Honcho does not accept is sent again every half hour until it does. Honcho accepts deletion before it finishes physical cleanup. To remove data directly as an operator, [delete the session or workspace in Honcho](https://honcho.dev/docs/v3/documentation/features/advanced/deleting-data). A workspace belongs to one person in one DroverHand space. Turning off bot memory stops future recall and writes for that bot.
+**Forgetting.** Deleting a conversation, or removing a member, asks the service to forget it within a minute, and again every half hour until it does. Turning off **Memory** for a bot stops both sending and recalling.
 
-The default Drover recall and write budgets are five seconds each. The individual HTTP requests also have a separate timeout (`Drover:Memory:Honcho:RequestTimeoutSeconds`, default 10 seconds) and JSON response limit (`Drover:Memory:Honcho:MaxResponseBytes`, default 1 MiB). A provider failure leaves the bot able to reply. After Honcho times out or cannot be reached, bots answer without it for 30 seconds before it is asked again, so an outage does not slow every message.
+**Status** says whether the service is working, waiting for models, or can't be reached. DroverHand waits at most five seconds to recall and five to send. When the service does not answer, bots go on without it for 30 seconds before it is asked again, so an outage does not slow every message. What was said while it was away is not sent later.
+
+| `.env` variable | Server environment variable | Default | What it does |
+| --- | --- | --- | --- |
+| `DROVER_MEMORY_PROVIDER` | `Drover__Memory__Provider` | `mem0` | `mem0`, `honcho`, or empty for no memory service. Without Docker Compose it is `mem0` once the address below is set. |
+| | `Drover__Memory__Mem0__BaseUrl` | `http://mem0:8000` in Docker Compose | Where the service is. |
+| | `Drover__Memory__Mem0__ApiKeyFile` | Made at first start in Docker Compose | A file with the service's key. `Drover__Memory__Mem0__ApiKey` takes the key itself. |
+| | `Drover__Memory__RecallTimeoutSeconds` | `5` | The longest a reply waits for it. |
+| | `Drover__Memory__RememberTimeoutSeconds` | `5` | The longest a write or a deletion waits. |
+| | `Drover__Memory__RecallMaxCharacters` | `4000` | The most text a run is given. |
+
+A server that had no memory service before it was updated uses Mem0 from then on. Set `DROVER_MEMORY_PROVIDER=` in `.env` to have none. A server that uses Honcho goes on using it. The hosted deployment policy allows no memory service, whatever is set.
 
 ### The service that ships
 
-`docker compose up` also starts `mem0`, a memory service that runs beside DroverHand ([ADR 0072](adr/0072-mem0-is-the-memory-service-that-ships.md)). There is nothing to set. Its secrets are made at the first start, and it keeps what it learns in a database of its own, `mem0`, on the same PostgreSQL. Its login cannot open DroverHand's database, and DroverHand's logins cannot open this one.
+`docker compose up` also starts `mem0`, which holds Mem0 ([ADR 0072](adr/0072-mem0-is-the-memory-service-that-ships.md)). There is nothing to set. Its secrets are made at the first start, and it keeps what it learns in a database of its own, `mem0`, on the same PostgreSQL. Its login cannot open DroverHand's database, and DroverHand's logins cannot open this one.
 
 It has no way to the internet and no port on the host. It reaches models only through the address in [Memory models](#memory-models), so it learns nothing until you choose them there. What was said waits for that, up to seven days.
 
-DroverHand does not wait for it and answers without it. To run without it, start with `docker compose up --scale mem0=0`.
+DroverHand does not wait for it and answers without it. To run without it, set `DROVER_MEMORY_PROVIDER=` in `.env` and start with `docker compose up --scale mem0=0`.
 
 | `.env` variable | Default | What it does |
 | --- | --- | --- |
@@ -281,7 +286,7 @@ docker compose up -d
 
 ### Memory models
 
-A memory service that you run beside DroverHand needs a chat model and an embedding model. It does not get a provider key. It calls a private address on the DroverHand server, and the server calls the model you chose with the connection's own key. Honcho, above, uses the models configured on its own instance and does not use this address.
+A memory service that you run beside DroverHand needs a chat model and an embedding model. It does not get a provider key. It calls a private address on the DroverHand server, and the server calls the model you chose with the connection's own key. Honcho uses the models configured on its own instance and does not use this address.
 
 1. Sign in with the account you made at first setup. On a server that is older than this feature, it is the oldest account.
 2. In a space you own or administer, add a connection with an API key, if there is none.
@@ -300,6 +305,26 @@ Another embedding model means that the memory service builds what it recalls aga
 | `Drover__Memory__Relay__Secret` | None | The secret itself, at least 32 characters, where a file is not possible. |
 
 In Docker Compose the address is `http://drover:8082/v1`, and the secret is on the `drover-memory-relay` volume. Compose does not publish the port. Never add it to `ports` or to a reverse proxy: whoever has the address and the secret can spend on your connection. The secret opens nothing else. To replace it, stop the server, remove that volume and start again.
+
+### Honcho instead
+
+DroverHand can use [Honcho](https://honcho.dev/docs/v3/documentation/introduction/overview) in place of Mem0. It is sent the same words under the same rules. What Mem0 has learned is not moved to it, or back.
+
+1. Use Honcho Cloud or [run Honcho](https://honcho.dev/docs/v3/documentation/introduction/overview) on an address reachable from the DroverHand server. For self-hosting, use Honcho v3.6.2 or later, with session allowlists on the representation endpoint. If authentication is enabled, use a key that can create and delete DroverHand's workspaces.
+2. For Docker Compose, set these variables in the deployment's `.env` and recreate the DroverHand server container. Use the URL as seen by the container. If both services run in Docker, this can be a service address on a shared network.
+3. For other installations, set the corresponding environment variables and restart the server.
+
+| Docker Compose | Server environment variable | Value |
+| --- | --- | --- |
+| `DROVER_MEMORY_PROVIDER` | `Drover__Memory__Provider` | `honcho` |
+| `DROVER_HONCHO_BASE_URL` | `Drover__Memory__Honcho__BaseUrl` | The server URL, for example `https://api.honcho.dev`, without `/v3`. |
+| `DROVER_HONCHO_API_KEY` | `Drover__Memory__Honcho__ApiKey` | The Honcho key. Leave this empty for a self-hosted instance with authentication disabled. |
+
+Honcho uses the models configured on that instance. DroverHand uses a separate Honcho workspace for each person in each DroverHand space. A bot recalls only what it was told itself, and a person's lead is given no more than any other bot. Honcho blends a bounded share of relevant and frequent facts with recent ones, and may take time to derive facts after receiving a message.
+
+Honcho accepts a deletion before it has finished it, and does not say when it has. DroverHand asks only about conversations that still exist, so what is being deleted is not recalled meanwhile. To remove data directly as an operator, [delete the session or workspace in Honcho](https://honcho.dev/docs/v3/documentation/features/advanced/deleting-data). A workspace belongs to one person in one DroverHand space.
+
+Each HTTP request also has its own timeout (`Drover__Memory__Honcho__RequestTimeoutSeconds`, default 10 seconds) and response limit (`Drover__Memory__Honcho__MaxResponseBytes`, default 1 MiB). **Status** says that Honcho can't be reached when the last call in that space within an hour failed.
 
 ## Search by meaning
 

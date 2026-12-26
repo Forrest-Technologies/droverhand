@@ -33,6 +33,7 @@ from drover.data.pool import (
 )
 from drover.memory.registry import service_name as memory_service_name
 from drover.memory.relay import RelaySettings, serve_relay
+from drover.memory.watch import watch_memory
 from drover.models.embeddings import EmbeddingOptions
 from drover.policy import PolicyError
 from drover.proxies import ProxySettingError, TrustedProxies
@@ -174,7 +175,10 @@ async def run() -> int:
                 "to its address or network, or every person shares its address for the sign-in "
                 "limit and every call to a routine shares one address limit.\n"
             )
-        async with sandbox_host(pool, policy, listen=True) as provider:
+        async with (
+            watch_memory(policy, pool) as memory,
+            sandbox_host(pool, policy, listen=True) as provider,
+        ):
             vault = Vault.load(protection)
             connections = connection_limit()
             app = create_app(
@@ -190,6 +194,7 @@ async def run() -> int:
                 limits=RateLimits.load(os.environ),
                 max_streams=connections // 2,
                 memory_relay=relay is not None,
+                memory=memory,
             )
             settings = server_config(app, os.environ, connections)
             settings.load()

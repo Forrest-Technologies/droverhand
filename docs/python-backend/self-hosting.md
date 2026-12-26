@@ -32,7 +32,7 @@ The optional settings read the same `.env` variables the .NET server's compose f
 | `drover` | `api` | The API, live calls, and the sandbox egress proxy. Named `drover`, as the .NET server was, so `compose.proxy.yaml` applies unchanged. It is the only image with the avatar media stack. |
 | `worker` | `worker` | Claims and runs runs, and runs schedules, renewals, push and clean-up. `--scale worker=2` adds workers. Raise `max_connections` first. |
 | `claude-runner` | `claude-runner` | The Claude plan sidecar, on its own networks, with no way to the database. |
-| `mem0` | `mem0` | The memory service, on a network with only the database and `drover`, with no way out. Nothing waits for it. See [ADR 0072](../adr/0072-mem0-is-the-memory-service-that-ships.md). |
+| `mem0` | `mem0` | The memory service, on a network with only the database, `drover` and `worker`, with no way out. Nothing waits for it. See [ADR 0072](../adr/0072-mem0-is-the-memory-service-that-ships.md). |
 | `docker-gate` | `engine-gate` | Reads every Docker request body and forwards only the sandbox adapter's requests. It answers `drover` and `worker` only. |
 | `docker-proxy` | socket-proxy | The only service that mounts the Docker socket. It answers `docker-gate` only. |
 | `sandbox-image`, `sandbox-desktop-image` | `sandbox-images/` | Run once. Build the sandbox images. |
