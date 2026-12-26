@@ -50,6 +50,36 @@ object ScreenLimits {
         "keepass2android.keepass2android" to ScreenAppLimit.SECRETS,
         "com.google.android.apps.authenticator2" to ScreenAppLimit.SECRETS,
         "com.authy.authy" to ScreenAppLimit.SECRETS,
+        "com.dashlane" to ScreenAppLimit.SECRETS,
+        "com.callpod.android_apps.keeper" to ScreenAppLimit.SECRETS,
+        "proton.android.pass" to ScreenAppLimit.SECRETS,
+        // Neither the package nor the name of these says that they hold money.
+        "com.chase.sig.android" to ScreenAppLimit.MONEY,
+        "com.wf.wellsfargomobile" to ScreenAppLimit.MONEY,
+        "com.infonow.bofa" to ScreenAppLimit.MONEY,
+        "com.citi.citimobile" to ScreenAppLimit.MONEY,
+        "com.konylabs.capitalone" to ScreenAppLimit.MONEY,
+        "com.pnc.ecommerce.mobile" to ScreenAppLimit.MONEY,
+        "com.discoverfinancial.mobile" to ScreenAppLimit.MONEY,
+        "com.americanexpress.android.acctsvcs.us" to ScreenAppLimit.MONEY,
+        "com.onedebit.chime" to ScreenAppLimit.MONEY,
+        "co.uk.getmondo" to ScreenAppLimit.MONEY,
+        "de.number26.android" to ScreenAppLimit.MONEY,
+        "com.revolut.revolut" to ScreenAppLimit.MONEY,
+        "com.transferwise.android" to ScreenAppLimit.MONEY,
+        "com.paypal.android.p2pmobile" to ScreenAppLimit.MONEY,
+        "com.venmo" to ScreenAppLimit.MONEY,
+        "com.squareup.cash" to ScreenAppLimit.MONEY,
+        "com.robinhood.android" to ScreenAppLimit.MONEY,
+        "com.schwab.mobile" to ScreenAppLimit.MONEY,
+        "com.fidelity.android" to ScreenAppLimit.MONEY,
+        "com.vanguard" to ScreenAppLimit.MONEY,
+        "com.etrade.mobilepro.activity" to ScreenAppLimit.MONEY,
+        "com.etoro.openbook" to ScreenAppLimit.MONEY,
+        "com.coinbase.android" to ScreenAppLimit.MONEY,
+        "com.binance.dev" to ScreenAppLimit.MONEY,
+        "com.kraken.trade" to ScreenAppLimit.MONEY,
+        "io.metamask" to ScreenAppLimit.MONEY,
     )
 
     private val substringParts: List<Pair<String, ScreenAppLimit>> = listOf(
@@ -127,8 +157,8 @@ object ScreenLimits {
         return when (limit) {
             ScreenAppLimit.UNIDENTIFIED -> "Android did not name the app in this window, so bots cannot use it."
             ScreenAppLimit.ITSELF -> "Bots cannot use DroverHand or DroverHand Companion."
-            ScreenAppLimit.SECRETS -> "Bots are not allowed into password or secret apps ($shown) unless you turn on \"Let bots into password and money apps\" in DroverHand Companion."
-            ScreenAppLimit.MONEY -> "Bots are not allowed into banking or trading apps ($shown) unless you turn on \"Let bots into password and money apps\" in DroverHand Companion."
+            ScreenAppLimit.SECRETS -> "Bots are not allowed into password or secret apps ($shown) unless their person turns on \"${PhoneGuide.SENSITIVE_APPS_SWITCH}\" in DroverHand Companion."
+            ScreenAppLimit.MONEY -> "Bots are not allowed into banking or trading apps ($shown) unless their person turns on \"${PhoneGuide.SENSITIVE_APPS_SWITCH}\" in DroverHand Companion."
             ScreenAppLimit.SHELL -> "Bots cannot use shells or terminals on this phone."
             ScreenAppLimit.SYSTEM -> "Bots cannot use Android system settings or system dialogs."
             ScreenAppLimit.NONE -> ""

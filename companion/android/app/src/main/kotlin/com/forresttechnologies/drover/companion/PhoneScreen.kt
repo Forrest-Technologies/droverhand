@@ -46,8 +46,13 @@ import com.forresttechnologies.drover.companion.core.ScreenNotifications
 import com.forresttechnologies.drover.companion.core.ScreenStepWords
 import com.forresttechnologies.drover.companion.core.ScreenStroke
 import com.forresttechnologies.drover.companion.core.ScreenWindowInfo
+import com.forresttechnologies.drover.companion.core.touching
+import com.forresttechnologies.drover.companion.core.walkTree
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -92,17 +97,24 @@ class PhoneScreen(
     private var expectedPackage: String? = null
     private val lastScreenshotAt = AtomicLong(0L)
 
+    /** Copying a picture of the display takes long enough to hold up the main thread. */
+    private val background = Dispatchers.Default.asExecutor()
+
     /** The middle of the window a job last used, for a step that has no place of its own. */
     @Volatile private var middle: Pair<Int, Int>? = null
 
     /** Who the pointer belongs to. Jobs run one at a time, and each names its bot. */
     @Volatile var botName: String = ""
 
+    /** The whole display, which a picture of it holds too. Before Android 15 the resources leave out its bars. */
+    private val display: RectInt?
+        get() = service.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds?.toRectInt()
+
     override val displayWidth: Int
-        get() = service.resources.displayMetrics.widthPixels
+        get() = display?.width ?: service.resources.displayMetrics.widthPixels
 
     override val displayHeight: Int
-        get() = service.resources.displayMetrics.heightPixels
+        get() = display?.height ?: service.resources.displayMetrics.heightPixels
 
     override val isLocked: Boolean
         get() {
@@ -161,8 +173,9 @@ class PhoneScreen(
         mapped.sortedWith(compareByDescending<ScreenWindowInfo> { it.usable }.thenByDescending { it.active })
     }
 
+    // Reading asks the app about each node, so it stays off the main thread, which has Stop to answer.
     override suspend fun readTree(windowId: String, find: String?, choices: ScreenChoices): String =
-        withContext(Dispatchers.Main) {
+        withContext(Dispatchers.Default) {
             val window = requireAllowedWindow(windowId, choices)
             val bounds = Rect().also { window.getBoundsInScreen(it) }
             val scale = PhonePicture.computeScale(RectInt(bounds.left, bounds.top, bounds.right, bounds.bottom))
@@ -185,7 +198,7 @@ class PhoneScreen(
         choices: ScreenChoices,
     ): ScreenLookResult {
         val window = if (windowId != null) {
-            withContext(Dispatchers.Main) { requireAllowedWindow(windowId, choices) }
+            withContext(Dispatchers.Default) { requireAllowedWindow(windowId, choices) }
         } else {
             null
         }
@@ -201,7 +214,7 @@ class PhoneScreen(
         }
 
         val tree = if (window != null) {
-            withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Default) {
                 rootOf(window)?.let { serializeTree(windowId!!, window.id, it, scale, find) }
             }
         } else {
@@ -670,9 +683,11 @@ class PhoneScreen(
                 stroke.holdMs.toLong(),
                 true,
             )
-            dispatchGestureSuspend(GestureDescription.Builder().addStroke(held).build())
-            var moved = false
-            try {
+            touching(
+                down = { dispatchGestureSuspend(GestureDescription.Builder().addStroke(held).build()) },
+                // The finger rests where it went down.
+                lift = { endTouch(held, places.first()) },
+            ) {
                 afterTouching {
                     withContext(Dispatchers.Main) {
                         if (isPaused || isLocked) throw ConnectorRefusedException("The phone stopped the gesture.")
@@ -693,21 +708,6 @@ class PhoneScreen(
                         false,
                     )
                     dispatchGestureSuspend(GestureDescription.Builder().addStroke(continued).build())
-                    moved = true
-                }
-            } finally {
-                if (!moved) {
-                    try {
-                        val lift = held.continueStroke(
-                            pathThrough(listOf(places.first())),
-                            0L,
-                            1L,
-                            false,
-                        )
-                        dispatchGestureSuspend(GestureDescription.Builder().addStroke(lift).build())
-                    } catch (_: Exception) {
-                        // Android already ended the touch, which lifts its fingers.
-                    }
                 }
             }
             return "Touched ${places.size} place${if (places.size == 1) "" else "s"}."
@@ -867,7 +867,10 @@ class PhoneScreen(
         }
     }
 
-    private fun serializeTree(
+    private fun childrenOf(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> =
+        (0 until node.childCount).asSequence().mapNotNull { node.getChild(it) }
+
+    private suspend fun serializeTree(
         asked: String,
         windowId: Int,
         root: AccessibilityNodeInfo,
@@ -879,8 +882,7 @@ class PhoneScreen(
         val filter = find?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         var counter = 0
 
-        fun visit(node: AccessibilityNodeInfo, depth: Int) {
-            if (counter >= ConnectorLimits.MAX_TREE_NODES || depth > 80) return
+        val whole = walkTree(root, ::childrenOf) { node, depth ->
             val rect = Rect().also { node.getBoundsInScreen(it) }
             val r = rect.toRectInt()
             if (r.width > 0 && r.height > 0) {
@@ -919,13 +921,10 @@ class PhoneScreen(
                     }
                 }
             }
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: continue
-                visit(child, depth + 1)
-            }
+            true
         }
-        visit(root, 0)
-        return lines.joinToString("\n").take(ConnectorLimits.MAX_TREE_CHARACTERS)
+        val tree = lines.joinToString("\n").take(ConnectorLimits.MAX_TREE_CHARACTERS)
+        return if (whole) tree else "$tree\n${PhoneGuide.TREE_CUT_LINE}".trimStart('\n')
     }
 
     private fun wordsOf(node: AccessibilityNodeInfo): String? =
@@ -938,32 +937,29 @@ class PhoneScreen(
     /**
      * The element where it was, or the one element of the same kind, size and words when the window
      * is still sliding. Two that fit are no answer. A control that now says something else is another
-     * control, even in the same place. A text field stays itself while its text changes.
+     * control, even in the same place. A text field stays itself while its text changes. It reads as far
+     * as the tree a bot was given does, and what it did not read could be a second one that fits.
      */
-    private fun findNodeNear(root: AccessibilityNodeInfo, cached: CachedElement): AccessibilityNodeInfo? {
-        val stack = ArrayDeque<AccessibilityNodeInfo>()
+    private suspend fun findNodeNear(root: AccessibilityNodeInfo, cached: CachedElement): AccessibilityNodeInfo? {
         val moved = mutableListOf<AccessibilityNodeInfo>()
-        stack.add(root)
-        while (stack.isNotEmpty()) {
-            val node = stack.removeFirst()
+        var there: AccessibilityNodeInfo? = null
+        val whole = walkTree(root, ::childrenOf) { node, _ ->
             val r = boundsOf(node)
             if (node.className?.toString() == cached.kind && node.viewIdResourceName == cached.viewId &&
                 node.isPassword == cached.password && node.isEditable == cached.editable &&
                 node.isClickable == cached.clickable
             ) {
                 val same = node.isPassword || wordsOf(node) == cached.text
-                if (r == cached.bounds && (same || node.isEditable)) return node
+                if (r == cached.bounds && (same || node.isEditable)) there = node
                 if (same && cached.text != null && !node.isPassword &&
                     r.width == cached.bounds.width && r.height == cached.bounds.height
                 ) {
                     moved.add(node)
                 }
             }
-            for (i in 0 until node.childCount) {
-                node.getChild(i)?.let { stack.addLast(it) }
-            }
+            there == null
         }
-        return moved.singleOrNull()
+        return there ?: moved.singleOrNull()?.takeIf { whole }
     }
 
     private fun performClickableAction(node: AccessibilityNodeInfo): Boolean {
@@ -1089,8 +1085,7 @@ class PhoneScreen(
      * keyboard with its suggestions. Only the bars of the system are over every app.
      */
     private fun isCovered(window: AccessibilityWindowInfo, crop: RectInt): Boolean {
-        val display = service.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds?.toRectInt()
-            ?: return true
+        val display = display ?: return true
         val density = service.resources.displayMetrics.density
         return windowsAbove(window, visibleWindows()).any {
             val bounds = boundsOf(it)
@@ -1103,7 +1098,7 @@ class PhoneScreen(
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private suspend fun captureWindow(id: Int): Bitmap? =
         // The app draws this one itself, and one that hangs never answers.
-        withTimeoutOrNull(2_000L) { pictureFrom { service.takeScreenshotOfWindow(id, service.mainExecutor, it) } }
+        withTimeoutOrNull(2_000L) { pictureFrom { service.takeScreenshotOfWindow(id, background, it) } }
 
     /** The picture that [ask] gets from Android. One that comes after its job was given up is freed at once. */
     private suspend fun pictureFrom(ask: (AccessibilityService.TakeScreenshotCallback) -> Unit): Bitmap? =
@@ -1136,7 +1131,7 @@ class PhoneScreen(
         }
         return service.overlay.without {
             lastScreenshotAt.set(System.currentTimeMillis())
-            pictureFrom { service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, it) }
+            pictureFrom { service.takeScreenshot(Display.DEFAULT_DISPLAY, background, it) }
         }
     }
 
@@ -1228,28 +1223,46 @@ class PhoneScreen(
 
     private suspend fun dispatchGestureSuspend(gesture: GestureDescription) {
         val done = CompletableDeferred<Boolean>()
-        val started = withContext(Dispatchers.Main) {
-            checkAvailable()
-            service.dispatchGesture(
-                gesture,
-                object : AccessibilityService.GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        done.complete(true)
-                    }
+        try {
+            val started = withContext(Dispatchers.Main) {
+                checkAvailable()
+                service.dispatchGesture(
+                    gesture,
+                    object : AccessibilityService.GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            done.complete(true)
+                        }
 
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        done.complete(false)
-                    }
-                },
-                null,
-            )
-        }
-        if (!started) throw ConnectorRefusedException("Android could not start that gesture.")
-        if (!done.await()) {
-            // Part of it may have been felt, so it is not one that may be tried again.
-            throw ConnectorRefusedException("That gesture was cancelled.", ConnectorRefusalCodes.NEEDS_PERSON)
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            done.complete(false)
+                        }
+                    },
+                    null,
+                )
+            }
+            if (!started) throw ConnectorRefusedException("Android could not start that gesture.")
+            if (!done.await()) {
+                // Part of it may have been felt, so it is not one that may be tried again.
+                throw ConnectorRefusedException("That gesture was cancelled.", ConnectorRefusalCodes.NEEDS_PERSON)
+            }
+        } catch (cancelled: CancellationException) {
+            // Stop, a touch or the end of the job. A touch can take half a minute, and its fingers are still down.
+            // Going on from a finger that never was makes Android cancel what is there and touch nothing.
+            endTouch(GestureDescription.StrokeDescription(pathThrough(listOf(0 to 0)), 0L, 1L, true), 0 to 0)
+            throw cancelled
         }
     }
+
+    /** Lifts the finger of [stroke] at [place]. It has no check and no answer to wait for: a finger never stays down. */
+    private suspend fun endTouch(stroke: GestureDescription.StrokeDescription, place: Pair<Int, Int>) =
+        withContext(NonCancellable + Dispatchers.Main) {
+            try {
+                val lift = stroke.continueStroke(pathThrough(listOf(place)), 0L, 1L, false)
+                service.dispatchGesture(GestureDescription.Builder().addStroke(lift).build(), null, null)
+            } catch (_: Exception) {
+                // The service is gone, and its touches with it.
+            }
+        }
 
     private fun resolveHomePackage(): String? {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)

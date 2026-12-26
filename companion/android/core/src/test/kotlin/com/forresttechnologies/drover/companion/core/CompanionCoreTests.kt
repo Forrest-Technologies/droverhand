@@ -41,6 +41,10 @@ class CompanionCoreTests {
         assertEquals(cmd.address, "https://drover.example")
         assertEquals(cmd.code, "ABCD-EFGH-JKLM")
 
+        // "Copy address and code" in DroverHand.
+        val both = PairingText.parse("https://drover.example ABCD-EFGH-JKLM")
+        assertEquals(both.address to both.code, "https://drover.example" to "ABCD-EFGH-JKLM")
+
         val codeOnly = PairingText.parse("wxyz-1234-5678")
         assertNull(codeOnly.address)
         assertEquals(codeOnly.code, "WXYZ-1234-5678")
@@ -122,6 +126,36 @@ class CompanionCoreTests {
         assertTrue(ScreenLimits.isRefused("com.android.settings", choices = relaxed))
         assertTrue(ScreenLimits.isRefused("com.android.systemui", choices = relaxed))
         assertTrue(ScreenLimits.isRefused("ai.droverhand.client", choices = relaxed))
+    }
+
+    @Test
+    fun moneyAndPasswordAppsWithoutATellingNameAreRefused() {
+        for ((app, label) in listOf(
+            "com.chase.sig.android" to "Chase",
+            "com.paypal.android.p2pmobile" to "PayPal",
+            "com.venmo" to "Venmo",
+            "com.squareup.cash" to "Cash App",
+            "com.robinhood.android" to "Robinhood",
+            "com.coinbase.android" to "Coinbase",
+            "com.revolut.revolut" to "Revolut",
+            "com.wf.wellsfargomobile" to "Wells Fargo",
+            "com.schwab.mobile" to "Schwab",
+        )) {
+            assertEquals(ScreenLimits.limitFor(app, label), ScreenAppLimit.MONEY, app)
+        }
+        for ((app, label) in listOf(
+            "com.dashlane" to "Dashlane", "com.callpod.android_apps.keeper" to "Keeper", "proton.android.pass" to "Proton Pass",
+        )) {
+            assertEquals(ScreenLimits.limitFor(app, label), ScreenAppLimit.SECRETS, app)
+        }
+    }
+
+    @Test
+    fun aRefusalNamesTheSwitchAsTheCompanionShowsIt() {
+        for (limit in listOf(ScreenAppLimit.SECRETS, ScreenAppLimit.MONEY)) {
+            val sentence = ScreenLimits.refusalSentence(limit, "Chase")
+            assertTrue(sentence.contains("\"Allow password and money apps\""), sentence)
+        }
     }
 
     @Test

@@ -6,13 +6,18 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.DocumentsContract
+import android.security.advancedprotection.AdvancedProtectionManager
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.forresttechnologies.drover.companion.core.CompanionJobRouter
 import com.forresttechnologies.drover.companion.core.CompanionUpdates
 import com.forresttechnologies.drover.companion.core.ConnectorApi
+import com.forresttechnologies.drover.companion.core.ConnectorClients
 import com.forresttechnologies.drover.companion.core.ConnectorCredential
 import com.forresttechnologies.drover.companion.core.ConnectorHttp
 import com.forresttechnologies.drover.companion.core.ConnectorLoop
@@ -39,6 +44,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -56,6 +62,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import rikka.shizuku.Shizuku
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class PendingPairConfirmation(
@@ -72,6 +79,9 @@ data class CompanionUiState(
     val activeBotLabel: String? = null,
     val settings: PhoneSettings = PhoneSettings(),
     val accessibilityEnabled: Boolean = false,
+    val advancedProtection: Boolean = false,
+    val onACall: Boolean = false,
+    val batteryUnrestricted: Boolean = false,
     val notificationsPermissionGranted: Boolean = false,
     val notificationsReady: Boolean = false,
     val notificationPermissionDenied: Boolean = false,
@@ -107,7 +117,7 @@ object CompanionRuntime {
 
     private var loopJob: Job? = null
     @Volatile private var activeJob: Job? = null
-    private var activeApi: ConnectorApi? = null
+    private lateinit var clients: ConnectorClients
     @Volatile private var connectorGeneration = 0L
     private var statusGeneration = 0L
     private var statusJob: Job? = null
@@ -124,12 +134,14 @@ object CompanionRuntime {
         appContext = context.applicationContext
         ScreenNotices.ensureChannels(appContext)
         tokenStore = KeystoreTokenStore(appContext)
+        clients = ConnectorClients(tokenStore)
         preferences = CompanionPreferences(appContext)
         safTree = SafFolderTree(appContext) { _state.value.settings.offeredFolder }
 
         // Shizuku can deliver or revoke its binder while the settings screen stays open.
         Shizuku.addBinderReceivedListener { refreshSystemStatus() }
         Shizuku.addBinderDeadListener { refreshSystemStatus() }
+        watchSetup()
 
         val loadedSettings = preferences.load()
         _state.update { it.copy(settings = loadedSettings, paused = loadedSettings.paused, simPaused = loadedSettings.simPaused) }
@@ -147,6 +159,32 @@ object CompanionRuntime {
 
     fun isPaused(): Boolean = _state.value.paused
 
+    /** What Android tells of while the setup list stays open. The rest is read when the person comes back. */
+    private fun watchSetup() {
+        val executor = Dispatchers.IO.asExecutor()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            appContext.getSystemService(AudioManager::class.java)
+                ?.addOnModeChangedListener(executor) { refreshSystemStatus() }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) watchAdvancedProtection(executor)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun watchAdvancedProtection(executor: Executor) {
+        appContext.getSystemService(AdvancedProtectionManager::class.java)
+            ?.registerAdvancedProtectionCallback(executor) { refreshSystemStatus() }
+    }
+
+    private fun advancedProtectionOn(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+        appContext.getSystemService(AdvancedProtectionManager::class.java)?.isAdvancedProtectionEnabled == true
+
+    /** The audio mode needs no permission, and a call of any app sets it. */
+    private fun onACall(): Boolean = when (appContext.getSystemService(AudioManager::class.java)?.mode) {
+        AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION -> true
+        else -> false
+    }
+
+    @Synchronized
     fun refreshSystemStatus() {
         if (!::appContext.isInitialized) return
         val generation = ++statusGeneration
@@ -163,10 +201,17 @@ object CompanionRuntime {
             val notificationsReady = ScreenNotices.notificationsReady(appContext)
             val configured = CellularCalls.isConfigured(appContext)
             val enabled = CellularCalls.isEnabled(appContext)
+            val advancedProtection = advancedProtectionOn()
+            val onACall = onACall()
+            val batteryUnrestricted = appContext.getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(appContext.packageName) == true
             if (generation != statusGeneration) return@launch
             _state.update {
                 it.copy(
                     accessibilityEnabled = screenOn,
+                    advancedProtection = advancedProtection,
+                    onACall = onACall,
+                    batteryUnrestricted = batteryUnrestricted,
                     notificationsPermissionGranted = notifGranted,
                     notificationsReady = notificationsReady,
                     notificationPermissionDenied = if (notificationsReady) false else it.notificationPermissionDenied,
@@ -237,14 +282,13 @@ object CompanionRuntime {
 
     fun onScreenServiceDisconnected() {
         val credential = _state.value.credential
-        stopConnector()
-        val generation = connectorGeneration
+        val generation = stopConnector()
         if (credential != null) {
             scope.launch {
                 stateMutex.withLock {
                     if (generation == connectorGeneration) {
                         runCatching {
-                            ConnectorApi(credential.origin, tokenStore).sendState(stateRequest(null))
+                            clients.of(credential).sendState(stateRequest(null))
                         }
                     }
                 }
@@ -266,7 +310,8 @@ object CompanionRuntime {
     fun onPhysicalTouchDetected(foregroundPackage: () -> String?) {
         val current = _state.value
         if (current.settings.shouldPauseForTouch(
-                controlling = current.activeBotLabel != null,
+                // Between two steps of a bot the phone is still the bot's.
+                controlling = current.activeBotLabel != null || screenSession.controlling(),
                 consentPending = current.consentPending,
                 foregroundPackage = foregroundPackage,
             )
@@ -423,12 +468,10 @@ object CompanionRuntime {
             ScreenNotices.clearConsent(appContext)
             ScreenNotices.clearStatus(appContext)
             try {
-                val api = activeApi ?: ConnectorApi(cred.origin, tokenStore)
-                api.removeSelf()
+                clients.of(cred).removeSelf()
             } catch (_: Exception) {
                 tokenStore.delete()
             } finally {
-                activeApi = null
                 _state.update {
                     it.copy(
                         busy = false,
@@ -504,19 +547,23 @@ object CompanionRuntime {
         return ConnectorScreen(width = phone.displayWidth, height = phone.displayHeight, platform = "android")
     }
 
+    /** Android and the person start and stop it from different threads. Only one may run. */
+    @Synchronized
     private fun restartConnector() {
-        stopConnector()
+        val generation = stopConnector()
         val cred = _state.value.credential ?: return
-        val api = ConnectorApi(cred.origin, tokenStore)
-        activeApi = api
-        val generation = connectorGeneration
+        val api = clients.of(cred)
 
         val folderJobs = FolderTreeJobs(safTree)
         val memory = ScreenMemory()
         var jobStartedAt = 0L
         val loop = ConnectorLoop(
             api = api,
-            stateProvider = { stateRequest(currentScreen()) },
+            stateProvider = {
+                // Android does not say when the person takes a permission back.
+                refreshSystemStatus()
+                stateRequest(currentScreen())
+            },
             statePublisher = { state ->
                 stateMutex.withLock {
                     if (generation == connectorGeneration) api.sendState(state)
@@ -548,9 +595,9 @@ object CompanionRuntime {
                         }
                     }
                 }
-                fun holdScreen() {
+                fun holdScreen(control: Boolean) {
                     if (!generationStillCurrent() || isPaused()) throw CancellationException()
-                    if (screenSession.begin(conversation)) {
+                    if (screenSession.begin(conversation, control)) {
                         svc?.phoneScreen?.clearTargets()
                         memory.clear()
                     }
@@ -560,13 +607,13 @@ object CompanionRuntime {
                     folderJobs = folderJobs,
                     choicesProvider = { _state.value.settings.toScreenChoices() },
                     onControl = {
-                        holdScreen()
+                        holdScreen(control = true)
                         val label = "A bot is using this screen."
                         _state.update { it.copy(activeBotLabel = label) }
                         ScreenNotices.showStatus(appContext, isPaused(), label)
                     },
-                    // No label here: it is what makes a touch count as taking the screen back.
-                    onShow = { holdScreen() },
+                    // No label and no control here: those make a touch count as taking the screen back.
+                    onShow = { holdScreen(control = false) },
                     memory = memory,
                 )
                 if (!screenJob || observed == null) {
@@ -620,9 +667,10 @@ object CompanionRuntime {
                 }
             },
             onStatusChange = { status ->
-                _state.update { it.copy(connectionStatus = status) }
+                if (generation == connectorGeneration) _state.update { it.copy(connectionStatus = status) }
             },
-            onRemoved = {
+            onRemoved = { sentence ->
+                if (generation != connectorGeneration) throw CancellationException()
                 resetCellular()
                 ScreenService.current()?.overlay?.clear()
                 tokenStore.delete()
@@ -635,13 +683,14 @@ object CompanionRuntime {
                         connectionStatus = ConnectorLoop.ConnectionStatus.Removed,
                         activeBotLabel = null,
                         consentPending = false,
+                        errorMessage = sentence,
                     )
                 }
             },
         )
         loopJob = scope.launch {
             val calls = launch(Dispatchers.IO) {
-                CellularSession(appContext, api, cred, { _state.value }) { error ->
+                CellularSession(appContext, api, cred, _state) { error ->
                     if (generation == connectorGeneration) {
                         _state.update { it.copy(cellularError = error) }
                     }
@@ -655,8 +704,10 @@ object CompanionRuntime {
         }
     }
 
-    private fun stopConnector() {
-        connectorGeneration += 1
+    /** Answers the generation that nothing runs in yet. */
+    @Synchronized
+    private fun stopConnector(): Long {
+        val generation = ++connectorGeneration
         screenSession.release()
         CellularCalls.stop()
         activeJob?.cancel()
@@ -664,10 +715,17 @@ object CompanionRuntime {
         loopJob?.cancel()
         loopJob = null
         ScreenService.current()?.overlay?.clear()
-        _state.update { it.copy(activeBotLabel = null, consentPending = false) }
+        _state.update {
+            it.copy(
+                activeBotLabel = null,
+                consentPending = false,
+                connectionStatus = ConnectorLoop.ConnectionStatus.Stopped,
+            )
+        }
         if (::appContext.isInitialized && ScreenService.current() != null) {
             ScreenNotices.showStatus(appContext, _state.value.paused, null)
         }
+        return generation
     }
 
     private suspend fun checkForUpdates() = withContext(Dispatchers.IO) {

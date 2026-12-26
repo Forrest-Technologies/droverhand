@@ -1,6 +1,7 @@
 package com.forresttechnologies.drover.companion
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -70,17 +71,14 @@ class MainActivity : ComponentActivity() {
                         onOpenAccessibilitySettings = {
                             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         },
+                        onOpenSecuritySettings = {
+                            startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                        },
+                        onOpenBatterySettings = { openBatterySettings() },
                         onOpenNotificationAccessSettings = {
                             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         },
-                        onOpenAppInfo = {
-                            startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.fromParts("package", packageName, null),
-                                ),
-                            )
-                        },
+                        onOpenAppInfo = { openAppInfo() },
                         onOpenShizukuGuide = {
                             startActivity(
                                 Intent(
@@ -117,6 +115,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** The list of all apps. Asking for this app alone needs a permission that few apps may have. */
+    private fun openBatterySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            // App info leads to the same choice on a phone without the list.
+            openAppInfo()
+        }
+    }
+
+    private fun openAppInfo() {
+        startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+        )
     }
 
     override fun onResume() {

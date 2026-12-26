@@ -10,6 +10,7 @@ import kotlin.math.roundToInt
  */
 object PhoneGuide {
     const val CHOOSE_FOLDER_WORDS = "Choose folder"
+    const val SENSITIVE_APPS_SWITCH = "Allow password and money apps"
     const val NOTIFICATION_ACCESS_SENTENCE =
         "This phone has not allowed DroverHand Companion to read its notifications. " +
             "Its person turns that on in the phone's settings: Settings, Apps, Special app access, Notification access, then DroverHand Companion."

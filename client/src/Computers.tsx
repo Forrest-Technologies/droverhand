@@ -11,10 +11,12 @@ import { failure, type Bot, type Request } from './client'
 import { ApiError } from './http'
 import type { ConnectorComputer, ConnectorPairing } from './connectors'
 import {
+    applePhoneSentence,
     botAccessText,
     botChoiceChanged,
     botChoiceConfirmation,
     botOptions,
+    companionRelease,
     computerDetail,
     computerStatusText,
     connectorBotArgs,
@@ -25,11 +27,13 @@ import {
     pairingExpired,
     pairingExpiryLabel,
     permissionLabels,
+    phonePairingText,
     removeConfirmation,
     screenText,
     toggleBotChoice,
     type BotChoice,
 } from './computerScreen'
+import { openExternal } from './bridge'
 import Copy from './Copy'
 import { desktopSharing } from './desktopSharing'
 import { ThisComputer } from './ThisComputer'
@@ -298,6 +302,7 @@ export default function Computers({ request, space, origin }: Props) {
     }
 
     const command = pairing && !expired && pairing.code ? pairingCommand(origin, pairing.code) : ''
+    const phoneText = pairing && !expired && pairing.code ? phonePairingText(origin, pairing.code) : ''
 
     return (
         <View style={s.fill}>
@@ -349,7 +354,7 @@ export default function Computers({ request, space, origin }: Props) {
                         <>
                             {!!loadProblem && <Problem text={loadProblem} retry={reload} />}
                             {!computers.length && !loadProblem && !desktop && (
-                                <T>No computers yet. Pair a phone, computer or browser to get started.</T>
+                                <T>No computers yet. Pair an Android phone, computer or browser to get started.</T>
                             )}
                             <View style={s.columns}>
                                 {computers.map((computer) => {
@@ -519,9 +524,18 @@ export default function Computers({ request, space, origin }: Props) {
                             )}
                             {pairing && !expired && pairing.code ? (
                                 <>
-                                    <T>In the Android companion or Chromium extension, enter this server and one-time code.</T>
+                                    <T>On an Android phone, install DroverHand Companion. In a Chromium browser, install the extension. One page has both.</T>
+                                    <Button
+                                        title="Get the companion or extension" style={s.listAction}
+                                        press={() => openExternal(companionRelease).catch(() =>
+                                            setProblem(`Couldn’t open the page. Go to ${companionRelease} in your browser.`))}
+                                    >
+                                        <T kind="name" color={c.intent}>Get the companion or extension</T>
+                                    </Button>
+                                    <T>Then enter this server and one-time code there. In the companion, “Paste from clipboard” fills in both.</T>
                                     <T kind="mono" select>{origin}</T>
                                     <T kind="mono" select>{pairing.code}</T>
+                                    {!!phoneText && <Copy text={phoneText} label="Copy address and code" />}
                                     <Copy text={pairing.code} label="Copy pairing code" />
                                     <T kind="sub">{pairingExpiryLabel(pairing.expiresAt, now)}</T>
                                     {!!command && (
@@ -533,6 +547,7 @@ export default function Computers({ request, space, origin }: Props) {
                                             <Copy text={command} label="Copy the command" />
                                         </>
                                     )}
+                                    <T kind="sub">{applePhoneSentence}</T>
                                     <T>Only pair devices you trust. What a bot reads can be sent to the server and the bot’s model.</T>
                                 </>
                             ) : expired ? (

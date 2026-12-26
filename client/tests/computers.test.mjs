@@ -2,10 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+    applePhoneSentence,
     botAccessText,
     botChoiceChanged,
     botChoiceConfirmation,
     botOptions,
+    companionRelease,
     computerDetail,
     computerStatusText,
     connectorBotArgs,
@@ -19,6 +21,7 @@ import {
     pairingExpiryLabel,
     pairingMinutesLeft,
     permissionLabels,
+    phonePairingText,
     removeConfirmation,
     screenText,
     toggleBotChoice,
@@ -63,6 +66,31 @@ test('the pairing command is built from the signed-in origin and one-time code',
         pairingCommand(' http://127.0.0.1:64225/// ', ' SAMP-LE12-CODE '),
         'drover-connector http://127.0.0.1:64225 SAMP-LE12-CODE',
     )
+})
+
+test('a phone gets its address and code in one copy, and the page that has its app', () => {
+    assert.equal(
+        phonePairingText('https://drover.example/', ' ABCD-EFGH-JKLM '),
+        'https://drover.example ABCD-EFGH-JKLM',
+    )
+    assert.equal(phonePairingText('https://host/path', 'ABCD-EFGH-JKLM'), '')
+    const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+    const screen = read('../src/Computers.tsx')
+    assert.match(screen, /<Copy text=\{phoneText\} label="Copy address and code" \/>/)
+    assert.match(screen, /openExternal\(companionRelease\)/)
+    assert.ok(read('../../README.md').includes(companionRelease))
+    assert.ok(read('../../src/Drover.Chromium/popup.html').includes(companionRelease))
+    // The words the screen tells a person to look for are the ones on the companion's button.
+    assert.match(screen, /“Paste from clipboard” fills in both/)
+    assert.match(
+        read('../../companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/ui/PairingScreen.kt'),
+        /"Paste from clipboard"/,
+    )
+})
+
+test('adding a computer says that bots cannot control an iPhone or iPad', () => {
+    assert.match(applePhoneSentence, /can’t control an iPhone or iPad/)
+    assert.match(readFileSync(new URL('../src/Computers.tsx', import.meta.url), 'utf8'), /\{applePhoneSentence\}/)
 })
 
 test('copyable commands exclude shell syntax and non-origin URLs', () => {
@@ -264,6 +292,6 @@ test('the Computers screen uses the shared handlers, origin, tokens and accessib
     assert.match(screen, /title="Review bot access"/)
     assert.match(screen, /title=\{`Confirm bot access for \$\{choosing\.name\}`\}/)
     assert.match(screen, /Loading your computers…/)
-    assert.match(screen, /No computers yet\. Pair a phone, computer or browser to get started\./)
+    assert.match(screen, /No computers yet\. Pair an Android phone, computer or browser to get started\./)
     assert.match(screen, /accessibilityLiveRegion="polite"/)
 })
