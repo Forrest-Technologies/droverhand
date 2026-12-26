@@ -118,3 +118,14 @@ test('a busy or waiting bot keeps its side chats ahead of the next bot', () => {
         assert.equal(rows[2].heading, 'Bots')
     }
 })
+
+test('each heading shows once when side chats sit between the rows of its section', () => {
+    const bots = ['First', 'Second', 'Third'].map(name => ({ id: randomUUID(), name, handle: name, status: 'active' }))
+    const side = bot => ({ ...own, id: randomUUID(), isYours: false, botId: bot.id })
+    const headings = threads => chatSections(inbox(bots, threads, ''), bots.map(bot => ({ bot, depth: 0 })))
+        .map(row => row.heading).filter(Boolean)
+    const sides = [side(bots[0]), side(bots[1])]
+    assert.deepEqual(headings([...sides, own]), ['Bots', 'Your chats'])
+    const waiting = bots.slice(0, 2).map(bot => ({ ...side(bot), isMain: true, attention: { waitingForYou: true } }))
+    assert.deepEqual(headings([...waiting, ...sides, own]), ['Needs attention', 'Bots', 'Your chats'])
+})

@@ -137,10 +137,13 @@ export function chatSections(rows: ChatRow[], tree: BotPosition[]): ListedChat[]
     for (const chats of byBot.values()) groups.push(['Side chats', chats])
     groups.push(['Your chats', yours])
     const multiple = groups.filter(([, items]) => items.length).length > 1
+    // Side chats sit inside a section, so the rows after them are not a new one.
+    let section: string | undefined
     for (const [at, [group, items]] of groups.entries()) {
         const inline = group === 'Side chats' && groups[at + 1]?.[0] !== 'Your chats'
-        const heading = !inline && (multiple || group === 'Your chats' || group === 'Needs attention')
+        const heading = !inline && group !== section && (multiple || group === 'Your chats' || group === 'Needs attention')
             ? group : undefined
+        if (heading) section = heading
         items.forEach((row, index) => {
             const paused = row.bot?.status === 'paused'
             const state = row.status === 'Approval' ? 'Waiting for you' : row.status
