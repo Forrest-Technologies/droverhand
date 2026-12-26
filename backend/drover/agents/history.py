@@ -169,7 +169,8 @@ class PostgresCanonicalHistory:
             )
             rows = await work.connection.fetch(
                 """SELECT m.id,m.role,m.parts::text AS parts,m.created_at,m.run_id,
-                          m.mark='initiative' AND m.tainted AS tainted_outreach
+                          m.tainted AND (m.mark='initiative'
+                            OR m.role='assistant' AND m.schedule_id IS NOT NULL) AS tainted_outreach
                      FROM messages AS m
                     WHERE m.thread_id=$1 AND m.position IS NOT NULL
                       AND m.position > $2

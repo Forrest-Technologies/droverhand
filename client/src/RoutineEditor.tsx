@@ -10,6 +10,7 @@ import {
     frequencies,
     localTime,
     readSchedule,
+    quietReply,
     replies,
     scheduleWords,
 } from './routineSchedule'
@@ -332,11 +333,7 @@ export default function RoutineEditor(
                 )}
                 choose={(threadMode) => update(changeDraft(draft, { threadMode }))}
             />
-            {reply === 'daily_review' && (
-                <T kind="sub">
-                    Reviews recent private chats and opens a conversation for suggestions or failures.
-                </T>
-            )}
+            {quietReply[reply] && <T kind="sub">{quietReply[reply]}</T>}
             {!item && <T kind="sub">New routines start off. Run once to see the result first.</T>}
             <View style={actions}>
                 <Button

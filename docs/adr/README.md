@@ -82,3 +82,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0065](0065-linux-gets-a-native-app-with-desktop-control.md) | Linux gets a native app with desktop control inside it | Accepted; amends 0058, extends 0053, 0063 and 0064 |
 | [0067](0067-your-chats-run-on-a-hidden-bot.md) | A person's own chats run on one hidden bot per space | Accepted; amends 0061 |
 | [0068](0068-one-lead-for-each-person.md) | One bot leads for each person, and their bots share what they know | Accepted in the Wave 67 plan |
+| [0069](0069-a-quiet-routine-reports-in-the-main-conversation.md) | A quiet routine reports in the main conversation | Proposed in its pull request, amends 0035 |

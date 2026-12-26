@@ -1058,12 +1058,19 @@ class Runner:
             await roll_up_usage(work, claim)
             if status != "waiting" and not claim.root:
                 await queue_next(self.pool, work, claim)
-            await notify(work, claim, "approval.waiting" if status == "waiting" else "run.finished")
+            # A report is news of the conversation it was posted in. The queue below outlives the
+            # run, so it gets the claim without the run's stream.
+            told = replace(claim, stream=None, thread=ending.reported_in or claim.thread)
+            await notify(work, told, "approval.waiting" if status == "waiting" else "run.finished")
             await work.commit()
         push_outreach(self.push, ending.delivery)
-        if self.push and not row["parent_run_id"] and row["trigger"] != "initiative":
-            # The queue outlives the run, so it gets the claim without the run's stream.
-            self.push.submit(replace(claim, stream=None), status)
+        if (
+            self.push
+            and not row["parent_run_id"]
+            and row["trigger"] != "initiative"
+            and not ending.unsaid
+        ):
+            self.push.submit(told, status)
 
 
 def _joined(parts: list[dict[str, object]]) -> list[dict[str, object]]:

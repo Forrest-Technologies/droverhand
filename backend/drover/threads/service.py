@@ -69,7 +69,8 @@ SELECT t.id, t.bot_id, t.bot_id=t.space_id AS is_yours, t.audience_user_id, t.ti
               AND m.position>coalesce(seen.seen_through_position,0)
               AND ((r.principal_user_id=sys.current_user_id() AND r.parent_run_id IS NULL)
                    OR (m.run_id IS NULL AND m.author_bot_id<>t.bot_id)
-                   OR m.mark='initiative')) has_new
+                   OR m.mark='initiative'
+                   OR (m.run_id IS NULL AND m.schedule_id IS NOT NULL))) has_new
 FROM (SELECT * FROM threads t
        WHERE ($1::uuid IS NULL OR t.id=$1) AND ($2::uuid IS NULL OR t.bot_id=$2)
          AND ($1 IS NOT NULL OR t.archived_at IS NULL)

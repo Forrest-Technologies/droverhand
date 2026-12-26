@@ -213,7 +213,7 @@ class Outreach:
                 await self._introduce_itself(now)
             await self._drop_closed(now)
             for item in [i for i in self.items if i["state"] == "held" and i["send_at"] <= now]:
-                main = main or await self._main_thread(now)
+                main = main or await main_thread(self.db, self.bot["id"], self.user, now)
                 await self._post(item, main, now)
             for item in self.items:
                 if (
@@ -223,7 +223,7 @@ class Outreach:
                 ):
                     bot = item["bot_id"]
                     if bot == self.bot["id"]:
-                        main = main or await self._main_thread(now)
+                        main = main or await main_thread(self.db, self.bot["id"], self.user, now)
                     elif main is None:
                         # Said by the lead before this one: the push opens that conversation.
                         said = await self.db.fetchval(
@@ -758,24 +758,16 @@ class Outreach:
             self.items.append(dict(row))
 
     async def _post(self, item: dict[str, Any], main: UUID, now: datetime) -> None:
-        message = uuid7()
-        await self.db.execute(
-            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,
-               parts,parent_id,mark,tainted,created_at)
-               SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,'assistant',$5,$6::jsonb,last.id,
-               'initiative',$7,$8 FROM (SELECT 1) seed
-               LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$4 AND position IS NOT NULL
-                 AND shelved_at IS NULL ORDER BY position DESC LIMIT 1) last ON true""",
-            message,
-            self.bot["space_id"],
+        message = await post(
+            self.db,
+            self.bot["id"],
             self.user,
             main,
-            self.bot["id"],
             json.dumps([{"type": "text", "text": item["text"]}]),
             item["tainted"],
             now,
+            mark="initiative",
         )
-        await self.db.execute("UPDATE threads SET last_activity_at=$2 WHERE id=$1", main, now)
         await self.db.execute(
             """UPDATE initiative_outreach SET state='sent',message_id=$2,sent_at=$3,send_at=NULL,
                bot_id=$4 WHERE id=$1""",
@@ -793,26 +785,6 @@ class Outreach:
             item["kind"],
             main,
         )
-
-    async def _main_thread(self, now: datetime) -> UUID:
-        await self.db.execute(
-            """INSERT INTO threads(id,space_id,bot_id,owner_user_id,audience_user_id,origin,
-               last_activity_at,is_main)
-               VALUES($1,sys.current_space(),$2,$3,$3,'chat',$4,true)
-               ON CONFLICT (space_id,bot_id,owner_user_id) WHERE is_main DO NOTHING""",
-            uuid7(),
-            self.bot["id"],
-            self.user,
-            now,
-        )
-        main: UUID | None = await self.db.fetchval(
-            "SELECT id FROM threads WHERE bot_id=$1 AND owner_user_id=$2 AND is_main FOR UPDATE",
-            self.bot["id"],
-            self.user,
-        )
-        if main is None:
-            raise RuntimeError(f"The main conversation of bot {self.bot['id']} could not be made.")
-        return main
 
     async def _may_reach_out(self, now: datetime) -> bool:
         paused = self.settings["paused_until"]
@@ -852,6 +824,65 @@ def _drafted_for(arguments: str, matters: Sequence[_Matter], now: datetime) -> _
         return next((matter for matter in named if matter.is_news), named[0])
     overdue = [m for m in matters if m.is_news and m.due_at is not None and m.due_at <= now]
     return overdue[0] if len(overdue) == 1 else None
+
+
+async def main_thread(db: Connection, bot: UUID, user: UUID, now: datetime) -> UUID:
+    """The person's main conversation with the bot, made if there is none, locked."""
+    await db.execute(
+        """INSERT INTO threads(id,space_id,bot_id,owner_user_id,audience_user_id,origin,
+           last_activity_at,is_main)
+           VALUES($1,sys.current_space(),$2,$3,$3,'chat',$4,true)
+           ON CONFLICT (space_id,bot_id,owner_user_id) WHERE is_main DO NOTHING""",
+        uuid7(),
+        bot,
+        user,
+        now,
+    )
+    main: UUID | None = await db.fetchval(
+        "SELECT id FROM threads WHERE bot_id=$1 AND owner_user_id=$2 AND is_main FOR UPDATE",
+        bot,
+        user,
+    )
+    if main is None:
+        raise RuntimeError(f"The main conversation of bot {bot} could not be made.")
+    return main
+
+
+async def post(
+    db: Connection,
+    bot: UUID,
+    user: UUID,
+    main: UUID,
+    parts: str,
+    tainted: bool,
+    now: datetime,
+    *,
+    mark: str | None = None,
+    schedule: UUID | None = None,
+    model: str | None = None,
+) -> UUID:
+    """Adds what the bot says without being asked to the end of a main conversation the caller locked."""
+    message = uuid7()
+    await db.execute(
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,
+           parts,parent_id,mark,schedule_id,model,tainted,created_at)
+           SELECT $1,sys.current_space(),$2,$3,coalesce(last.position,0)+1,'assistant',$4,$5::jsonb,last.id,
+           $6,$7,$8,$9,$10 FROM (SELECT 1) seed
+           LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$3 AND position IS NOT NULL
+             AND shelved_at IS NULL ORDER BY position DESC LIMIT 1) last ON true""",
+        message,
+        user,
+        main,
+        bot,
+        parts,
+        mark,
+        schedule,
+        model,
+        tainted,
+        now,
+    )
+    await db.execute("UPDATE threads SET last_activity_at=$2 WHERE id=$1", main, now)
+    return message
 
 
 def _text(parts: str) -> str:

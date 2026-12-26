@@ -13,6 +13,11 @@ export const replies: Record<string, string> = {
     daily_review: 'Daily review',
 }
 
+export const quietReply: Record<string, string> = {
+    only_when_needed: 'Posts in your main chat with this bot when there is something to report. A failure opens its own chat.',
+    daily_review: 'Reviews recent private chats and posts suggestions in your main chat with this bot. A failure opens its own chat.',
+}
+
 export const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 export function deviceZone() {
