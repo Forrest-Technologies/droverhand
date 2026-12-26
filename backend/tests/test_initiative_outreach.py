@@ -852,12 +852,14 @@ async def _routine(database: asyncpg.Connection[Any], origin: str) -> tuple[Clai
         origin,
     )
     await database.execute(
-        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts)
-           VALUES($1,$2,$3,$4,1,'user',$3,'[{"type":"text","text":"Check the queue."}]')""",
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts,
+             schedule_id)
+           VALUES($1,$2,$3,$4,1,'user',$3,'[{"type":"text","text":"Check the queue."}]',$5)""",
         message,
         access.space_id,
         access.user_id,
         thread,
+        uuid4(),
     )
     await database.execute(
         """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,trigger_message_id,root_run_id,
@@ -909,15 +911,19 @@ async def test_a_quiet_routine_with_nothing_to_report_stays_archived_and_stores_
     assert "message.delta" not in types, "a quiet routine never streams its control answer"
 
 
-async def test_a_quiet_routine_that_reports_opens_its_conversation(
+async def test_a_quiet_routine_that_reports_posts_in_the_main_conversation(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
     claim, thread = await _routine(database, "routine_check")
     await Runner(app_pool, _replying("The queue has three stuck items.")).run(claim)
-    assert await database.fetchval("SELECT archived_at FROM threads WHERE id=$1", thread) is None
+    assert (
+        await database.fetchval("SELECT archived_at FROM threads WHERE id=$1", thread) is not None
+    )
     assert (
         await database.fetchval(
-            "SELECT count(*) FROM messages WHERE role='assistant' AND thread_id=$1", thread
+            """SELECT count(*) FROM messages m JOIN threads t ON t.id=m.thread_id
+               WHERE m.role='assistant' AND t.is_main AND t.owner_user_id=$1""",
+            claim.user,
         )
         == 1
     )

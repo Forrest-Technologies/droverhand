@@ -19,7 +19,15 @@ from drover.policy import Policy
 from drover.redaction import redact
 from drover.schedules import initiative as initiative_words
 from drover.schedules.contracts import BotScheduleBody
-from drover.schedules.outreach import Delivery, announce, feedback_words, pass_ended
+from drover.schedules.outreach import (
+    Connection,
+    Delivery,
+    announce,
+    feedback_words,
+    main_thread,
+    pass_ended,
+    post,
+)
 from drover.schedules.service import Access, ScheduleProblem, Schedules
 from drover.skills import reviews as skill_reviews
 from drover.threads.handoff import dotnet_json_string
@@ -161,14 +169,16 @@ async def routine(
 
 SILENT_REPLY = "NO_RESPONSE"
 QUIET_ORIGINS = frozenset({"routine_check", "daily_review"})
-QUIET_INSTRUCTIONS = f"""This scheduled routine only opens a conversation when you have something to report.
+QUIET_INSTRUCTIONS = f"""This scheduled routine only messages the person when you have something to report.
+Your final reply is posted in their main conversation with you, without the steps before it,
+so it must make sense on its own.
 Follow the prompt's criteria for what to report. If it gives no criteria, report material findings
 and any check you could not complete. If the check succeeds and there is nothing to report,
 return exactly {SILENT_REPLY} as your entire final reply."""
 
 
 def is_quiet(trigger: str, origin: str | None) -> bool:
-    """A routine that only opens a conversation when needed (RunSession.IsQuietRoutine)."""
+    """A routine that only speaks when needed (RunSession.IsQuietRoutine)."""
     return trigger == "schedule" and origin in QUIET_ORIGINS
 
 
@@ -322,7 +332,58 @@ class RunEnding:
     """What the end of a quiet routine or planning pass decided, in the run's ending transaction."""
 
     discard_reply: bool = False
+    # Nothing was said, so nobody is told the run ended.
+    unsaid: bool = False
+    # The main conversation a quiet routine's report was posted in.
+    reported_in: UUID | None = None
     delivery: Delivery | None = None
+
+
+# A quiet routine's final reply, when it can stand in the main conversation by its words alone. A
+# conversation the person was already shown keeps its reply, and so does one that holds a file, a
+# card or a page, because those belong to it.
+_REPORT = """
+SELECT jsonb_path_query_array(said.parts,'$[*] ? (@.type=="text" || @.type=="source")')::text AS parts,
+       said.model, asked.schedule_id
+  FROM threads t
+  JOIN messages asked ON asked.id=$3 AND asked.schedule_id IS NOT NULL
+  JOIN LATERAL (SELECT parts,model FROM messages WHERE thread_id=t.id AND run_id=$2 AND role='assistant'
+                  AND position IS NOT NULL AND shelved_at IS NULL AND NOT withheld
+                ORDER BY position DESC LIMIT 1) said ON true
+ WHERE t.id=$1 AND t.archived_at IS NOT NULL
+   AND said.parts @? '$[*] ? (@.type=="text" && @.text like_regex "[^[:space:]]")'
+   AND NOT EXISTS(SELECT FROM files WHERE thread_id=t.id)
+   AND NOT EXISTS(SELECT FROM outputs WHERE thread_id=t.id)
+   AND NOT EXISTS(SELECT FROM tool_calls WHERE thread_id=t.id
+                    AND tool_name IN ('conversation.show','conversation_show'))
+"""
+
+
+async def _report(
+    db: Connection,
+    run: asyncpg.Record,
+    thread: UUID,
+    now: datetime,
+) -> UUID | None:
+    """Posts a quiet routine's report in the main conversation, or None when it stays with the check."""
+    found = await db.fetchrow(_REPORT, thread, run["id"], run["trigger_message_id"])
+    if found is None:
+        return None
+    bot, user = run["bot_id"], run["principal_user_id"]
+    main = await main_thread(db, bot, user, now)
+    await post(
+        db,
+        bot,
+        user,
+        main,
+        found["parts"],
+        bool(run["tainted"]),
+        now,
+        schedule=found["schedule_id"],
+        model=found["model"],
+    )
+    await announce(db, Delivery(run["space_id"], user, bot, main, False))
+    return main
 
 
 async def settle_end(
@@ -336,7 +397,7 @@ async def settle_end(
     """The run-end hook (RunExecutor.SetStatus): a quiet routine's thread and a planning pass's outreach.
 
     A quiet routine that completed with the control answer keeps its conversation archived and stores no reply.
-    Any other end shows the conversation. A planning pass turns its answer into held outreach and posts what is due.
+    One that completed with a report says it in the main conversation. Any other end shows its own. A planning pass turns its answer into held outreach and posts what is due.
     """
     db = work.connection
     if run["parent_run_id"] is not None:
@@ -347,7 +408,11 @@ async def settle_end(
             return RunEnding()
         silent = reply is not None and bool(reply) and is_silent_reply(reply)
         if silent and status == "completed":
-            return RunEnding(discard_reply=True)
+            return RunEnding(discard_reply=True, unsaid=True)
+        if status == "completed":
+            main = await _report(db, run, thread, datetime.now(UTC))
+            if main is not None:
+                return RunEnding(reported_in=main)
         await db.execute("UPDATE threads SET archived_at=NULL WHERE id=$1", thread)
         return RunEnding(discard_reply=silent)
     if run["trigger"] == "initiative" and await db.fetchval(

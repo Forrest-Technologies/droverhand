@@ -194,7 +194,11 @@ class Devices:
             if registered and info["enabled"] and kind == "run.finished":
                 reply = await db.fetchrow(
                     """SELECT id,created_at,parts FROM messages WHERE thread_id=$1 AND role='assistant'
-                    AND ($2::uuid IS NULL OR run_id=$2) AND position IS NOT NULL AND shelved_at IS NULL AND NOT withheld AND deleted_at IS NULL
+                    AND ($2::uuid IS NULL OR run_id=$2
+                         -- A quiet routine's report stands outside its run's own conversation.
+                         OR (run_id IS NULL AND schedule_id IS NOT NULL
+                             AND NOT EXISTS(SELECT FROM runs WHERE id=$2 AND thread_id=$1)))
+                    AND position IS NOT NULL AND shelved_at IS NULL AND NOT withheld AND deleted_at IS NULL
                     ORDER BY position DESC,created_at DESC,id DESC LIMIT 1""",
                     thread,
                     run,
