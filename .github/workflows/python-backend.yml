@@ -2,7 +2,8 @@ name: Python backend
 
 on:
   pull_request:
-    paths: ["backend/**", "contracts/**", "client/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]
+    # Without client/**: no backend test reads it, and ci builds and starts the images with the client in them.
+    paths: ["backend/**", "contracts/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]
   push:
     branches: [feature/python-backend-implementation, feature/python-backend, develop, main]
     paths: ["backend/**", "contracts/**", "client/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]

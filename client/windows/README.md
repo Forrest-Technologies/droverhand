@@ -69,7 +69,7 @@ It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier
 
 ## Checks
 
-[windows-app.yml](../../.github/workflows/windows-app.yml) runs on GitHub's x64 and ARM64 Windows computers for every change to the client. It typechecks, builds, starts the app, tests desktop control with the real screen, builds the installer, installs it twice, checks that it never replaces an open app, walks through sign-in, chat, every tab and screen sharing in light and dark, and uninstalls it. The walk-through uses UI Automation, which is what Narrator uses. Its pictures are attached to the run.
+[windows-app.yml](../../.github/workflows/windows-app.yml) runs on GitHub's Windows computers for every change to the client: on x64 for a pull request, and on x64 and ARM64 after a merge to `develop`. For a change that may act differently on ARM64, also start it by hand on the branch. It typechecks, builds, starts the app, tests desktop control with the real screen, builds the installer, installs it twice, checks that it never replaces an open app, walks through sign-in, chat, every tab and screen sharing in light and dark, and uninstalls it. The walk-through uses UI Automation, which is what Narrator uses. Its pictures are attached to the run.
 
 `tools/screen/check.ps1` uses a small window through the real screen driver, as a bot would: a click, typing, a list that opens, a slider, rows with keys held, a drag and menus. The window writes down what reached it.
 
