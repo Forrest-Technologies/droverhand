@@ -23,7 +23,7 @@ from starlette.responses import JSONResponse
 from drover.accounts.credentials import Identity, Tickets
 from drover.agents import ToolOutcome
 from drover.connectors import ConnectorBroker, ScreenPreviews, connector_routes
-from drover.connectors.auth import ACCESS_SECONDS, ConnectorAuthentication
+from drover.connectors.auth import ACCESS_SECONDS, ConnectorAuthentication, ConnectorIdentity
 from drover.connectors.broker import MAX_ACTIVE_JOBS, JobResult
 from drover.connectors.contracts import (
     ConnectorBotsRequest,
@@ -1410,6 +1410,67 @@ async def test_a_job_claimed_as_the_poll_dropped_is_queued_again(
     assert row is not None and tuple(row) == ("queued", None, None)
     again = await broker.claim(paired.identity, wait_seconds=0)
     assert again is not None and again.id == job
+
+
+async def test_a_claim_the_computer_gave_up_unseen_takes_no_job(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+
+    async def queue() -> UUID:
+        connector = paired.identity.connector_id
+        return await broker.queue(
+            seed.space, seed.owner, connector, seed.call, "run", {}, bot_id=seed.bot
+        )
+
+    # No answer to `disconnected` tells that the first one is gone, as behind a proxy.
+    earlier = asyncio.create_task(broker.claim(paired.identity, wait_seconds=2))
+    await asyncio.sleep(0.3)
+    later = asyncio.create_task(broker.claim(paired.identity, wait_seconds=2))
+    await asyncio.sleep(0.3)
+    first = await queue()
+    claimed = await later
+    assert claimed is not None and claimed.id == first
+    # The earlier one takes none while the computer works either, and is not answered early.
+    second = await queue()
+    await asyncio.sleep(0.3)
+    assert not earlier.done()
+    assert await earlier is None
+    claimed = await broker.claim(paired.identity, wait_seconds=0)
+    assert claimed is not None and claimed.id == second
+
+
+async def test_a_job_an_earlier_claim_was_taking_goes_to_the_newer_one(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    job = await broker.queue(
+        seed.space, seed.owner, paired.identity.connector_id, seed.call, "run", {}, bot_id=seed.bot
+    )
+    take = broker._try_claim
+    taken, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slowly(identity: ConnectorIdentity) -> ConnectorJobAssignment | None:
+        claimed = await take(identity)
+        if not taken.is_set():
+            taken.set()
+            await go_on.wait()
+        return claimed
+
+    monkeypatch.setattr(broker, "_try_claim", slowly)
+    async with asyncio.timeout(10):
+        earlier = asyncio.create_task(broker.claim(paired.identity, wait_seconds=5))
+        await taken.wait()
+        later = asyncio.create_task(broker.claim(paired.identity, wait_seconds=5))
+        await asyncio.sleep(0.3)
+        go_on.set()
+        assert await earlier is None
+        claimed = await later
+    assert claimed is not None and claimed.id == job
 
 
 async def test_a_computer_that_takes_no_job_is_given_up_on_after_thirty_seconds(
