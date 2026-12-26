@@ -12,6 +12,37 @@ export function approvalKey(request) {
     return `${botId}:${conversation}`;
 }
 
+// What a request card says after "asks to".
+const ActionWords = new Map([
+    ["tabs", "see the tabs it can use"],
+    ["open", "open a tab"],
+    ["activate", "bring a tab to the front"],
+    ["navigate", "open a page in a tab"],
+    ["back", "go back a page"],
+    ["forward", "go forward a page"],
+    ["reload", "reload a page"],
+    ["close", "close a tab"],
+    ["read", "read a page"],
+    ["screenshot", "take a picture of a page"],
+    ["click", "click on a page"],
+    ["doubleClick", "double-click on a page"],
+    ["move", "point at something on a page"],
+    ["drag", "drag something on a page"],
+    ["type", "type into a page"],
+    ["key", "press keys on a page"],
+    ["scroll", "scroll a page"],
+    ["select", "choose from a list on a page"],
+    ["handoff", "let you fill in a private field"],
+    ["console", "read the console messages of a page"],
+    ["network", "see what a page has loaded"],
+    ["show", "point things out on a page"],
+    ["pilot", "take several steps on a page"],
+]);
+
+export function actionWords(action) {
+    return ActionWords.get(action) ?? "use this browser";
+}
+
 export function validBrowserJob(job) {
     const request = job?.request;
     return Boolean(job && typeof job.id === "string" && job.id

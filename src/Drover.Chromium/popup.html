@@ -13,15 +13,23 @@
         <p id="fallback-warning" class="warning" hidden>This browser controls web tabs through page access. Connecting asks for access to HTTP and HTTPS pages so shared tabs can be read and controlled.</p>
         <section id="pair-panel" hidden>
             <h2>Connect this browser</h2>
-            <p>Sign in to your DroverHand server, open Computers &gt; Add a computer, then paste the pairing command or its one-time code.</p>
-            <form id="pair-form">
-                <label for="origin">Server address</label><input id="origin" name="origin" type="url" autocomplete="url" required placeholder="https://drover.example">
-                <label for="browser-name">Browser name</label><input id="browser-name" name="name" autocomplete="off" required maxlength="64" placeholder="Work browser">
-                <label for="pair-code">One-time code</label><input id="pair-code" name="code" autocomplete="one-time-code" required maxlength="2048" spellcheck="false">
-                <button class="primary" type="submit">Connect browser</button>
-            </form>
+            <div id="pair-start" hidden>
+                <p>Setup opens in a tab. The browser closes this window when it asks whether the add-on may reach your server.</p>
+                <button id="open-setup" class="primary" type="button">Open setup</button>
+            </div>
+            <div id="pair-steps" hidden>
+                <p>Sign in to your DroverHand server, open Computers &gt; Add a computer, then paste the pairing command or its one-time code.</p>
+                <form id="pair-form">
+                    <label for="pair-code">Pairing command or one-time code</label><input id="pair-code" name="code" autocomplete="one-time-code" required maxlength="2048" spellcheck="false">
+                    <label for="origin">Server address</label><input id="origin" name="origin" type="url" autocomplete="url" required placeholder="https://drover.example">
+                    <label for="browser-name">Browser name</label><input id="browser-name" name="name" autocomplete="off" required maxlength="64" placeholder="Work browser">
+                    <button class="primary" type="submit">Connect browser</button>
+                </form>
+            </div>
         </section>
+        <p id="notice" class="warning" role="status" hidden></p>
         <section id="connected-panel" hidden>
+            <button id="allow-access" class="primary" type="button" hidden>Allow access</button>
             <div id="request-card" class="request" hidden>
                 <h2>Browser access requested</h2><p><strong id="request-bot"></strong> asks to <span id="request-action"></span>.</p>
                 <p class="help">Allowing gives this bot control of its tabs for this conversation, including page text, pictures and console messages.</p>

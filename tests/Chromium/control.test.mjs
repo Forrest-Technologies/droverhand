@@ -148,6 +148,12 @@ function fakeChrome(options = {}) {
         emitNavigated(tabId, url) {
             for (const listener of listeners.event) listener({ tabId }, "Page.frameNavigated", { frame: { id: "frame-1", url } });
         },
+        emitDetach(tabId, reason) {
+            for (const listener of listeners.detach) listener({ tabId }, reason);
+        },
+        emitCleared(tabId) {
+            for (const listener of listeners.event) listener({ tabId }, "Runtime.executionContextsCleared", {});
+        },
         emitDialog(tabId) {
             for (const listener of listeners.event) listener({ tabId }, "Page.javascriptDialogOpening", {});
         },
@@ -753,12 +759,12 @@ test("a dialog that was open when access stopped does not lock the tab for good"
         browser.debugger.sendCommand = async (...args) => {
             const result = await send(...args);
             // A page behind a dialog answers once the person has closed it.
-            return args[2]?.expression?.includes("__droverRemove?.()") ? await new Promise(() => {}) : result;
+            return args[2]?.expression === "globalThis.__droverRemove?.()" ? await new Promise(() => {}) : result;
         };
         const started = performance.now();
         await driver.release();
         assert(performance.now() - started < 800, "stopping waited for the page behind the dialog");
-        const [removed, detached] = [call => call[2]?.expression?.includes("__droverRemove?.()"), call => call[0] === "detach"]
+        const [removed, detached] = [call => call[2]?.expression === "globalThis.__droverRemove?.()", call => call[0] === "detach"]
             .map(wanted => browser.calls.findIndex(wanted));
         assert(removed !== -1 && removed < detached, "the page was left with the mark of a bot that has stopped");
         assert.match((await driver.execute({ ...identity, action: "read", tab: 1 })).text, /Continue/u);
@@ -2193,4 +2199,189 @@ test("a next action is not held up by a picture that is still being taken", asyn
     finish();
     browser.debugger.sendCommand = send;
     await close();
+});
+
+test("the bot's Escape is told from the person's, which stops access", async () => {
+    const { browser, run, close } = await sharedDriver("escape");
+    await run({ action: "key", keys: ["escape"] });
+    const keys = browser.calls.filter(([method]) => method === "Input.dispatchKeyEvent").map(call => call[2]);
+    assert.deepEqual(keys.map(({ type, key, isKeypad }) => [type, key, isKeypad]), [["keyDown", "Escape", true], ["keyUp", "Escape", true]]);
+    const { source } = browser.calls.find(([method]) => method === "Page.addScriptToEvaluateOnNewDocument")[2];
+    const stopping = /const stopControl = (event => \{.*\});\n/u.exec(source)[1];
+    const said = [];
+    const stop = new Function("console", "KeyboardEvent", `return ${stopping}`)(
+        { debug: token => said.push(token) }, { DOM_KEY_LOCATION_NUMPAD: 3 });
+    const press = { type: "keydown", key: "Escape", isTrusted: true, preventDefault() {}, stopImmediatePropagation() {} };
+    stop({ ...press, location: 3 });
+    assert.equal(said.length, 0, "the bot's own key stopped it");
+    stop({ ...press, location: 0 });
+    assert.equal(said.length, 1, "the person's key did not stop the bot");
+    await close();
+});
+
+test("a tab shared again after the person ended its debugger gets a Stop that works", async () => {
+    const { browser, driver, run, close } = await sharedDriver("ended");
+    await run({ action: "read" });
+    browser.emitDetach(1, "canceled_by_user");
+    await assert.rejects(run({ action: "read" }), /Share it/u);
+    await driver.share(1, identity.origin);
+    await run({ action: "read" });
+    const [placed] = evaluated(browser, "globalThis.__droverRemove?.(); (() => {").slice(-1);
+    const token = source => /console\.debug\("([^"]+)"\)/u.exec(source)[1];
+    const scripts = browser.calls.filter(([method]) => method === "Page.addScriptToEvaluateOnNewDocument").map(call => token(call[2].source));
+    assert.equal(token(placed), scripts.at(-1));
+    assert.notEqual(scripts.at(-1), scripts[0]);
+    await close();
+});
+
+test("a picture of a zoomed page has the size it says", async () => {
+    const { browser, run, close } = await sharedDriver("zoomed");
+    const send = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => args[1] === "Page.getLayoutMetrics"
+        ? { cssVisualViewport: { clientWidth: 400, clientHeight: 300, pageX: 10, pageY: 20, zoom: 1.5 } } : await send(...args);
+    const { width, height, cssWidth } = await run({ action: "screenshot" });
+    const { clip } = browser.calls.findLast(([method]) => method === "Page.captureScreenshot")[2];
+    assert.deepEqual(clip, { x: 15, y: 30, width: 600, height: 450, scale: 0.5 });
+    assert.deepEqual([width, height, cssWidth], [400, 300, 400]);
+    await close();
+});
+
+test("an action right after a page opened waits for the add-on's part of that page", async () => {
+    const { browser, run, close } = await sharedDriver("early");
+    const send = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => args[2]?.expression?.startsWith("window === window.top")
+        ? { result: { value: true } } : await send(...args);
+    await run({ action: "read" });
+    browser.emitCleared(1);
+    setTimeout(() => browser.emitWorld(1, 100), 60);
+    assert.match((await run({ action: "read" })).text, /Continue/u);
+
+    // The page an earlier action asked for is still on its way, and the tab still has the one before.
+    const { get } = browser.tabs;
+    let pending = true;
+    browser.tabs.get = async id => ({ ...await get(id), ...(pending ? { pendingUrl: "https://example.com/next" } : {}) });
+    setTimeout(() => {
+        pending = false;
+        browser.emitCleared(1);
+        browser.emitWorld(1, 101);
+    }, 60);
+    assert.match((await run({ action: "read" })).text, /Continue/u);
+    assert.equal(pending, false, "the action did not wait for the page");
+    await close();
+});
+
+test("a new worker takes the debugger of a stopped one off its tab", async () => {
+    const { browser, run } = await sharedDriver("stopped-worker");
+    let held = false;
+    const { attach, detach, sendCommand } = browser.debugger;
+    browser.debugger.attach = async source => {
+        if (held) throw new Error("Another debugger is already attached to the tab with id: 1.");
+        held = true;
+        return await attach(source);
+    };
+    browser.debugger.detach = async source => {
+        held = false;
+        return await detach(source);
+    };
+    try {
+        await run({ action: "read" });
+        const next = await import(`../../src/Drover.Chromium/control.js?next-worker=${Date.now()}`);
+        const before = browser.calls.length;
+        // The page may be behind a dialog. That must not keep the worker from starting.
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await sendCommand(...args);
+            return args[2]?.expression === "globalThis.__droverRemove?.()" ? await new Promise(() => {}) : result;
+        };
+        const running = setInterval(() => {}, 1_000);
+        const started = performance.now();
+        await next.recover();
+        clearInterval(running);
+        assert(performance.now() - started < 2_000);
+        const [removed, detached] = [call => call[2]?.expression === "globalThis.__droverRemove?.()", call => call[0] === "detach"]
+            .map(wanted => browser.calls.findIndex((call, index) => index >= before && wanted(call)));
+        assert(removed !== -1 && removed < detached, "the page kept the mark of a worker that is gone");
+        browser.debugger.sendCommand = sendCommand;
+        assert.match((await next.execute({ ...identity, action: "read", tab: 1 })).text, /Continue/u);
+        await next.recover();
+        assert.equal(held, true, "a tab this worker controls was let go");
+        await next.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("the second check of a chat picture lists the nodes again only when the page can hold new ones", async () => {
+    const options = {};
+    const { browser, driver, run, close } = await sharedDriver("one-list", options);
+    const send = browser.debugger.sendCommand;
+    let nodes = [500, 500];
+    let added = false;
+    browser.debugger.sendCommand = async (...args) => {
+        const { expression } = args[2] ?? {};
+        if (args[1] === "Performance.getMetrics") return { metrics: [{ name: "Nodes", value: nodes.shift() }] };
+        if (expression === "document.visibilityState") return { result: { value: "visible" } };
+        if (expression === "globalThis.__droverAdded?.()") return { result: { value: added } };
+        if (expression === "globalThis.__droverHost") return { result: { objectId: "own" } };
+        if (args[2]?.objectId === "own") return { node: { backendNodeId: 40, shadowRoots: [{ backendNodeId: 41, children: [{ backendNodeId: 42 }] }] } };
+        return await send(...args);
+    };
+    await run({ action: "read" });
+    options.shadow = [[0, 1, 41], [0, 1, 42]];
+    options.strings = ["closed", "P"];
+    const lists = async () => {
+        const before = browser.calls.length;
+        assert.equal(await driver.frame({ ...identity, tab: 1, action: "read" }, {}, new AbortController().signal), "cG5n");
+        const made = browser.calls.slice(before);
+        assert.equal(made.filter(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret")).length, 2);
+        return made.filter(([method]) => method === "DOMSnapshot.captureSnapshot").length;
+    };
+    assert.equal(await lists(), 1, "nothing changed");
+    nodes = [500, 505];
+    assert.equal(await lists(), 2, "a closed root was added to an element that was there");
+    nodes = [500, 500];
+    added = true;
+    assert.equal(await lists(), 2, "an element was put into the page");
+    added = false;
+    nodes = [500, 500];
+    options.shadow = [[0, 1, 41], [0, 1, 30]];
+    assert.equal(await lists(), 2, "a root was there before");
+    nodes = [];
+    options.shadow = [];
+    assert.equal(await lists(), 2, "the browser does not count its nodes");
+    browser.debugger.sendCommand = send;
+    await close();
+});
+
+test("a page that never answers a touch action lets the next one go on", async t => {
+    const mobile = fakeMobileChrome();
+    globalThis.chrome = mobile;
+    const wait = globalThis.setTimeout;
+    const answer = mobile.scripting.executeScript;
+    const asked = [];
+    let sleeping = true;
+    mobile.scripting.executeScript = async details => {
+        if (details.func.name === "webPage") asked.push(details.args[2]);
+        return sleeping && details.args?.[2]?.action === "scroll" ? await new Promise(() => {}) : await answer(details);
+    };
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?asleep=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        await driver.execute({ ...identity, action: "read", tab: 1 });
+        const limits = [];
+        t.mock.method(globalThis, "setTimeout", (run, ms, ...more) => {
+            limits.push(ms);
+            return wait(run, ms / 100, ...more);
+        });
+        const scrolling = assert.rejects(driver.execute({ ...identity, action: "scroll", tab: 1, direction: "down" }), /did not respond/u);
+        const reading = driver.execute({ ...identity, action: "read", tab: 1 });
+        await scrolling;
+        assert(limits.includes(15_000));
+        assert.equal((await reading).text, "button Continue");
+        const { until } = asked.find(input => input.action === "scroll");
+        assert(until > Date.now() && until <= Date.now() + 15_000, "a page that wakes up later would still scroll");
+        sleeping = false;
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
 });

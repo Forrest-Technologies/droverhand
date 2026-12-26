@@ -123,14 +123,10 @@ export class ConnectorClient {
             const result = await readJson(response, "The server's heartbeat answer was invalid.");
             return { state: result.cancel === false ? "continue" : "cancelled" };
         }
-        if (response.status === 409 || response.status === 410) {
+        if (isTerminal(response.status)) {
             return { state: "terminal", status: response.status };
         }
-        return { state: "failed", status: response.status };
-    }
-
-    async heartbeat(job, signal) {
-        return (await this.heartbeatOutcome(job, signal)).state === "continue";
+        return { state: isRetryable(response.status) ? "retryable" : "failed", status: response.status };
     }
 
     async resultOutcome(job, result, isError = false, picture = null, signal) {
@@ -142,10 +138,10 @@ export class ConnectorClient {
         if (response.ok) {
             return { state: "delivered", status: response.status };
         }
-        if (response.status === 404 || response.status === 409 || response.status === 410) {
+        if (isTerminal(response.status)) {
             return { state: "terminal", status: response.status };
         }
-        if (response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500) {
+        if (isRetryable(response.status)) {
             return { state: "retryable", status: response.status };
         }
         return { state: "refused", status: response.status };
@@ -287,11 +283,31 @@ export class ConnectorClient {
 export function pairingCode(origin, value) {
     const input = value.trim();
     if (!input.startsWith("drover-connector")) return input.toUpperCase();
-    const match = /^drover-connector\s+(\S+)\s+([A-Z0-9-]+)$/iu.exec(input);
-    if (!match || checkOrigin(match[1]) !== origin) {
+    const command = pairingCommand(input);
+    if (!command || checkOrigin(command.address) !== origin) {
         throw new ConnectorError("The pairing command must match the server address you entered.");
     }
-    return match[2].toUpperCase();
+    return command.code.toUpperCase();
+}
+
+// The whole command from Add a computer, or null.
+export function pairingCommand(value) {
+    const match = /^drover-connector\s+(\S+)\s+([A-Z0-9-]+)$/iu.exec(value.trim());
+    return match && { address: match[1], code: match[2] };
+}
+
+// The site access this browser needs to reach its server, and on some browsers to work on shared pages.
+export function permissionOrigins(origin, everyPage) {
+    const { protocol, hostname } = new URL(origin);
+    return everyPage ? ["https://*/*", "http://*/*"] : [`${protocol}//${hostname}/*`];
+}
+
+function isTerminal(status) {
+    return status === 404 || status === 409 || status === 410;
+}
+
+function isRetryable(status) {
+    return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
 export function checkOrigin(value) {

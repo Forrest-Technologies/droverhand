@@ -4,8 +4,20 @@ export function supportsDebugger() {
         && typeof globalThis.chrome?.debugger?.sendCommand === "function";
 }
 
-async function inject(tabId, func, args, world = "ISOLATED") {
-    const [frame] = await chrome.scripting.executeScript({ target: { tabId }, world, func, args });
+export const NotRespondingMessage = "The browser did not respond. Check for a dialog or sleeping tab and read the page before retrying.";
+// How long a person has for a private entry. The server waits for this call a little longer.
+export const HandoffTimeoutMs = 5 * 60 * 1_000;
+// A page that never answers must not hold up every action after it.
+const AnswerMs = 15_000;
+const ReleaseMs = 1_000;
+
+async function inject(tabId, func, args, world = "ISOLATED", limit = AnswerMs) {
+    let timer;
+    const late = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(NotRespondingMessage)), limit);
+    });
+    const [frame] = await Promise.race([chrome.scripting.executeScript({ target: { tabId }, world, func, args }), late])
+        .finally(() => clearTimeout(timer));
     if (!frame || frame.frameId !== 0 || !frame.result || frame.result.error) {
         const error = new Error(frame?.result?.error || "This browser could not access the shared page. Check site access.");
         error.unasked = frame?.result?.unasked === true;
@@ -64,7 +76,7 @@ export async function mobileAction(tab, request, owner, signal) {
     const { action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset, marks, seconds } = request;
     const input = Object.fromEntries(Object.entries({
         action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset, marks, seconds,
-        does: stepWords(request), server: owner.origin,
+        does: stepWords(request), server: owner.origin, handoffMs: HandoffTimeoutMs,
     }).filter(([, value]) => value !== undefined));
     if (["watch", "read", "console"].includes(action)) {
         const messages = await inject(tab.id, pageConsole, [origin, action], "MAIN").catch(error => {
@@ -84,6 +96,9 @@ export async function mobileAction(tab, request, owner, signal) {
     const stop = () => void releaseMobile(tab.id);
     signal?.addEventListener("abort", stop, { once: true });
     const privateEntry = action === "handoff";
+    const limit = privateEntry ? HandoffTimeoutMs + AnswerMs : AnswerMs;
+    // The page may run this only once it wakes up. By then the bot has gone on without it.
+    const work = () => inject(tab.id, webPage, [origin, owner.bot, { ...input, until: Date.now() + limit }], "ISOLATED", limit);
     let closedBefore = true;
     try {
         if (privateEntry) {
@@ -91,13 +106,13 @@ export async function mobileAction(tab, request, owner, signal) {
         }
         if (action === "show") await inject(tab.id, markLayer, []);
         signal?.throwIfAborted();
-        let result = await inject(tab.id, webPage, [origin, owner.bot, input]);
+        let result = await work();
         if (action === "read" && !find && !offset) {
             for (const delay of [150, 300, 450]) {
                 if (result.text || result.elements?.length) break;
                 await new Promise(resolve => setTimeout(resolve, delay));
                 signal?.throwIfAborted();
-                result = await inject(tab.id, webPage, [origin, owner.bot, input]);
+                result = await work();
             }
             if (!result.text && !result.elements?.length) {
                 throw new Error("No readable page content appeared yet. Wait for this tab to load and read it again.");
@@ -123,8 +138,8 @@ export async function mobileAction(tab, request, owner, signal) {
 
 export async function releaseMobile(tabId) {
     await Promise.allSettled([
-        inject(tabId, webPage, ["", "", { action: "stop" }]),
-        inject(tabId, pageConsole, ["", "stop"], "MAIN"),
+        inject(tabId, webPage, ["", "", { action: "stop" }], "ISOLATED", ReleaseMs),
+        inject(tabId, pageConsole, ["", "stop"], "MAIN", ReleaseMs),
     ]);
 }
 
@@ -182,6 +197,8 @@ async function webPage(origin, bot, input) {
         return { done: true };
     }
     if (location.origin !== origin) return fail("The page changed. Read it again.");
+    const tooLate = () => Date.now() >= input.until;
+    if (tooLate()) return fail("The page answered too late, so nothing was done. Read it again.");
     if (!state || !state.host.isConnected) {
         state?.remove();
         const host = document.createElement("div");
@@ -261,7 +278,7 @@ async function webPage(origin, bot, input) {
                 words.style.top = `${Math.max(8, Math.min(top + 20, innerHeight - words.offsetHeight - 8))}px`;
                 wordsTimer = setTimeout(() => { words.style.display = "none"; }, 1_000);
             },
-            handoff() {
+            handoff(limit) {
                 marks?.clear();
                 words.style.display = "none";
                 button.textContent = "Stop";
@@ -277,7 +294,7 @@ async function webPage(origin, bot, input) {
                             status.textContent = `${bot} controls this tab`;
                             resolve(false);
                         }
-                    }, 5 * 60 * 1_000);
+                    }, limit);
                 });
             },
             remove() {
@@ -293,11 +310,14 @@ async function webPage(origin, bot, input) {
         };
     }
 
+    const isField = node => node?.matches("input, textarea, select, [contenteditable],"
+        + "[role=textbox], [role=searchbox], [role=combobox], [role=spinbutton]");
+    // Only a field is judged by its name. A heading or a whole page can be called "auth" and hold nothing secret.
     const sensitive = node => node?.matches('input[type="password"], input[type="file"], input[type="hidden"], [autocomplete^="cc-"],'
         + '[autocomplete*="password"], [autocomplete="one-time-code"]')
         || /(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/iu.test(node?.getAttribute("autocomplete") ?? "")
         || node instanceof Element && (getComputedStyle(node).webkitTextSecurity || "none") !== "none"
-        || /\bauth(?:entication|orization)?\b|credential|one.?time|otp|passcode|password|secret|token|api.?key|verification.?code|credit.?card|card.?number|security.?code|\bcvv\b/iu
+        || isField(node) && /\bauth(?:entication|orization)?\b|credential|one.?time|otp|passcode|password|secret|token|api.?key|verification.?code|credit.?card|card.?number|security.?code|\bcvv\b/iu
             .test([node?.id, node?.name, node?.getAttribute("aria-label"), node?.placeholder,
                 node?.labels?.[0]?.innerText].join(" "));
     const childrenOf = node => {
@@ -443,7 +463,7 @@ async function webPage(origin, bot, input) {
         const box = field.getBoundingClientRect();
         state.cursor.style.display = "block";
         state.cursor.style.transform = `translate(${box.left + box.width / 2 - 2}px,${box.top + box.height / 2 - 2}px)`;
-        const continued = await state.handoff();
+        const continued = await state.handoff(input.handoffMs);
         return continued ? { done: true, userEntered: true } : fail("Sensitive input handoff was stopped.");
     }
 
@@ -520,7 +540,7 @@ async function webPage(origin, bot, input) {
     }
     // What scrolling to the target changed is not an answer to the action.
     globalThis.__droverWatch?.reset();
-    const live = () => state.host.isConnected && target.isConnected && location.origin === origin && !sensitive(target)
+    const live = () => !tooLate() && state.host.isConnected && target.isConnected && location.origin === origin && !sensitive(target)
         && !target.disabled && !target.readOnly;
     if (!live()) return fail("Browser access stopped or the page changed.");
     const checkLink = () => {
@@ -575,7 +595,11 @@ async function webPage(origin, bot, input) {
             const surface = scroller ?? window;
             const before = horizontal ? surface.scrollX ?? surface.scrollLeft : surface.scrollY ?? surface.scrollTop;
             surface.scrollBy({ left: horizontal ? delta : 0, top: horizontal ? 0 : delta, behavior: "auto" });
-            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            // A hidden page never draws a frame.
+            await new Promise(resolve => {
+                requestAnimationFrame(() => requestAnimationFrame(resolve));
+                setTimeout(resolve, 50);
+            });
             const after = horizontal ? surface.scrollX ?? surface.scrollLeft : surface.scrollY ?? surface.scrollTop;
             return { done: true, scrolled: Math.round(after - before) };
         }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { ConnectorClient, ConnectorError, checkOrigin, pairingCode } from "../../src/Drover.Chromium/connector-client.js";
+import { ConnectorClient, ConnectorError, checkOrigin, pairingCode, pairingCommand } from "../../src/Drover.Chromium/connector-client.js";
 import {
     approvalKey,
     approve,
@@ -26,6 +26,13 @@ test("a pasted pairing command cannot send a code to a different server", () => 
     assert.equal(pairingCode(origin, " drover-connector https://drover.example/ ABCD-2345-6789 "), "ABCD-2345-6789");
     assert.throws(() => pairingCode(origin, "drover-connector https://other.example ABCD-2345-6789"), ConnectorError);
     assert.throws(() => pairingCode(origin, "drover-connector https://drover.example A B C"), ConnectorError);
+});
+
+test("a pasted pairing command names its server, and a code alone names none", () => {
+    assert.deepEqual(pairingCommand(" drover-connector https://drover.example ABCD-2345-6789 "),
+        { address: "https://drover.example", code: "ABCD-2345-6789" });
+    assert.equal(pairingCommand("ABCD-2345-6789"), null);
+    assert.equal(pairingCommand("drover-connector https://drover.example"), null);
 });
 
 test("pairing keeps the rotating credential and sends no cookies", async () => {
@@ -334,7 +341,7 @@ test("heartbeat, result and disconnect match the server wire contract", async ()
     });
     await client.load();
     const job = { id: "job-1", claimId: "claim-1" };
-    assert.equal(await client.heartbeat(job), true);
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "continue" });
     assert.equal(await client.result(job, { tree: "ok" }, false, "cG5n"), true);
     await client.disconnect();
     assert.deepEqual(calls[1].body, { claimId: "claim-1" });
@@ -351,7 +358,7 @@ test("result and heartbeat outcomes distinguish delivery from terminal cancellat
         json({ cancel: false }),
         json({ cancel: true }),
         new Response(null, { status: 410 }),
-        new Response(null, { status: 503 }),
+        ...[404, 503, 429, 400].map(status => new Response(null, { status })),
         json({ cancel: false }),
     ];
     const results = [
@@ -377,8 +384,11 @@ test("result and heartbeat outcomes distinguish delivery from terminal cancellat
     assert.deepEqual(await client.heartbeatOutcome(job), { state: "continue" });
     assert.deepEqual(await client.heartbeatOutcome(job), { state: "cancelled" });
     assert.deepEqual(await client.heartbeatOutcome(job), { state: "terminal", status: 410 });
-    assert.deepEqual(await client.heartbeatOutcome(job), { state: "failed", status: 503 });
-    assert.equal(await client.heartbeat(job), true);
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "terminal", status: 404 });
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "retryable", status: 503 });
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "retryable", status: 429 });
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "failed", status: 400 });
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "continue" });
 
     assert.deepEqual(await client.resultOutcome(job, { ok: true }), { state: "delivered", status: 204 });
     assert.deepEqual(await client.resultOutcome(job, { ok: true }), { state: "terminal", status: 410 });

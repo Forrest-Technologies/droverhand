@@ -1,20 +1,27 @@
-import { ConnectorClient, ConnectorError } from "./connector-client.js";
+import { ConnectorClient, ConnectorError, permissionOrigins } from "./connector-client.js";
 import { approve, decisionMatches, defaultSettings, mayRun, normalizeSettings, validBrowserJob, waitForDecision } from "./consent.js";
-import { doneBeforeStop, execute, forgetAll, frame, release, share, setStopHandler } from "./control.js";
+import { doneBeforeStop, execute, forgetAll, frame, recover, release, share, setStopHandler } from "./control.js";
 import { supportsDebugger } from "./mobile.js";
 import { extensionStorage } from "./storage.js";
 
 const POLL_ALARM = "drover-browser-poll";
 const HEARTBEAT_MS = 15_000;
+const HEARTBEAT_ANSWER_MS = 10_000;
+// How long the server keeps a job for this browser after it last heard of it.
+const LEASE_MS = 45_000;
 // A claim holds a job for 45 seconds. Within these bounds it was given a moment ago, by clocks that nearly agree.
 const FRESH_CLAIM_MS = [30_000, 50_000];
 const RETRY_MS = 5_000;
 const MAX_ATTEMPTED_JOBS = 64;
+// No server hands out a job this old again.
+const ATTEMPT_KEPT_MS = 24 * 60 * 60 * 1_000;
 const RESULT_ATTEMPTS = 2;
 const RESULT_RETRY_MS = 200;
 const WITHDRAW_GRACE_MS = 2_000;
 // Time for a waiting job to arrive first, and for the pointer to land.
 const FRAME_DELAY_MS = 150;
+const NOTIFICATION = "drover-browser-";
+const NO_ACCESS = "This browser no longer has access to your DroverHand server. Choose Allow access to reconnect.";
 const POPUP_URL = chrome.runtime.getURL("popup.html");
 const client = new ConnectorClient({ storage: extensionStorage });
 
@@ -32,6 +39,9 @@ let resuming = false;
 let stateReporting = Promise.resolve();
 let failedPolls = 0;
 let nextWakeDelay = null;
+let needsAccess = false;
+// What happened to a request while nobody looked. Kept until a person has seen it or another request comes.
+let notice = null;
 
 chrome.runtime.onInstalled.addListener(() => void ensureInitialized().then(wake));
 chrome.runtime.onStartup.addListener(() => void ensureInitialized().then(wake));
@@ -41,10 +51,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     }
 });
 chrome.notifications?.onClicked?.addListener((notificationId) => {
-    if (notificationId === active?.notificationId && typeof chrome.action?.openPopup === "function") {
-        void chrome.action.openPopup().catch(() => undefined);
-    }
+    if (notificationId.startsWith(NOTIFICATION)) void showPopup();
 });
+chrome.permissions?.onAdded?.addListener(() => void ensureInitialized().then(checkAccess).then(() => requestWake(0)));
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "stop-browser-control" && sender.id === chrome.runtime.id && Number.isInteger(sender.tab?.id)) {
         void ensureInitialized()
@@ -75,8 +84,21 @@ function ensureInitialized() {
     return initialization;
 }
 
+// The browser opens no popup while its window is minimized, and older ones open none at all.
+async function showPopup() {
+    try {
+        const { id } = await chrome.windows.getLastFocused();
+        await chrome.windows.update(id, { focused: true });
+        await chrome.action.openPopup();
+    } catch {
+        await chrome.runtime.openOptionsPage();
+    }
+}
+
 async function initialize() {
     await extensionStorage.protect();
+    if (compatible()) await recover().catch(() => undefined);
+    await stampAttempts();
     settings = normalizeSettings(await extensionStorage.loadSettings());
     await client.load();
     if (!client.paired) {
@@ -127,6 +149,10 @@ async function wake() {
 async function pollOnce() {
     pollController = new AbortController();
     try {
+        if (!await checkAccess()) {
+            status = NO_ACCESS;
+            return;
+        }
         await reportState(true);
         if (settings.paused || settings.blocked || pollController.signal.aborted) {
             return;
@@ -161,6 +187,13 @@ async function pollOnce() {
     }
 }
 
+// A person can take this browser's access to its server away in the browser's own settings. Only they can give it back.
+async function checkAccess() {
+    const origins = client.paired ? permissionOrigins(client.credential.origin) : [];
+    needsAccess = client.paired && await chrome.permissions?.contains({ origins }) === false;
+    return !needsAccess;
+}
+
 async function handleJob(job) {
     if (!validBrowserJob(job)) {
         await refuse(job, "This browser accepts browser jobs only from an attended, private conversation.");
@@ -176,6 +209,7 @@ async function handleJob(job) {
         stopReason: null,
         failure: null,
         terminal: false,
+        renewed: Date.now(),
         decision: null,
         notificationId: null,
     };
@@ -184,16 +218,14 @@ async function handleJob(job) {
     let executed = false;
     let settled = null;
     let shown = null;
+    let asked = false;
     try {
         heartbeat = keepAlive(job, controller);
         let current = freshClaim(job);
         if (!mayRun(settings, job.request)) {
             // A request the server has taken back is not put to the person.
-            if (!await client.heartbeat(job, controller.signal)) {
-                controller.abort();
-                await release();
-                return;
-            }
+            if (!await keepClaim(job, controller)) return;
+            asked = true;
             const allowed = await ask(job.request);
             if (!allowed) {
                 await refuse(job, "The person did not allow this browser request.");
@@ -204,10 +236,13 @@ async function handleJob(job) {
             current = false;
         }
 
-        if (settings.paused || settings.blocked || !mayRun(settings, job.request)
-            || !current && !await client.heartbeat(job, controller.signal)) {
+        if (settings.paused || settings.blocked || !mayRun(settings, job.request)) {
             controller.abort();
             await release();
+            return;
+        }
+        if (!current && !await keepClaim(job, controller)) {
+            if (asked) noteExpired(job.request);
             return;
         }
         if (settings.paused || settings.blocked || !mayRun(settings, job.request)) {
@@ -338,16 +373,24 @@ function pause(milliseconds) {
 }
 
 async function markAttempted(job) {
-    const jobs = await extensionStorage.loadAttemptedJobs();
+    const now = Date.now();
+    const jobs = (await extensionStorage.loadAttemptedJobs()).filter(item => !(now - item?.at > ATTEMPT_KEPT_MS));
     if (jobs.some(item => item?.id === job.id)) {
         return false;
     }
     // Never evict an ambiguous attempt. A restarted worker or lost reply could otherwise replay input.
     if (jobs.length >= MAX_ATTEMPTED_JOBS) {
-        throw new Error("Too many interrupted jobs. Disconnect and pair this browser again.");
+        throw new Error("Too many interrupted jobs. Try again tomorrow, or disconnect and pair this browser again.");
     }
-    await extensionStorage.saveAttemptedJobs([...jobs, { id: job.id }]);
+    await extensionStorage.saveAttemptedJobs([...jobs, { id: job.id, at: now }]);
     return true;
+}
+
+// Earlier versions kept no time.
+async function stampAttempts() {
+    const jobs = await extensionStorage.loadAttemptedJobs();
+    if (jobs.every(item => item?.at)) return;
+    await extensionStorage.saveAttemptedJobs(jobs.map(item => ({ at: Date.now(), ...item })));
 }
 
 async function finishAttempt(job) {
@@ -365,7 +408,8 @@ async function finishAttempt(job) {
 
 async function ask(request) {
     status = `${botName(request)} requests browser access`;
-    active.notificationId = `drover-browser-${active.job.id}`;
+    notice = null;
+    active.notificationId = `${NOTIFICATION}${active.job.id}`;
     const decision = { ...deferred(), nonce: crypto.randomUUID(), jobId: active.job.id };
     active.decision = decision;
     await updateAction();
@@ -377,29 +421,63 @@ async function ask(request) {
         priority: 2,
         requireInteraction: true,
     }).catch(() => undefined);
-    return waitForDecision(decision, active.controller.signal);
+    try {
+        return await waitForDecision(decision, active.controller.signal);
+    } catch (error) {
+        // Without a reason the server took the request back, or it was lost with the connection.
+        if (!active.stopReason) noteExpired(request);
+        throw error;
+    }
+}
+
+function noteExpired(request) {
+    notice = `The request from ${botName(request)} expired. Ask the bot to try again.`;
+}
+
+// Tells the server that this browser still has the job. False when the job is over, and then nothing of it goes on.
+async function keepClaim(job, controller) {
+    if (await renewClaim(job, controller.signal)) return true;
+    controller.abort();
+    await release();
+    return false;
+}
+
+// An answer that got lost is asked for again as long as the server still keeps the job for this browser.
+async function renewClaim(job, signal) {
+    const current = active;
+    for (;;) {
+        const asked = Date.now();
+        let failure;
+        try {
+            const outcome = await client.heartbeatOutcome(
+                job, AbortSignal.any([signal, AbortSignal.timeout(HEARTBEAT_ANSWER_MS)]));
+            if (outcome.state === "continue") {
+                current.renewed = asked;
+                return true;
+            }
+            if (outcome.state === "cancelled" || outcome.state === "terminal") {
+                current.terminal = true;
+                return false;
+            }
+            failure = new ConnectorError(`The server refused this browser job heartbeat (${outcome.status}).`, "network");
+            failure.final = outcome.state === "failed";
+        } catch (error) {
+            if (signal.aborted || error instanceof ConnectorError && error.code !== "network") throw error;
+            failure = error;
+        }
+        if (failure.final || Date.now() + RETRY_MS >= current.renewed + LEASE_MS) {
+            current.failure = failure;
+            return false;
+        }
+        await delay(RETRY_MS, signal);
+    }
 }
 
 async function keepAlive(job, controller) {
     try {
-        while (!controller.signal.aborted) {
+        do {
             await delay(HEARTBEAT_MS, controller.signal);
-            const outcome = await client.heartbeatOutcome(job, controller.signal);
-            if (outcome.state === "continue") {
-                continue;
-            }
-            if (active?.job.id === job.id) {
-                if (outcome.state === "cancelled" || outcome.state === "terminal") {
-                    active.terminal = true;
-                } else {
-                    active.failure = new ConnectorError(
-                        `The server refused this browser job heartbeat (${outcome.status}).`, "network");
-                }
-            }
-            controller.abort();
-            await release();
-            return;
-        }
+        } while (await keepClaim(job, controller));
     } catch (error) {
         if (error?.name !== "AbortError") {
             if (active?.job.id === job.id) {
@@ -472,6 +550,7 @@ async function resumeAccess() {
     await stopped;
     checkStop();
     if (!client.paired) throw new Error("Pair this browser again to resume access.");
+    if (!await checkAccess()) throw new Error(NO_ACCESS);
     // An offline pause has to withdraw old jobs before this browser can start polling again.
     await reportState(false);
     checkStop();
@@ -496,7 +575,12 @@ async function handlePopup(message) {
         throw new Error("The popup message was invalid.");
     }
     if (message.type === "state") {
-        return { ok: true, state: publicState() };
+        const state = publicState();
+        if (notice) {
+            notice = null;
+            await updateAction();
+        }
+        return { ok: true, state };
     }
     if (message.type === "pair") {
         if (!compatible()) {
@@ -595,6 +679,8 @@ function publicState() {
         paused: settings.paused,
         resuming,
         blocked: settings.blocked,
+        needsAccess: client.paired && needsAccess,
+        notice,
         status,
         pending: active?.decision ? {
             bot: botName(active.job.request),
@@ -611,9 +697,12 @@ async function updateAction() {
         return;
     }
     const waiting = Boolean(active?.decision);
-    await chrome.action.setBadgeText?.({ text: waiting ? "1" : active ? "ON" : settings.blocked ? "×" : settings.paused ? "Ⅱ" : "" });
-    await chrome.action.setBadgeBackgroundColor?.({ color: waiting ? "#F5B84B" : active ? "#43B581" : "#936DFF" });
-    await chrome.action.setTitle?.({ title: `DroverHand Browser — ${status}` });
+    const unseen = notice || client.paired && needsAccess;
+    await chrome.action.setBadgeText?.({
+        text: waiting ? "1" : active ? "ON" : settings.blocked ? "×" : settings.paused ? "Ⅱ" : unseen ? "!" : "",
+    });
+    await chrome.action.setBadgeBackgroundColor?.({ color: waiting || unseen ? "#F5B84B" : active ? "#43B581" : "#936DFF" });
+    await chrome.action.setTitle?.({ title: `DroverHand Browser: ${notice ?? status}` });
 }
 
 function botName(request) {

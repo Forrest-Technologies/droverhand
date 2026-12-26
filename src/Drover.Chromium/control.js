@@ -1,5 +1,6 @@
 import {
-    markLayer, mobileAction, mobileCall, releaseMobile, requestedMarks, stepWords, supportsDebugger,
+    HandoffTimeoutMs, NotRespondingMessage, markLayer, mobileAction, mobileCall, releaseMobile, requestedMarks, stepWords,
+    supportsDebugger,
 } from "./mobile.js";
 
 const ProtocolVersion = "1.3";
@@ -8,10 +9,8 @@ const SharedStateKey = "drover.chromium.shared.v1";
 const PrivateStateKey = "drover.chromium.private.v1";
 const MaxText = 8_000;
 const MaxNodes = 100;
-const HandoffTimeoutMs = 5 * 60 * 1_000;
 const CommandDeadlineMs = 8_000;
 const DrawProbeDeadlineMs = 3_000;
-const NotRespondingMessage = "The browser did not respond. Check for a dialog or sleeping tab and read the page before retrying.";
 const NotDrawnMessage = "The page is not being drawn: the device screen is off or the browser window is hidden. "
     + "No input was sent. Screenshots, clicks, typing, and scrolling need a drawn page; read, console, and network still work. "
     + "Ask the person to wake the device or show the browser, then try again.";
@@ -61,7 +60,8 @@ const AllowedKeys = new Map([
     ["backspace", { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }],
     ["tab", { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 }],
     ["enter", { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }],
-    ["escape", { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }],
+    // No keyboard has Escape on its number pad. That tells the bot's from the person's, which stops access.
+    ["escape", { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, isKeypad: true }],
     ["space", { key: " ", code: "Space", windowsVirtualKeyCode: 32 }],
     ["page_up", { key: "PageUp", code: "PageUp", windowsVirtualKeyCode: 33 }],
     ["page_down", { key: "PageDown", code: "PageDown", windowsVirtualKeyCode: 34 }],
@@ -616,8 +616,9 @@ async function prepare(tabId, bot, stopToken) {
         grantUniveralAccess: false,
     });
     controlContexts.set(tabId, isolated.executionContextId);
+    // The world is the one of the session before. What was left there has a Stop that nobody listens to.
     await command(tabId, "Runtime.evaluate", {
-        expression: overlaySource(bot, stopToken),
+        expression: `globalThis.__droverRemove?.(); ${overlaySource(bot, stopToken)}`,
         contextId: isolated.executionContextId,
         returnByValue: true,
     });
@@ -684,7 +685,7 @@ function overlaySource(bot, stopToken) {
         const continueButton = document.createElement("button"); continueButton.type = "button"; continueButton.textContent = "Continue"; continueButton.className = "c"; continueButton.setAttribute("aria-label", "Continue browser control after sensitive input");
         const live = document.createElement("div"); live.className = "live"; live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite");
         let finishHandoff, handoffTimer, restTimer, announceTimer, captureTimer, frameTimer, captureUntil=0;
-        const stopControl = event => { if (event.isTrusted && (event.type === "click" || event.key === "Escape")) { event.preventDefault(); event.stopImmediatePropagation(); console.debug(${JSON.stringify(stopToken)}); } };
+        const stopControl = event => { if (event.isTrusted && (event.type === "click" || event.key === "Escape" && event.location !== KeyboardEvent.DOM_KEY_LOCATION_NUMPAD)) { event.preventDefault(); event.stopImmediatePropagation(); console.debug(${JSON.stringify(stopToken)}); } };
         const containControl = event => { if (event.type === "mousedown") event.preventDefault(); event.stopPropagation(); };
         for (const type of ["pointerdown","mousedown","touchstart","click","dblclick","auxclick","contextmenu"]) status.addEventListener(type, containControl);
         stop.addEventListener("click", stopControl);
@@ -769,9 +770,25 @@ async function tabFor(request, owner) {
     } else if (!current || current.key !== owner.key) {
         throw new Error("That tab is not controlled by this bot in this conversation. Share it from the add-on first.");
     }
-    await ensureAccess(tab.id, owner);
+    tab = await ensureAccess(tab.id, owner);
     await attach(tab.id, owner.bot);
+    await pageArrived(tab);
     return await ensureAccess(tab.id, owner);
+}
+
+// An action can come right after the one that opened a page. Waits a moment until the tab has that page, with the
+// add-on's own world in it. A new page is reported several times over, so while one loads the reports must have stopped.
+async function pageArrived(tab) {
+    if (!supportsDebugger()) return;
+    const until = Date.now() + NewPageStartMs;
+    let before = tab.pendingUrl || tab.status === "loading" ? undefined : generations.get(tab.id) ?? 0;
+    for (;;) {
+        const generation = generations.get(tab.id) ?? 0;
+        if (!tab.pendingUrl && controlContexts.has(tab.id) && generation === before || Date.now() >= until) return;
+        before = generation;
+        await waitMilliseconds(PagePollMs, activeSignal);
+        tab = await chromeApi().tabs.get(tab.id);
+    }
 }
 
 async function validateGroup(tab, owner) {
@@ -988,28 +1005,34 @@ function customControls() {
     return found;
 }
 
+// What the add-on itself put on the page.
+async function overlayNodes(tabId, contextId, objectGroup) {
+    const overlay = new Set();
+    const host = await command(tabId, "Runtime.evaluate", {
+        contextId, objectGroup, expression: "globalThis.__droverHost",
+    });
+    if (host.result?.objectId) {
+        const { node } = await command(tabId, "DOM.describeNode", {
+            objectId: host.result.objectId, depth: -1, pierce: true,
+        });
+        const visit = item => {
+            overlay.add(item.backendNodeId);
+            item.shadowRoots?.forEach(visit);
+            item.children?.forEach(visit);
+        };
+        visit(node);
+    }
+    return overlay;
+}
+
 async function pageControls(tabId) {
     const contextId = controlContexts.get(tabId);
-    const overlay = new Set();
     const controls = new Map();
     if (!contextId) throw new Error("The page is changing. Read this tab again once it loads.");
     // A read that was given up may still be on its way, and lets go of its own objects only.
     const objectGroup = `drover-read-${crypto.randomUUID()}`;
     try {
-        const host = await command(tabId, "Runtime.evaluate", {
-            contextId, objectGroup, expression: "globalThis.__droverHost",
-        });
-        if (host.result?.objectId) {
-            const { node } = await command(tabId, "DOM.describeNode", {
-                objectId: host.result.objectId, depth: -1, pierce: true,
-            });
-            const visit = item => {
-                overlay.add(item.backendNodeId);
-                item.shadowRoots?.forEach(visit);
-                item.children?.forEach(visit);
-            };
-            visit(node);
-        }
+        const overlay = await overlayNodes(tabId, contextId, objectGroup);
         const list = await command(tabId, "Runtime.evaluate", {
             contextId, objectGroup, expression: `(${customControls})()`,
         });
@@ -1491,34 +1514,79 @@ async function takeFrame(tabId, owner, signal) {
     const generation = generations.get(tabId) ?? 0;
     await ensureAccess(tabId, owner);
     await ensureDrawn(tabId);
-    if (await showsSecret(tabId, true)) return null;
+    await evaluateControl(tabId, `(${watchAdded})()`);
+    const nodes = await nodeCount(tabId);
+    const rooted = [];
+    if (await showsSecret(tabId, true, null, rooted)) return null;
     checkAbort(signal);
     const { picture } = await screenshot(tabId, FrameSize, "__droverFrame", signal);
     checkAbort(signal);
-    // A field can have come up while the picture was taken.
-    if (await showsSecret(tabId, true)) return null;
+    // A field can have come up while the picture was taken. A shadow root that came up with it is a new node, or came
+    // in with one. Without either, the document can be asked alone, which spares a large page a second list of its nodes.
+    const added = await evaluateControl(tabId, "globalThis.__droverAdded?.()");
+    const same = added.result?.value === false && nodes !== undefined && nodes === await nodeCount(tabId)
+        && (rooted.length === 0 || await onlyOwn(tabId, rooted));
+    if (same ? await askDocument(tabId, [], true) : await showsSecret(tabId, true)) return null;
     checkAbort(signal);
     await ensureAccess(tabId, owner, generation);
     return picture.length * 3 / 4 <= MaxFrameBytes ? picture : null;
 }
 
+// The add-on's pointer and bar are in a closed shadow root of their own.
+async function onlyOwn(tabId, nodes) {
+    const objectGroup = `drover-own-${crypto.randomUUID()}`;
+    try {
+        const overlay = await overlayNodes(tabId, controlContexts.get(tabId), objectGroup);
+        return nodes.every(node => overlay.has(node));
+    } finally {
+        await command(tabId, "Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+    }
+}
+
+// Runs in the page's isolated world. Tells whether anything was put into the document since.
+function watchAdded() {
+    globalThis.__droverAdded?.();
+    let added = false;
+    const observer = new MutationObserver(() => { added = true; });
+    observer.observe(document, { subtree: true, childList: true });
+    globalThis.__droverAdded = () => {
+        added ||= observer.takeRecords().length > 0;
+        observer.disconnect();
+        delete globalThis.__droverAdded;
+        return added;
+    };
+}
+
+// Counts the nodes in closed shadow roots as well.
+async function nodeCount(tabId) {
+    await command(tabId, "Performance.enable");
+    const { metrics } = await command(tabId, "Performance.getMetrics");
+    return metrics?.find(metric => metric.name === "Nodes")?.value;
+}
+
 // Asks the document itself, because what `read` goes by leaves out all that is behind a dialog. A script cannot look
-// into a closed shadow root, so the browser hands over what is in one.
-async function showsSecret(tabId, evenEmpty = false, areas = null) {
+// into a closed shadow root, so the browser hands over what is in one. `rooted` receives all nodes in such roots.
+async function showsSecret(tabId, evenEmpty = false, areas = null, rooted = []) {
+    if (!controlContexts.get(tabId)) return true;
+    // The snapshot is a flat list. The browser cannot send a deep page as a tree.
+    const { documents: [top], strings } = await command(tabId, "DOMSnapshot.captureSnapshot", { computedStyles: [] });
+    // Names the kind of shadow root that each node is in.
+    const { shadowRootType: kinds, nodeName: names, attributes, backendNodeId: ids } = top.nodes;
+    const found = kinds.index.filter((_, at) => strings[kinds.value[at]] !== "user-agent");
+    for (const node of found) rooted.push(ids[node]);
+    const inside = found.filter(node => HoldsText.has(strings[names[node]].toLowerCase())
+        || attributes[node].some((text, at, all) => at % 2 === 0 && (strings[text] === "contenteditable"
+            || strings[text] === "role" && TextRoles.has(strings[all[at + 1]]))));
+    return await askDocument(tabId, inside.map(node => ids[node]), evenEmpty, areas);
+}
+
+async function askDocument(tabId, inShadow, evenEmpty, areas = null) {
     const contextId = controlContexts.get(tabId);
     if (!contextId) return true;
     const objectGroup = `drover-picture-${crypto.randomUUID()}`;
     try {
-        // The snapshot is a flat list. The browser cannot send a deep page as a tree.
-        const { documents: [top], strings } = await command(tabId, "DOMSnapshot.captureSnapshot", { computedStyles: [] });
-        // Names the kind of shadow root that each node is in.
-        const { shadowRootType: kinds, nodeName: names, attributes, backendNodeId: ids } = top.nodes;
-        const inside = kinds.index.filter((node, at) => strings[kinds.value[at]] !== "user-agent"
-            && (HoldsText.has(strings[names[node]].toLowerCase())
-                || attributes[node].some((text, at, all) => at % 2 === 0 && (strings[text] === "contenteditable"
-                    || strings[text] === "role" && TextRoles.has(strings[all[at + 1]])))));
-        const found = await Promise.all(inside.map(node =>
-            command(tabId, "DOM.resolveNode", { backendNodeId: ids[node], executionContextId: contextId, objectGroup })));
+        const found = await Promise.all(inShadow.map(backendNodeId =>
+            command(tabId, "DOM.resolveNode", { backendNodeId, executionContextId: contextId, objectGroup })));
         const { result } = await command(tabId, "Runtime.callFunctionOn", {
             executionContextId: contextId, functionDeclaration: String(holdsSecret), returnByValue: true,
             arguments: [{ value: SensitiveLabel.source }, { value: SensitiveFill.source }, { value: evenEmpty },
@@ -2332,6 +2400,8 @@ async function screenshot(tabId, options, hide = "__droverCapture", signal) {
     const quality = Number.isInteger(options?.quality) && options.quality >= 1 && options.quality <= 100
         ? options.quality : reduced ? 80 : PictureQuality;
     const outputScale = reduced ? Math.min(1, side / Math.max(cssWidth, cssHeight)) : 1;
+    // The clip is measured without the browser's own zoom, unlike everything else about the page.
+    const zoom = viewport.zoom ?? 1;
     const contextId = controlContexts.get(tabId);
     let captured;
     const restore = async () => {
@@ -2354,10 +2424,10 @@ async function screenshot(tabId, options, hide = "__droverCapture", signal) {
             fromSurface: true,
             captureBeyondViewport: false,
             clip: {
-                x: viewport.pageX ?? 0,
-                y: viewport.pageY ?? 0,
-                width: cssWidth,
-                height: cssHeight,
+                x: (viewport.pageX ?? 0) * zoom,
+                y: (viewport.pageY ?? 0) * zoom,
+                width: cssWidth * zoom,
+                height: cssHeight * zoom,
                 scale: outputScale / devicePixelRatio,
             },
         });
@@ -2560,6 +2630,26 @@ export async function execute(request, caller) {
             activeSignal = undefined;
         }
     }, signal);
+}
+
+// A worker that was stopped leaves its debugger on the tab, with a Stop that nobody listens to. The next worker takes
+// both away. Without this the tab could not be controlled again, and Pause would not let go of it.
+export async function recover() {
+    await load();
+    if (!supportsDebugger()) return;
+    await Promise.all([...owners.keys()].filter(tabId => !attached.has(tabId)).map(async tabId => {
+        await orAbort(removeLeftover(tabId), AbortSignal.timeout(PageReplyMs)).catch(() => {});
+        await chromeApi().debugger.detach(target(tabId)).catch(() => {});
+    }));
+}
+
+async function removeLeftover(tabId) {
+    const send = (method, parameters) => chromeApi().debugger.sendCommand(target(tabId), method, parameters);
+    const { frameTree } = await send("Page.getFrameTree");
+    const { executionContextId: contextId } = await send("Page.createIsolatedWorld", {
+        frameId: frameTree.frame.id, worldName: ControlWorld,
+    });
+    await send("Runtime.evaluate", { contextId, expression: "globalThis.__droverRemove?.()" });
 }
 
 export async function share(tabId, origin) {
