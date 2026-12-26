@@ -27,8 +27,6 @@ from drover.desktop_screen.driver_screen import (
     LONG_READ,
     MENU_TOOL,
     SCROLL_TOOL,
-    TEXTS_HEADER,
-    TREE_HEADER,
     TYPE_TOOL,
     VALUE_TOOL,
     WINDOW_STATE_TOOL,
@@ -56,7 +54,7 @@ from drover.desktop_screen.models import (
     ScreenTarget,
     ScreenTouchPoint,
 )
-from drover.desktop_screen.tree_text import ScreenTreeText
+from drover.desktop_screen.tree_text import TEXTS_HEADER, TREE_HEADER, ScreenTreeText
 
 BOUNDS = {"x": 200.0, "y": 100.0, "width": 800.0, "height": 600.0}
 

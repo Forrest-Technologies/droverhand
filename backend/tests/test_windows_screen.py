@@ -264,6 +264,30 @@ async def test_what_a_cut_read_left_out_is_looked_for_before_a_drop(
         assert await screen.touch(WINDOW, ends, True) is ScreenAct.DONE
 
 
+async def test_keys_and_text_without_an_element_go_to_a_long_window(
+    windows: tuple[Windows, CuaDriverScreen], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, screen = windows
+    rows = [_element(index, "ListItem", f"{index}.txt") for index in range(1, 1_201)]
+    ask = screen._call
+
+    async def call(tool: str, arguments: dict[str, object], limit: float) -> DriverAnswer:
+        if tool != WINDOW_STATE_TOOL:
+            return await ask(tool, arguments, limit)
+        most = arguments.get("max_elements", 250)
+        assert isinstance(most, int)
+        shown = {"snapshot_id": "s1", "elements": rows[:most], "truncated": most < len(rows)}
+        return DriverAnswer(False, shown, (), png_header(800, 600))
+
+    monkeypatch.setattr(screen, "_call", call)
+    assert await screen.field(WINDOW, None) is ScreenField.OPEN
+    await screen.read_tree(WINDOW)
+    assert await screen.field(WINDOW, None) is ScreenField.OPEN
+    # A password field far down in the window still counts.
+    rows.append(_element(1_201, "Edit", "Code", is_password=True))
+    assert await screen.field(WINDOW, None) is ScreenField.MAY_BE_SECURE
+
+
 async def test_a_place_in_a_window_that_was_cut_is_read_as_a_whole(
     windows: tuple[Windows, CuaDriverScreen],
 ) -> None:

@@ -1,6 +1,8 @@
 """Platform composition is checked without opening a real desktop."""
 
+import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -116,6 +118,10 @@ async def test_macos_asks_for_each_missing_permission_and_opens_its_settings(
     await source.request()
     ask_recording.assert_awaited_once()
 
+    # The same goes for a permission that the person took back.
+    recording.return_value, fresh.return_value = True, False
+    assert (await source.check()).readiness is ScreenReadiness.MISSING_PERMISSION
+
     await source.fix(ScreenFix.SCREEN_RECORDING_SETTINGS)
     assert [call.args for call in opened.await_args_list] == [
         ("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",)
@@ -143,3 +149,20 @@ async def test_macos_setup_asks_for_one_permission_and_always_opens_its_settings
         "Privacy_ScreenCapture",
         "Privacy_ScreenCapture",
     ]
+
+
+async def test_the_signature_is_checked_until_it_is_good(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform_host, "_SIGNED", set())
+    codes = [1, 0]
+    started = 0
+
+    async def start(*_command: str, **_pipes: int) -> SimpleNamespace:
+        nonlocal started
+        code = codes[started]
+        started += 1
+        return SimpleNamespace(returncode=code, wait=AsyncMock(return_value=code))
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    assert not await platform_host._signed_runtime()
+    assert await platform_host._signed_runtime() and started == 2
+    assert await platform_host._signed_runtime() and started == 2

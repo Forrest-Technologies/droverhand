@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import replace
@@ -27,6 +28,7 @@ import pytest
 from test_desktop_screen_fakes import FakeStopKey, png_header
 
 from drover.desktop_overlay.place import Box
+from drover.desktop_screen import driver_screen
 from drover.desktop_screen.checks import ScreenFacts
 from drover.desktop_screen.driver_pin import DriverPin
 from drover.desktop_screen.driver_process import (
@@ -47,7 +49,6 @@ from drover.desktop_screen.driver_screen import (
     SCREEN_SIZE_TOOL,
     SCROLL_TOOL,
     STALE_ELEMENT_SENTENCE,
-    TREE_HEADER,
     TYPE_TOOL,
     UNKNOWN_KEY_SENTENCE,
     WINDOW_STATE_TOOL,
@@ -97,6 +98,7 @@ from drover.desktop_screen.sentences import (
     UNKNOWN_FIELD_SENTENCE,
     UNSURE_TYPING_SENTENCE,
 )
+from drover.desktop_screen.tree_text import TREE_HEADER
 from drover.providers.transport import OutboundBlockedError
 
 WINDOW = "4242.77"
@@ -2142,3 +2144,73 @@ async def test_a_slow_download_ends_only_when_nothing_comes(
         await anext(https_fetch("https://packages.sample.invalid/driver.whl", 1))
     assert limits[0].total is None
     assert limits[0].sock_connect == limits[0].sock_read == 30
+
+
+@pytest.mark.parametrize("quality", [None, 70])
+async def test_a_picture_is_made_once_and_not_on_the_event_loop(
+    tmp_path: Path, quality: int | None
+) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s1"}, png_header(2560, 1280))
+    made: list[tuple[str, int]] = []
+
+    def as_png(picture: bytes, side: int) -> ScreenCapture:
+        del picture
+        made.append(("png", threading.get_ident()))
+        return ScreenCapture(png_header(side, side // 2), side, side // 2)
+
+    def as_jpeg(picture: bytes, side: int, quality: int) -> ScreenCapture:
+        del picture, quality
+        made.append(("jpeg", threading.get_ident()))
+        return ScreenCapture(b"\xff\xd8\xff\xe0", side, side // 2, None, JPEG_MEDIA_TYPE)
+
+    screen = await fake.start(replace(plain_system(), as_png=as_png, as_jpeg=as_jpeg))
+    try:
+        looked = await screen.capture(WINDOW, ScreenPictureAsk(640, quality))
+    finally:
+        await screen.aclose()
+    assert (looked.width, looked.height) == (640, 320)
+    assert [kind for kind, _ in made] == ["png" if quality is None else "jpeg"]
+    assert made[0][1] != threading.get_ident()
+
+
+@pytest.mark.parametrize(
+    ("text", "most", "kept"),
+    [
+        (None, 5, ""),
+        ("plain", 5, "plain"),
+        ("a\x00b\x1bc\x7fd\x85e", 5, "abcde"),
+        ("a\tb\nc\r", 5, "a\tb\nc"),
+        ("\x00" * 9 + "abcdef", 5, "abcde"),
+        ("cafés!", 5, "cafés"),
+        # Characters beyond the first plane count twice, and none is cut in half.
+        ("\U0001f600\U0001f600\U0001f600", 5, "\U0001f600\U0001f600"),
+        ("a\U0001f600\U0001f600b", 5, "a\U0001f600\U0001f600"),
+        ("abcd\U0001f600", 5, "abcd"),
+    ],
+)
+def test_a_text_is_cut_to_a_number_of_units_without_control_characters(
+    text: str | None, most: int, kept: str
+) -> None:
+    assert driver_screen._bounded(text, most) == kept
+
+
+async def test_the_end_of_a_driver_is_told_unless_it_was_asked_for(tmp_path: Path) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.misbehaves(SCROLL_TOOL, "@too-long")
+    told: list[str] = []
+    screen = await fake.start()
+    screen.when_ended(lambda: told.append("ended"))
+    with pytest.raises(DriverFailedError):
+        await screen.scroll(WINDOW, ScreenTarget(), ScreenDirection.UP, 1, False)
+    await _wait_for(lambda: told)
+    # One who asks too late hears it too.
+    screen.when_ended(lambda: told.append("late"))
+    await screen.aclose()
+    assert told == ["ended", "late"]
+
+    closed = await FakeDriver(tmp_path / "closed").start()
+    closed.when_ended(lambda: told.append("closed"))
+    await closed.aclose()
+    await asyncio.sleep(0)
+    assert told == ["ended", "late"]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from test_desktop_screen_fakes import png_header
 
@@ -12,7 +14,7 @@ from drover.desktop_screen.picture_format import (
     media_type,
     picture_size,
 )
-from drover.desktop_screen.tree_text import ScreenTreeText
+from drover.desktop_screen.tree_text import TEXTS_HEADER, TREE_HEADER, ScreenTreeText
 
 
 @pytest.mark.parametrize(
@@ -388,6 +390,22 @@ def test_a_download_run_by_a_shell_is_refused(text: str) -> None:
         "Remove-Item -Recurse -Force C:\\",
         "rm -r -fo $env:USERPROFILE",
         "Get-ChildItem C:\\ -Recurse | Remove-Item -Force",
+        "cmd /c rd /s /q c:",
+        'cmd.exe /c "del /f /s /q \\"',
+        "start cmd /c erase /q c:\\*",
+        "echo hi && del /s /q ~",
+        "del /",
+        "rd c: d:",
+        "ri \\ -Recurse -Force",
+        "sudo -u root ri ~",
+        'powershell -c "& {ri c: -r -fo}"',
+        "gci / | ri -r",
+        "gci c: | % { del $_ }",
+        "gci c:\\ | foreach-object { ri $_.FullName -r }",
+        "echo / | xargs del",
+        "find / -exec rm -rf {} \\;",
+        "find / -exec del {} \\;",
+        "find ~ -type f -execdir erase {} +",
     ],
 )
 def test_deleting_a_root_or_home_folder_is_refused(text: str) -> None:
@@ -420,6 +438,9 @@ def test_a_program_that_starts_itself_without_end_is_refused(text: str) -> None:
         "diskutil eraseDisk JHFS+ Blank /dev/disk2",
         "format c:",
         "FORMAT D: /Q /FS:NTFS",
+        "echo y | format d:",
+        "cmd /c format.com /y e:\\",
+        "sudo format /fs:exfat x:",
         "diskpart",
         "select disk 1\nclean",
         "Format-Volume -DriveLetter D",
@@ -452,10 +473,27 @@ def test_formatting_a_disk_is_refused(text: str) -> None:
         "Dear Sam,\nthe shell script is ready.\n\nThanks",
         "C:\\Users\\sam\\Documents\\report.docx",
         "~/notes/today.md",
+        "Informe del mes / resumen",
+        "Precio: 5 / kg del mercado",
+        "Ventas / mes | del equipo",
+        "Avance del proyecto: ~",
+        "5 Main Rd / unit 3",
+        "Please erase / delete the board",
+        "The date format is a: day, b: month",
+        "please format the D: drive",
     ],
 )
 def test_ordinary_text_that_only_mentions_a_command_is_typed(text: str) -> None:
     assert not ScreenLimits.refuses_text(text)
+
+
+@pytest.mark.parametrize("word", ["a", "lorem ipsum ", "sudo ", "iex ", "curl | x ", "del a / b "])
+def test_a_long_text_is_checked_without_holding_up_the_computer(word: str) -> None:
+    text = word * (20_000 // len(word))
+    started = time.perf_counter()
+    assert not ScreenLimits.refuses_text(text)
+    # It takes about 50 ms. One that tries every start again takes several seconds.
+    assert time.perf_counter() - started < 1
 
 
 def test_tree_text_finds_element_by_line_text_and_detects_ambiguity() -> None:
@@ -477,6 +515,10 @@ def test_tree_text_finds_element_by_line_text_and_detects_ambiguity() -> None:
         ('[3] button "Pay Next"', None),
     ):
         assert ScreenTreeText.read(line).element('button "Next"') == (element, False)
+    for header in (TREE_HEADER, TEXTS_HEADER):
+        # Words for the bot are not in the window, and a queue can wait for the same words there.
+        told = ScreenTreeText.read(f'{header}\n- [3] button "Send"')
+        assert told.shows("send") and not told.shows("element") and not told.shows("name")
     seen = ScreenTreeText.read('window "Inbox (sample)"\n  text "3 unread"')
     assert seen.shows("unread")
     assert not seen.shows("Sent")

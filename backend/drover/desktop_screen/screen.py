@@ -149,6 +149,10 @@ class Screen(Protocol):
         """A picture for the person's conversation, or None when the window asks for a password."""
         ...
 
+    def when_ended(self, tell: Callable[[], None]) -> None:
+        """Tells once when the program that uses the screen ended by itself."""
+        ...
+
     def close(self) -> None: ...
 
     async def aclose(self) -> None: ...
@@ -246,6 +250,9 @@ class ScreenBase:
     async def glance(self, window: str) -> bytes | None:
         del window
         return None
+
+    def when_ended(self, tell: Callable[[], None]) -> None:
+        del tell
 
     def close(self) -> None:
         return None

@@ -4,6 +4,7 @@ ScreenQueueTests in dotnet-final."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -24,7 +25,7 @@ from drover.desktop_screen.constants import (
     REFUSAL_PAUSED,
 )
 from drover.desktop_screen.errors import ConnectorRefusedError, DriverFailedError, TextLeftError
-from drover.desktop_screen.jobs import ScreenJobs, chunks
+from drover.desktop_screen.jobs import PARTLY_TYPED_SENTENCE, ScreenJobs, chunks
 from drover.desktop_screen.limits import ScreenAppLimit, ScreenChoices, ScreenLimits
 from drover.desktop_screen.models import (
     LocalJobOutcome,
@@ -34,12 +35,14 @@ from drover.desktop_screen.models import (
     ScreenCapture,
     ScreenField,
     ScreenNotification,
+    ScreenPictureAsk,
     ScreenWindow,
 )
 from drover.desktop_screen.notifications import shape_notifications
 from drover.desktop_screen.sentences import (
     FAILED_SENTENCE,
     INCOMPLETE_SENTENCE,
+    NO_PICTURE_YET_SENTENCE,
     NO_SCREEN_SENTENCE,
     REFUSED_KEYS_SENTENCE,
     REFUSED_TEXT_SENTENCE,
@@ -49,6 +52,7 @@ from drover.desktop_screen.sentences import (
     UNKNOWN_FIELD_SENTENCE,
     UNKNOWN_KEY_SENTENCE,
 )
+from drover.desktop_screen.tree_text import TREE_HEADER
 
 RUN_A = "a" * 32
 RUN_B = "b" * 32
@@ -1074,7 +1078,7 @@ async def test_typing_chunks_stop_between_chunks_and_secure_fields() -> None:
     screen.calls.clear()
     screen.on_action = secure_after_tab
     stopped_tab = await jobs.do("screen_type", _type("sample-name\tsample-text"), CALLER)
-    assert _note(stopped_tab) == SECURE_FIELD_SENTENCE
+    assert _note(stopped_tab) == f"{PARTLY_TYPED_SENTENCE} {SECURE_FIELD_SENTENCE}"
     assert [call.detail for call in screen.actions if call.name == "type"] == ["sample-name\t"]
     assert screen.releases == 1
     screen.on_action = None
@@ -1892,3 +1896,236 @@ async def test_clipboard_notifications_and_unattended() -> None:
     assert paused.result["done"] is False
     assert paused.result["reason"] == REFUSAL_PAUSED
     assert screen2.clipboard is None
+
+
+BROWSER = "w-browser"
+BROWSER_APP = "com.sample.browser"
+SAVE = "w-save"
+
+
+def _opening(screen: FakeScreen, *, in_front: bool = True) -> None:
+    """The browser shows its window when it is opened."""
+
+    def shows(call: Any) -> None:
+        if call.name == "open":
+            screen.on_screen.append(ScreenWindow(BROWSER, "Browser", None, BROWSER_APP))
+            if in_front:
+                screen.has_focus = BROWSER
+
+    screen.on_action = shows
+
+
+async def _opens_the_browser(jobs: ScreenJobs) -> None:
+    opened = await jobs.do("screen_open", {**_list(), "app": "Browser (sample)"}, CALLER)
+    assert _done(opened)
+
+
+def _jobs_with_browser(screen: FakeScreen) -> ScreenJobs:
+    allowed = _allowed()
+    allowed.add(BROWSER_APP, "Browser")
+    return _jobs(screen, allowed=allowed)
+
+
+async def test_a_bot_goes_on_in_the_app_that_it_opened() -> None:
+    screen = FakeScreen()
+    screen.has_focus = FakeScreen.NOTES
+    jobs = _jobs_with_browser(screen)
+    _opening(screen)
+    await _opens_the_browser(jobs)
+    await _listed(jobs)
+
+    assert _done(await jobs.do("screen_click", _click(BROWSER), CALLER))
+    assert _done(await jobs.do("screen_type", _type("hello", window=BROWSER), CALLER))
+    assert not jobs.paused
+
+    # The person goes away and comes back to that window.
+    screen.has_focus = FakeScreen.NOTES
+    await _listed(jobs)
+    screen.has_focus = BROWSER
+    taken = await jobs.do("screen_click", _click(BROWSER), CALLER)
+    assert (_note(taken), jobs.paused) == (TAKEN_BACK_SENTENCE, True)
+
+
+async def test_an_app_that_was_running_can_come_forward_with_the_window_it_has() -> None:
+    screen = FakeScreen()
+    screen.on_screen.append(ScreenWindow(BROWSER, "Browser", None, BROWSER_APP))
+    screen.has_focus = FakeScreen.NOTES
+    jobs = _jobs_with_browser(screen)
+    await _listed(jobs)
+    await _opens_the_browser(jobs)
+    screen.has_focus = BROWSER
+    assert _done(await jobs.do("screen_click", _click(BROWSER), CALLER))
+
+
+async def test_opening_an_app_does_not_take_its_window_from_the_person() -> None:
+    screen = FakeScreen()
+    screen.on_screen.append(ScreenWindow(BROWSER, "Browser", None, BROWSER_APP))
+    screen.has_focus = BROWSER
+    jobs = _jobs_with_browser(screen)
+    await _listed(jobs)
+    await _opens_the_browser(jobs)
+    taken = await jobs.do("screen_click", _click(BROWSER), CALLER)
+    assert (_note(taken), jobs.paused) == (TAKEN_BACK_SENTENCE, True)
+
+
+async def test_an_opened_app_that_stayed_behind_is_the_persons_when_they_click_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("drover.desktop_screen.jobs.FRONT_SECONDS", 0.0)
+    screen = FakeScreen()
+    screen.has_focus = FakeScreen.NOTES
+    jobs = _jobs_with_browser(screen)
+    _opening(screen, in_front=False)
+    await _opens_the_browser(jobs)
+    await asyncio.sleep(0.02)
+    await _listed(jobs)
+    screen.has_focus = BROWSER
+    taken = await jobs.do("screen_click", _click(BROWSER), CALLER)
+    assert (_note(taken), jobs.paused) == (TAKEN_BACK_SENTENCE, True)
+
+
+async def _in_a_dialog_that_the_bot_opened(screen: FakeScreen) -> ScreenJobs:
+    """The bot has the window of Mail in front, and its click there opened a dialog."""
+    screen.need_foreground.add(FakeScreen.MAIL)
+    jobs = _jobs(screen)
+    jobs.take_over = True
+    await _listed(jobs)
+
+    def opens(call: Any) -> None:
+        if call.name == "click" and call.foreground:
+            screen.on_screen.append(ScreenWindow(SAVE, "Mail", "Save", FakeScreen.MAIL_APP))
+            screen.has_focus = SAVE
+
+    screen.on_action = opens
+    assert _done(await jobs.do("screen_click", _click(), CALLER))
+    screen.on_action = None
+    screen.need_foreground.clear()
+    await _listed(jobs)
+    assert _done(await jobs.do("screen_click", _click(SAVE), CALLER))
+    return jobs
+
+
+async def test_a_bot_goes_on_in_a_dialog_and_in_the_window_that_it_came_from() -> None:
+    screen = FakeScreen()
+    jobs = await _in_a_dialog_that_the_bot_opened(screen)
+    del screen.on_screen[-1]
+    screen.has_focus = FakeScreen.MAIL
+    assert _done(await jobs.do("screen_click", _click(), CALLER))
+    assert not jobs.paused
+
+
+async def test_a_person_who_clicks_the_window_behind_the_dialog_takes_the_screen_back() -> None:
+    screen = FakeScreen()
+    jobs = await _in_a_dialog_that_the_bot_opened(screen)
+    screen.has_focus = FakeScreen.MAIL
+    taken = await jobs.do("screen_click", _click(), CALLER)
+    assert (_note(taken), jobs.paused) == (TAKEN_BACK_SENTENCE, True)
+
+
+async def test_a_dialog_of_another_app_is_not_the_bots() -> None:
+    screen = FakeScreen()
+    jobs = await _in_a_dialog_that_the_bot_opened(screen)
+    screen.has_focus = FakeScreen.NOTES
+    taken = await jobs.do("screen_click", _click(FakeScreen.NOTES), CALLER)
+    assert (_note(taken), jobs.paused) == (TAKEN_BACK_SENTENCE, True)
+
+
+@pytest.mark.parametrize("trouble", ["field", "background", "refused"])
+async def test_a_text_that_stopped_partway_says_that_a_part_of_it_is_in(trouble: str) -> None:
+    screen = FakeScreen()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+
+    def after_the_first(call: Any) -> None:
+        typed = [item for item in screen.actions if item.name == "type"]
+        if trouble == "field":
+            screen.has_keyboard = ScreenField.UNKNOWN
+        elif trouble == "background":
+            screen.need_foreground.update({call.window} if typed else ())
+        elif typed:
+            raise ConnectorRefusedError("Look at the window again, then try once more.")
+
+    screen.on_action = after_the_first
+    stopped = await jobs.do("screen_type", _type("a" * 40), CALLER)
+    assert _note(stopped) == PARTLY_TYPED_SENTENCE
+
+
+async def test_the_time_of_a_queue_starts_when_the_job_comes() -> None:
+    screen, prompt = FakeScreen(), FakePrompt()
+    jobs = _jobs(
+        screen, allowed=AllowedApps(), ask=prompt.ask, answer_wait=5.0, max_queue_time=0.03
+    )
+    await _listed(jobs)
+    steps: list[dict[str, object]] = [{"do": "click", "element": "e12"}]
+    queued = asyncio.create_task(jobs.do("screen_queue", _queue(steps), CALLER))
+    await _wait_until(lambda: prompt.open)
+    await asyncio.sleep(0.05)
+    prompt.answer(ScreenAppAnswer.ALLOW_ONCE)
+    outcome = await queued
+    assert (outcome.result["ran"], outcome.result["stop"]) == (0, "timeout")
+    assert screen.actions == []
+
+
+async def test_a_long_text_in_a_queue_stops_when_the_time_is_up() -> None:
+    screen = FakeScreen()
+    jobs = _jobs(screen, max_queue_time=0.05)
+    await _listed(jobs)
+
+    async def slow(call: Any) -> None:
+        await asyncio.sleep(0.03)
+
+    screen.on_action = slow
+    steps: list[dict[str, object]] = [{"do": "type", "text": "a" * 320}]
+    outcome = await jobs.do("screen_queue", _queue(steps), CALLER)
+    assert (outcome.result["ran"], outcome.result["note"]) == (0, PARTLY_TYPED_SENTENCE)
+    assert 1 <= len(screen.actions) < 10
+
+
+async def test_a_step_that_names_text_lists_the_windows_once() -> None:
+    screen = FakeScreen()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    screen.calls.clear()
+    steps: list[dict[str, object]] = [{"do": "click", "on": "Reply"}]
+    outcome = await jobs.do("screen_queue", {**_queue(steps), "read": False}, CALLER)
+    assert outcome.result == {"ran": 1, "stop": "done"}
+    names = [call.name for call in screen.calls if call.name != "locked"]
+    assert names == ["tree", "windows", "click"]
+
+
+async def test_a_person_in_the_window_is_noticed_before_a_step_that_names_text() -> None:
+    screen = FakeScreen()
+    screen.has_focus = FakeScreen.MAIL
+    jobs = _jobs(screen)
+    for step in ({"on": "Reply"}, {"on": "e"}, {"on": "Not there"}):
+        await _listed(jobs)
+        outcome = await jobs.do("screen_queue", _queue([{"do": "click", **step}]), CALLER)
+        assert (outcome.result["ran"], outcome.result["note"]) == (0, TAKEN_BACK_SENTENCE)
+        assert jobs.paused and not screen.actions
+        jobs.resume()
+
+
+async def test_a_look_that_never_came_leaves_no_picture_to_point_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screen = FakeScreen()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    await jobs.do("screen_look", _look(), CALLER)
+
+    async def fails(window: str | None, ask: ScreenPictureAsk | None = None) -> ScreenCapture:
+        raise DriverFailedError("The screen driver gave no picture.")
+
+    monkeypatch.setattr(screen, "capture", fails)
+    assert (await jobs.do("screen_look", _look(), CALLER)).is_error
+    clicked = await jobs.do("screen_click", _click(x=10, y=10, element=None), CALLER)
+    assert _note(clicked) == NO_PICTURE_YET_SENTENCE
+
+
+async def test_what_a_tree_says_to_the_bot_is_not_found_in_the_window() -> None:
+    screen = FakeScreen()
+    screen.picture = replace(screen.picture, tree=f'{TREE_HEADER}\n- [12] button "Send"')
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    found = await jobs.do("screen_tree", _look(tree_only=True, find="element"), CALLER)
+    assert found.result["tree"] == ""

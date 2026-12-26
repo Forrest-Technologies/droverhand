@@ -43,6 +43,9 @@ if TYPE_CHECKING:
 
 
 ScreenRecordingProbe = Callable[[], Awaitable[bool]]
+# An open setup asks each second. What runs already cannot lose its signature, but a check that did
+# not end in time can pass later.
+_SIGNED: set[Path] = set()
 
 
 def create_host(
@@ -123,13 +126,16 @@ def _source(
 
 
 async def _signed_runtime() -> bool:
+    program = await asyncio.to_thread(Path(sys.executable).resolve)
+    if program in _SIGNED:
+        return True
     try:
         process = await asyncio.create_subprocess_exec(
             "/usr/bin/codesign",
             "--verify",
             "--strict",
             "-R=anchor apple generic",
-            str(await asyncio.to_thread(Path(sys.executable).resolve)),
+            str(program),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
@@ -137,13 +143,16 @@ async def _signed_runtime() -> bool:
     except OSError:
         return False
     try:
-        return await asyncio.wait_for(process.wait(), 5) == 0
+        if await asyncio.wait_for(process.wait(), 5) != 0:
+            return False
     except TimeoutError:
         return False
     finally:
         if process.returncode is None:
             process.kill()
             await process.wait()
+    _SIGNED.add(program)
+    return True
 
 
 async def _open_settings(url: str) -> None:
@@ -243,9 +252,8 @@ async def ask_mac_permission(page: ScreenFix) -> None:
 
 
 async def _records(probes: MacScreenProbes, screen_recording: ScreenRecordingProbe | None) -> bool:
-    if await probes.screen_recording():
-        return True
-    return screen_recording is not None and await screen_recording()
+    """A new process knows also of a permission that the person took back."""
+    return await (screen_recording or probes.screen_recording)()
 
 
 def _mac_build(finding: ScreenFinding) -> ScreenReport:
