@@ -27,4 +27,5 @@ A failure, a wait for a person, and a check that made a file or a page still sho
 ## Consequences
 
 - The bot that reads the answer has the card and the report, not the check's other tool results. It may have to look them up again.
+- Deleting the check's own conversation leaves the report in the main conversation. Its card can no longer be answered.
 - Conversations that earlier checks opened stay where they are.

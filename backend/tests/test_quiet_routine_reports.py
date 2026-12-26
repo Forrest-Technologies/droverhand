@@ -174,6 +174,28 @@ async def test_a_card_is_shown_and_answered_in_the_main_chat(
         assert await database.fetchval("SELECT archived_at FROM threads WHERE id=$1", check)
 
 
+async def test_deleting_the_checks_chat_leaves_its_report_in_the_main_chat(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        main = await _main(world)
+        world.reply[0] = _shows_a_card
+        check, _, _ = await _check(world, await _routine(world))
+        await world.run(main, "Thanks.")
+        messages = f"{world.prefix}/threads/{main}/messages"
+        before = (await world.client.get(messages)).json()
+
+        gone = await world.client.delete(f"{world.prefix}/threads/{check}")
+        assert gone.status_code == 204, gone.text
+        after = (await world.client.get(messages)).json()
+        assert [(m["id"], m["parts"]) for m in after] == [(m["id"], m["parts"]) for m in before]
+        # The run that could take the answer is gone with its chat.
+        card = {"toolCallId": before[0]["parts"][1]["toolCallId"], "choices": [0]}
+        assert (await world.client.post(messages, json={"answer": card})).status_code == 400
+        run = await world.run(main, "And now?")
+        assert (await world.status(run))["status"] == "completed"
+
+
 async def test_a_card_that_could_not_be_shown_is_left_out_of_the_report(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
