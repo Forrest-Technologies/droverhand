@@ -1,4 +1,5 @@
 # Builds, tests and packages the Windows app. Each processor family runs on its own hardware.
+# A pull request checks x64. For a change that may act differently on ARM64, also start this by hand on its branch.
 # A merge to develop also updates the fixed preview release, only when both families passed.
 name: windows-app
 
@@ -47,12 +48,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x64
-            runner: windows-2025-vs2026
-          - arch: arm64
-            runner: windows-11-arm
-    runs-on: ${{ matrix.runner }}
+        # A pull request checks one family. develop, and a run started by hand, check both.
+        arch: ${{ github.event_name == 'pull_request' && fromJSON('["x64"]') || fromJSON('["x64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-2025-vs2026' }}
     timeout-minutes: 60
     permissions:
       contents: read
