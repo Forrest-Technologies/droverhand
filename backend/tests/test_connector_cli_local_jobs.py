@@ -139,6 +139,22 @@ async def test_run_streams_output_and_returns_the_exit_code(tmp_path: Path) -> N
     assert collector.text("stderr").replace("\r\n", "\n") == "oops\n"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell only")
+@pytest.mark.parametrize(
+    "command",
+    ["Write-Output 'café Ω 日本'", "using namespace System\nWrite-Output 'cafe'", "exit 0"],
+)
+async def test_windows_output_keeps_every_language(tmp_path: Path, command: str) -> None:
+    collector = Collector()
+    outcome = await _jobs(tmp_path).do(
+        "run", {"command": command, "folder": None, "timeoutSeconds": 30}, collector
+    )
+    assert cast("dict[str, object]", outcome.result)["exitCode"] == 0
+    assert not collector.text("stderr")
+    said = command.partition("'")[2].removesuffix("'")
+    assert collector.text("stdout").strip() == said
+
+
 async def test_run_never_hands_the_command_a_secret_variable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

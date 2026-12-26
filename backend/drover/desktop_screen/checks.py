@@ -10,11 +10,26 @@ import os
 import platform as platform_module
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import ClassVar
 
 from drover.desktop_screen.allowed_apps import AllowedApps
+from drover.desktop_screen.sentences import (
+    ACCESSIBILITY_MISSING_SENTENCE,
+    ACCESSIBILITY_OFF_SENTENCE,
+    LOCK_NOT_KNOWN_SENTENCE,
+    MAC_SESSION_SENTENCE,
+    MACOS_TOO_OLD_SENTENCE,
+    NO_SCREEN_SUPPORT_SENTENCE,
+    NO_SESSION_SENTENCE,
+    PROTECTED_FOLDER_SENTENCE,
+    SCREEN_LOCKED_SENTENCE,
+    UNSIGNED_BUILD_SENTENCE,
+    WAYLAND_SENTENCE,
+    WINDOWS_SERVICE_SENTENCE,
+    libraries_sentence,
+)
 
 
 class LinuxAccessibility(StrEnum):
@@ -44,6 +59,8 @@ class ScreenCheckKind(StrEnum):
     LINUX_SESSION = "linux_session"
     LINUX_ACCESSIBILITY = "linux_accessibility"
     LINUX_PORTAL = "linux_portal"
+    LINUX_LIBRARIES = "linux_libraries"
+    SCREEN_LOCK = "screen_lock"
 
 
 class ScreenFinding(StrEnum):
@@ -63,6 +80,9 @@ class ScreenFinding(StrEnum):
     ACCESSIBILITY_NOT_RUNNING = "accessibility_not_running"
     ACCESSIBILITY_NOT_INSTALLED = "accessibility_not_installed"
     PORTAL_NOT_RUNNING = "portal_not_running"
+    LIBRARIES_MISSING = "libraries_missing"
+    SCREEN_LOCKED = "screen_locked"
+    LOCK_NOT_KNOWN = "lock_not_known"
 
 
 class ScreenFix(StrEnum):
@@ -228,7 +248,11 @@ NOT_IN_THIS_BUILD = ScreenReport((), offered=False)
 
 
 def _readiness_of(finding: ScreenFinding) -> ScreenReadiness:
-    if finding is ScreenFinding.NO_DESKTOP_SESSION:
+    if finding in (
+        ScreenFinding.NO_DESKTOP_SESSION,
+        ScreenFinding.SCREEN_LOCKED,
+        ScreenFinding.LOCK_NOT_KNOWN,
+    ):
         return ScreenReadiness.NO_DESKTOP_SESSION
     if finding is ScreenFinding.PROTECTED_FOLDER:
         return ScreenReadiness.PROTECTED_FOLDER
@@ -238,6 +262,7 @@ def _readiness_of(finding: ScreenFinding) -> ScreenReadiness:
         ScreenFinding.NO_SESSION,
         ScreenFinding.DESKTOP_NOT_SUPPORTED,
         ScreenFinding.SYSTEM_TOO_OLD,
+        ScreenFinding.LIBRARIES_MISSING,
     ):
         return ScreenReadiness.DESKTOP_NOT_SUPPORTED
     if finding is ScreenFinding.SCREEN_RECORDING_NEEDS_RESTART:
@@ -295,6 +320,18 @@ def screen_platform_report(facts: ScreenFacts) -> ScreenReport:
     return NOT_IN_THIS_BUILD
 
 
+async def platform_report(facts: ScreenFacts, probes: ScreenProbes | None) -> ScreenReport:
+    """The report with the accessibility service, which only an X11 session is asked about."""
+    if (
+        probes is not None
+        and facts.system == "linux"
+        and facts.has_driver
+        and facts.linux.session == LinuxDesktop.X11
+    ):
+        facts = replace(facts, accessibility=await probes.accessibility())
+    return screen_platform_report(facts)
+
+
 def _linux_report(facts: ScreenFacts) -> ScreenReport:
     session = {
         LinuxDesktop.X11: ScreenFinding.PASSED,
@@ -315,6 +352,50 @@ def _linux_report(facts: ScreenFacts) -> ScreenReport:
         }.get(facts.accessibility, ScreenFinding.ACCESSIBILITY_NOT_INSTALLED)
         checks.append(ScreenCheck(ScreenCheckKind.LINUX_ACCESSIBILITY, accessibility))
     return ScreenReport(tuple(checks))
+
+
+def lock_check(locked: bool | None) -> ScreenCheck:
+    """``None`` is a desktop that does not say. No bot may use its screen either."""
+    finding = {
+        True: ScreenFinding.SCREEN_LOCKED,
+        False: ScreenFinding.PASSED,
+        None: ScreenFinding.LOCK_NOT_KNOWN,
+    }[locked]
+    return ScreenCheck(ScreenCheckKind.SCREEN_LOCK, finding)
+
+
+_OBSTACLES = {
+    ScreenFinding.SYSTEM_TOO_OLD: MACOS_TOO_OLD_SENTENCE,
+    ScreenFinding.UNSIGNED_BUILD: UNSIGNED_BUILD_SENTENCE,
+    ScreenFinding.NO_DESKTOP_SESSION: WINDOWS_SERVICE_SENTENCE,
+    ScreenFinding.PROTECTED_FOLDER: PROTECTED_FOLDER_SENTENCE,
+    ScreenFinding.NO_SESSION: NO_SESSION_SENTENCE,
+    ScreenFinding.DESKTOP_NOT_SUPPORTED: WAYLAND_SENTENCE,
+    ScreenFinding.ACCESSIBILITY_NOT_RUNNING: ACCESSIBILITY_OFF_SENTENCE,
+    ScreenFinding.ACCESSIBILITY_NOT_INSTALLED: ACCESSIBILITY_MISSING_SENTENCE,
+    ScreenFinding.SCREEN_LOCKED: SCREEN_LOCKED_SENTENCE,
+    ScreenFinding.LOCK_NOT_KNOWN: LOCK_NOT_KNOWN_SENTENCE,
+}
+
+
+def screen_obstacle(report: ScreenReport) -> str | None:
+    """The first thing that stands in the way of sharing this screen, and what to do about it.
+
+    A missing permission of macOS is not one: the app leads through those.
+    """
+    if not report.offered:
+        return NO_SCREEN_SUPPORT_SENTENCE
+    for check in report.checks:
+        if check.finding is ScreenFinding.LIBRARIES_MISSING:
+            return libraries_sentence(check.detail or "a system library")
+        if (
+            check.kind is ScreenCheckKind.MAC_BUILD
+            and check.finding is ScreenFinding.NO_DESKTOP_SESSION
+        ):
+            return MAC_SESSION_SENTENCE
+        if sentence := _OBSTACLES.get(check.finding):
+            return sentence
+    return None
 
 
 def is_under_windows_apps(folder: str) -> bool:

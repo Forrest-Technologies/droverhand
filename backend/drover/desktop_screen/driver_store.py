@@ -23,6 +23,7 @@ from drover.desktop_screen.driver_pin import DriverArtifact, DriverFile, DriverP
 from drover.desktop_screen.errors import ScreenStartError
 from drover.desktop_screen.sentences import (
     DRIVER_FETCH_FAILED_SENTENCE,
+    DRIVER_NOT_SAVED_SENTENCE,
     DRIVER_START_FAILED_SENTENCE,
     DRIVER_WRONG_FILE_SENTENCE,
 )
@@ -48,7 +49,8 @@ async def https_fetch(url: str, max_bytes: int) -> AsyncIterator[bytes]:
         aiohttp.ClientSession(
             connector=guarded_connector(allow_private_network=False),
             cookie_jar=aiohttp.DummyCookieJar(),
-            timeout=aiohttp.ClientTimeout(total=60),
+            # No limit in all: a slow line needs minutes for it, and Stop ends it at any time.
+            timeout=aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=30),
             auto_decompress=False,
             headers={"User-Agent": "DroverHand-screen-driver"},
         ) as session,
@@ -119,7 +121,12 @@ class DriverStore:
                     "The screen driver's package is not the pinned one, so nothing was taken "
                     "out of it."
                 )
-                raise ScreenStartError(DRIVER_FETCH_FAILED_SENTENCE)
+                # Antivirus software can take the file away as soon as it is whole.
+                raise ScreenStartError(
+                    DRIVER_FETCH_FAILED_SENTENCE
+                    if await asyncio.to_thread(package.exists)
+                    else DRIVER_NOT_SAVED_SENTENCE
+                )
             await asyncio.to_thread(self._take_out, artifact, package)
         finally:
             try:
@@ -200,7 +207,13 @@ class DriverStore:
                             pass
         except ScreenStartError:
             raise
-        except (OSError, zipfile.BadZipFile, KeyError) as error:
+        except OSError as error:
+            # The package is the pinned one, so what fails here is this computer.
+            self._logger.warning(
+                "The screen driver's package could not be taken out (%s).", type(error).__name__
+            )
+            raise ScreenStartError(DRIVER_NOT_SAVED_SENTENCE) from None
+        except (zipfile.BadZipFile, KeyError) as error:
             self._logger.warning(
                 "The screen driver's package could not be read (%s).", type(error).__name__
             )

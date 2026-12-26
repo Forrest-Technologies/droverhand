@@ -27,6 +27,9 @@ export type DesktopSetup = {
     recording: boolean
 }
 
+/** What stands in the way of the screen on Windows and Linux, and what this app can put right. */
+export type DesktopBlock = { reason: string; fix: 'accessibility' | null }
+
 export type DesktopPermission = 'accessibility' | 'recording'
 export type SetupStep = 'pair' | DesktopPermission | 'share' | 'done'
 
@@ -38,6 +41,10 @@ export type DesktopState = {
     screen: DesktopScreenState | null
     /** Null on a system that needs no such setup. */
     setup: DesktopSetup | null
+    /** An older helper sends neither of these. */
+    block?: DesktopBlock | null
+    /** The server cannot be reached while this computer is shared. */
+    offline?: boolean
 }
 
 export type DesktopAnswer = 'deny' | 'once' | 'session'
@@ -109,12 +116,12 @@ export class DesktopSharing {
         return this.command({ do: 'unpair' })
     }
 
-    /** Reads the permissions of this Mac again. */
+    /** Reads again what the screen of this computer needs. */
     check() {
         return this.command({ do: 'check' })
     }
 
-    /** Asks macOS for one permission and opens its page in System Settings. */
+    /** Asks macOS for one permission and opens its page in System Settings, or turns on the accessibility service of Linux. */
     allow(permission: DesktopPermission) {
         return this.command({ do: 'allow', permission })
     }
@@ -205,10 +212,16 @@ export function needsSetup({ setup }: DesktopState): boolean {
     return !!setup && setup.state !== 'checking' && !(setup.accessibility && setup.recording)
 }
 
+/** The screen can be offered as soon as the person chooses it. */
+export function canShareScreen(state: DesktopState): boolean {
+    return !needsSetup(state) && !state.block
+}
+
 /** What the session is doing now, in one sentence. */
 export function desktopActivity(state: DesktopState): string {
     const screen = state.screen
     if (state.phase === 'stopping') return 'Stopping. Bots are losing access to this computer.'
+    if (state.offline) return 'The server cannot be reached. DroverHand keeps trying.'
     if (!screen) return 'Bots can use the folders you shared from this computer.'
     if (screen.problem) return screen.problem
     if (screen.paused) return 'Screen access is paused.'

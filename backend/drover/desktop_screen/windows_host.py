@@ -16,7 +16,14 @@ import threading
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from drover.desktop_screen.checks import ScreenFacts, current_version
+from drover.desktop_screen.checks import (
+    ScreenFacts,
+    ScreenReadiness,
+    ScreenReport,
+    current_version,
+    lock_check,
+    screen_platform_report,
+)
 from drover.desktop_screen.driver_screen import ScreenSystem
 
 _LOGGER = logging.getLogger(__name__)
@@ -492,6 +499,16 @@ def screen_facts(
         has_driver,
         current_version(),
     )
+
+
+def screen_setup(
+    driver_folder: str, has_driver: bool, *, api: Win32Api | None = None
+) -> ScreenReport:
+    """What a person sees before they share the screen. It asks and changes nothing."""
+    report = screen_platform_report(screen_facts(driver_folder, has_driver, api=api))
+    if report.readiness is not ScreenReadiness.READY:
+        return report
+    return ScreenReport((*report.checks, lock_check(is_locked(api=api))))
 
 
 def screen_system(api: Win32Api | None = None) -> ScreenSystem:

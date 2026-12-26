@@ -6,6 +6,7 @@ import asyncio
 import codecs
 import contextlib
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -41,6 +42,13 @@ _WINDOWS_CREATION_FLAGS = (
 )
 _WINDOWS_SUSPENDED = 0x4
 _TASKKILL_SECONDS = 10
+# Windows PowerShell writes in the code page of an old console, and other languages come out as "?".
+# Its own error is hidden, because a computer with a strict policy does not let a script set this.
+_WINDOWS_UTF8: Final = (
+    "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }\n"
+)
+# These words must come first in a script.
+_FIRST_WORDS: Final = re.compile(r"\s*(using|param|\[CmdletBinding)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,7 +104,12 @@ async def run_command(
                 os.environ.get("SystemRoot", r"C:\Windows"),
                 r"System32\WindowsPowerShell\v1.0\powershell.exe",
             ),
-            ["-NoProfile", "-NonInteractive", "-Command", command],
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                command if _FIRST_WORDS.match(command) else _WINDOWS_UTF8 + command,
+            ],
             folder,
             timeout_seconds,
             output,

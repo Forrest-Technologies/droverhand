@@ -7,10 +7,14 @@ class ConnectorRefusedError(Exception):
     """A job or a start the connector refuses, with the sentence to show."""
 
 
+class ServerUnreachableError(ConnectorRefusedError):
+    """The server gave no answer, or said to come back later. The same request can work again."""
+
+
 class ConnectorRemovedError(Exception):
     """The server no longer knows this computer."""
 
-    SENTENCE = "This computer was removed in Drover."
+    SENTENCE = "This computer was removed in DroverHand."
 
     def __init__(self, message: str | None = None) -> None:
         super().__init__(message or self.SENTENCE)

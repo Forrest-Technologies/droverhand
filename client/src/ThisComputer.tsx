@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { failure, type Request } from './client'
 import type { ConnectorPairing } from './connectors'
-import { Choice, ComputerSetup } from './ComputerSetup'
-import { canSetUp, desktopActivity, desktopPlace, needsSetup, setupBlock, type DesktopSharing } from './desktopSharing'
+import { Choice, ComputerSetup, starting } from './ComputerSetup'
+import { canSetUp, canShareScreen, desktopActivity, desktopPlace, needsSetup, setupBlock, type DesktopSharing } from './desktopSharing'
 import { Pending } from './Feedback'
 import { Button, Problem, T, s } from './ui'
-import { layout, useTheme } from './theme'
+import { feedback, layout, useTheme } from './theme'
 
 const styles = StyleSheet.create({
     card: { padding: layout.space, gap: layout.inset, borderRadius: layout.card },
@@ -18,7 +18,7 @@ const styles = StyleSheet.create({
 const waiting = {
     loading: 'Checking this computer…',
     pairing: 'Pairing this computer…',
-    starting: 'Starting. The first screen session downloads a component.',
+    starting,
     stopping: 'Stopping…',
     removing: 'Removing the pairing…',
 } as const
@@ -44,7 +44,9 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     const [problem, setProblem] = useState('')
     const [asking, setAsking] = useState(false)
     const [setting, setSetting] = useState(false)
-    const { phase, person } = state
+    const { phase, person, block } = state
+    const blocked = !!block
+    const canShare = canShareScreen(state)
     const mac = !!state.setup
     const missing = needsSetup(state)
     const resumable = missing && canSetUp(state)
@@ -53,10 +55,15 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
         void desktop.open()
     }, [desktop])
 
-    // A permission can change in System Settings at any time, so each resting state reads them again.
+    // What the screen needs can change outside this app at any time, so each resting state reads it
+    // again. No system tells when the cause is gone, so it is asked for while a reason shows.
     useEffect(() => {
-        if (mac && (phase === 'ready' || phase === 'unpaired')) void desktop.check()
-    }, [desktop, mac, phase])
+        if (phase !== 'ready' && phase !== 'unpaired') return
+        void desktop.check()
+        if (!blocked) return
+        const timer = setInterval(() => void desktop.check(), feedback.recheck)
+        return () => clearInterval(timer)
+    }, [desktop, blocked, phase])
 
     const last = useRef(phase)
     useEffect(() => {
@@ -95,9 +102,12 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     })
     function start() {
         setConfirming(undefined)
-        void desktop.start({ folders, screen: screen && !missing, control })
+        void desktop.start({ folders, screen: screen && canShare, control })
     }
 
+    const fix = block?.fix && (
+        <Button title="Turn on accessibility" press={() => void desktop.allow(block.fix!)} style={{ alignSelf: 'flex-start' }} />
+    )
     const elsewhere = !!person && !!listed && !listed.includes(person.computer)
     let body: React.ReactNode
     if (phase === 'closed' || phase === 'unavailable') {
@@ -112,6 +122,8 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
                 {mac ? <Button title="Set up this Mac" primary press={() => setSetting(true)} style={s.listAction} /> : (
                     <Button title="Pair this computer" primary disabled={asking} press={() => void pair()} style={s.listAction} />
                 )}
+                {block && <T kind="sub">{block.reason}</T>}
+                {fix}
             </>
         )
     } else if (phase === 'sharing') {
@@ -160,13 +172,15 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
                     </View>
                 ) : (
                     <>
-                        <Choice title="Screen" detail="Bots ask in the chat first. Then they can see everything on this screen, and use apps you allow in the background. Apps they open stay open after you stop." value={screen}
+                        <Choice title="Screen" detail={block?.reason ?? 'Bots ask in the chat first. Then they can see everything on this screen, and use apps you allow in the background. Apps they open stay open after you stop.'}
+                            value={screen && !blocked} disabled={blocked}
                             onValueChange={(value) => {
                                 setScreen(value)
                                 if (!value) setControl(false)
                             }} />
+                        {fix}
                         <Choice title="Mouse and keyboard" detail="Bots can also bring apps you allow to the front and take over the mouse and keyboard."
-                            value={control} disabled={!screen} onValueChange={setControl} />
+                            value={control && !blocked} disabled={!screen || blocked} onValueChange={setControl} />
                     </>
                 )}
                 <View style={{ gap: layout.small }}>
@@ -182,7 +196,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
                     <Button title="Add a folder" disabled={asking} press={() => void addFolder()} style={{ alignSelf: 'flex-start' }} />
                 </View>
                 <View style={[s.row, styles.wrap]}>
-                    <Button title="Start sharing" primary={!resumable || !!folders.length} disabled={(!screen || missing) && !folders.length}
+                    <Button title="Start sharing" primary={!resumable || !!folders.length} disabled={!(screen && canShare) && !folders.length}
                         press={() => folders.length ? setConfirming('folders') : start()} />
                     {elsewhere && <Button title="Remove pairing" destructive press={() => setConfirming('removal')} />}
                 </View>

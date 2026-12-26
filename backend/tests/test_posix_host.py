@@ -24,12 +24,13 @@ from typing import Any, cast
 import pytest
 
 from drover.desktop_overlay.place import Box
-from drover.desktop_screen import posix_host
+from drover.desktop_screen import posix_host, sentences
 from drover.desktop_screen.checks import (
     LinuxAccessibility,
     LinuxDesktop,
     ScreenProbes,
     current_version,
+    screen_obstacle,
 )
 from drover.desktop_screen.driver_screen import (
     FieldTexts,
@@ -1949,3 +1950,77 @@ def test_macos_key_calls_exist_and_only_a_plain_esc_counts() -> None:
             child.kill()
     values[posix_host._SOURCE_PROCESS_FIELD] = 1
     assert api._is_stop(1)
+
+
+_X11 = {"XDG_SESSION_TYPE": "x11", "XDG_CURRENT_DESKTOP": "XFCE", "DISPLAY": ":0"}
+_RUNNING = [_bool_body(True), _variant_bool_body(True)]
+
+
+@pytest.mark.parametrize(
+    ("env", "buses", "missing", "sentence"),
+    [
+        (
+            {"XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"},
+            [],
+            (),
+            sentences.WAYLAND_SENTENCE,
+        ),
+        ({}, [], (), sentences.NO_SESSION_SENTENCE),
+        (
+            _X11,
+            [FakeBus([_bool_body(False), _string_array_body("org.example.Other")])],
+            (),
+            sentences.ACCESSIBILITY_MISSING_SENTENCE,
+        ),
+        (
+            _X11,
+            [FakeBus([_bool_body(True), _variant_bool_body(False)])],
+            (),
+            sentences.ACCESSIBILITY_OFF_SENTENCE,
+        ),
+        (
+            _X11,
+            [FakeBus(list(_RUNNING))],
+            ("libXi.so.6", "libxkbcommon.so.0"),
+            sentences.libraries_sentence("libXi.so.6 and libxkbcommon.so.0"),
+        ),
+        (
+            _X11,
+            [FakeBus(list(_RUNNING)), FakeBus([_variant_bool_body(True)])],
+            (),
+            sentences.SCREEN_LOCKED_SENTENCE,
+        ),
+        (
+            _X11,
+            [FakeBus(list(_RUNNING)), OSError("no login service")],
+            (),
+            sentences.LOCK_NOT_KNOWN_SENTENCE,
+        ),
+        (_X11, [FakeBus(list(_RUNNING)), FakeBus([_variant_bool_body(False)])], (), None),
+    ],
+)
+async def test_linux_says_what_stands_in_the_way_before_anyone_shares(
+    env: dict[str, str],
+    buses: list[FakeBus | Exception],
+    missing: tuple[str, ...],
+    sentence: str | None,
+) -> None:
+    opener = FakeOpener(buses)
+    report = await posix_host.linux_screen_setup(
+        "/home/sample/driver", True, env=env, open_bus=opener, missing_libraries=lambda: missing
+    )
+    assert screen_obstacle(report) == sentence
+    # It read and changed nothing: the service is only turned on when a person asks for it.
+    assert not opener.buses
+    assert not any(
+        call[3] == "Set" for bus in buses if isinstance(bus, FakeBus) for call in bus.calls
+    )
+
+
+async def test_a_linux_without_a_component_says_so() -> None:
+    report = await posix_host.linux_screen_setup("/home/sample/driver", False, env=_X11)
+    assert screen_obstacle(report) == sentences.NO_SCREEN_SUPPORT_SENTENCE
+
+
+def test_a_library_that_is_not_there_is_missing() -> None:
+    assert posix_host._missing_libraries(("libdrover-no-such.so.9",)) == ("libdrover-no-such.so.9",)

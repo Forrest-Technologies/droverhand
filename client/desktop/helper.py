@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import IO, BinaryIO
 
 OVERLAY = "--overlay"
+# Makes the program answer one question and end: may it record the screen?
+RECORDING = "--screen-recording"
 if __name__ == "__main__" and sys.argv[1:] == [OVERLAY]:
     # This program draws a bot's pointer and marks for the one that uses the screen. A person waits
     # for it to appear, so it starts before everything else is imported.
@@ -28,6 +30,11 @@ if __name__ == "__main__" and sys.argv[1:] == [OVERLAY]:
 
     draw()
     sys.exit()
+if __name__ == "__main__" and sys.platform == "darwin" and sys.argv[1:] == [RECORDING]:
+    # The open setup asks this each second, so it also starts before everything else is imported.
+    graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    graphics.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+    sys.exit(0 if graphics.CGPreflightScreenCaptureAccess() else 1)
 
 from drover.connector_cli.api import ConnectorApi
 from drover.connector_cli.desktop import ConnectorLoopRunner
@@ -45,14 +52,26 @@ from drover.connector_cli.store import (
     FileTokenStore,
     TokenStore,
     credential_text,
+    default_config_folder,
     read_credential,
 )
-from drover.desktop_screen.checks import ScreenFinding, ScreenFix, ScreenReport
+from drover.desktop_screen.checks import (
+    ScreenFinding,
+    ScreenFix,
+    ScreenReadiness,
+    ScreenReport,
+    screen_obstacle,
+)
 from drover.desktop_screen.connector import DesktopConnector
+from drover.desktop_screen.driver_pin import DriverPin
+from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.host import DesktopScreenHost
 from drover.desktop_screen.models import ScreenAppAnswer
 from drover.desktop_screen.platform_host import ask_mac_permission, create_host, mac_report
-from drover.desktop_screen.sentences import MACOS_TOO_OLD_SENTENCE
+from drover.desktop_screen.sentences import (
+    ACCESSIBILITY_OFF_SENTENCE,
+    DRIVER_START_FAILED_SENTENCE,
+)
 
 MAX_LINE = 64 * 1024
 MAX_FOLDERS = 16
@@ -66,8 +85,6 @@ LOCK_SECONDS = 5
 CLOSE_SECONDS = 15
 PAIRING_SECONDS = 10
 PROGRAM = "DroverHandDesktop"
-# Makes the program answer one question and end: may it record the screen?
-RECORDING = "--screen-recording"
 # The Mac app keeps the pairing, and not a file.
 APP_PAIRING = "--app-pairing"
 # What macOS calls each permission, and the page of System Settings that holds it.
@@ -90,17 +107,9 @@ PAGES = {
     "accessibility": ScreenFix.ACCESSIBILITY_SETTINGS,
     "recording": ScreenFix.SCREEN_RECORDING_SETTINGS,
 }
-ACCESSIBILITY_OFF = (
-    "A bot reads windows through your desktop's accessibility service, which is off. "
-    "Start sharing again to turn it on."
-)
 ACCESSIBILITY_STAYS_OFF = (
     "Your desktop's accessibility service could not be turned on. "
     "Sign out of your desktop and in again, then start sharing."
-)
-ACCESSIBILITY_NOT_INSTALLED = (
-    "The accessibility service (AT-SPI) is not installed. "
-    "Install at-spi2-core with your system's packages, then sign in again."
 )
 ANSWERS = {
     "deny": ScreenAppAnswer.DONT_ALLOW,
@@ -291,6 +300,12 @@ class Desktop:
             if sys.platform == "darwin"
             else None
         )
+        # What stands in the way of the screen on Windows and Linux, and whether the app can offer to
+        # put it right: {"reason": sentence, "fix": "accessibility" or None}.
+        self.block: dict[str, object] | None = None
+        self.tried_accessibility = False
+        # The server cannot be reached while this computer is shared, and the connector tries again.
+        self.offline = False
         self.checks: set[asyncio.Task[None]] = set()
         self._send = send
         self._sent = ""
@@ -311,6 +326,8 @@ class Desktop:
             )
             self.notice = f"{SYSTEM} could not read this account’s pairing. {fix}"
         self.show()
+        if self.setup is None and not self.checks:
+            self._check()
 
     def show(self) -> None:
         """Sends the whole state when it changed."""
@@ -335,6 +352,8 @@ class Desktop:
             "folders": [folder.path for folder in self.folders],
             "screen": self._screen(),
             "setup": self.setup,
+            "block": self.block,
+            "offline": self.offline,
         }
 
     def _screen(self) -> dict[str, object] | None:
@@ -372,10 +391,10 @@ class Desktop:
                 self._start(command)
             case "stop":
                 self.stop()
-            # The app sends this each second while its setup is open, so one check at a time.
-            case "check" if self.setup and not self.checks:
+            # The app sends this each second while something is missing, so one check at a time.
+            case "check" if not self.checks:
                 self._check()
-            case "allow" if self.setup and (page := PAGES.get(str(command.get("permission")))):
+            case "allow" if page := PAGES.get(str(command.get("permission"))):
                 self._check(page)
             case "pause" if self.host:
                 self.host.pause()
@@ -395,7 +414,8 @@ class Desktop:
             self.task.cancel()
 
     def _check(self, page: ScreenFix | None = None) -> None:
-        task = asyncio.create_task(self._read_setup(page))
+        read = self._read_setup if self.setup else self._read_block
+        task = asyncio.create_task(read(page))
         self.checks.add(task)
         task.add_done_callback(self.checks.discard)
 
@@ -413,13 +433,39 @@ class Desktop:
             return
         self.show()
 
+    async def _read_block(self, page: ScreenFix | None) -> None:
+        """Reads what stands in the way of the screen, after it turned on the service for windows."""
+        try:
+            if page is ScreenFix.ACCESSIBILITY_SETTINGS and self.block and self.block["fix"]:
+                self.tried_accessibility = True
+                await turn_on_accessibility()
+            reason = screen_obstacle(await screen_report())
+        except OSError:
+            return
+        is_off = reason == ACCESSIBILITY_OFF_SENTENCE
+        self.tried_accessibility = self.tried_accessibility and is_off
+        if self.tried_accessibility:
+            reason = ACCESSIBILITY_STAYS_OFF
+        can_fix = is_off and not self.tried_accessibility
+        self.block = (
+            {"reason": reason, "fix": "accessibility" if can_fix else None} if reason else None
+        )
+        if self.notice == reason:
+            # A start that failed for this reason says it too.
+            self.notice = ""
+        self.show()
+
+    def _reached(self, reached: bool) -> None:
+        self.offline = not reached
+        self.show()
+
     async def close(self) -> None:
-        for check in list(self.checks):
-            check.cancel()
-        await asyncio.gather(*self.checks, return_exceptions=True)
         self.stop()
         if self.task:
             await asyncio.gather(self.task, return_exceptions=True)
+        for check in list(self.checks):
+            check.cancel()
+        await asyncio.gather(*self.checks, return_exceptions=True)
 
     def _pair(self, command: Mapping[str, object]) -> None:
         origin, refusal = check_origin(str(command.get("origin") or ""))
@@ -454,9 +500,7 @@ class Desktop:
             self.notice = f"Share at most {MAX_FOLDERS} folders."
             return
         control = screen and command.get("control") is True
-        # The person read that this start turns it on. Any other notice takes that back.
-        turn_on = screen and self.notice == ACCESSIBILITY_OFF
-        self._launch("starting", lambda: self._share(chosen, screen, control, turn_on))
+        self._launch("starting", lambda: self._share(chosen, screen, control))
 
     def _launch(self, phase: str, action: Callable[[], Awaitable[None]]) -> None:
         self.phase = phase
@@ -487,9 +531,7 @@ class Desktop:
         self.task = None
         await self.load(notice)
 
-    async def _share(
-        self, paths: list[str], screen: bool, control: bool, turn_on: bool = False
-    ) -> None:
+    async def _share(self, paths: list[str], screen: bool, control: bool) -> None:
         assert self.person
         person = self.person
         guard = FolderGuard(named(paths), str(self.home))
@@ -506,11 +548,9 @@ class Desktop:
                 # The screen host also reports from the driver's own threads.
                 self.host.add_changed(lambda: loop.call_soon_threadsafe(self.show))
                 await self.host.open(person.connector_id)
-                if turn_on:
-                    await self.host.fix(ScreenFix.TURN_ON_ACCESSIBILITY)
                 await self.host.set_allowed(True)
                 if self.host.jobs is None:
-                    raise ConnectorRefusedError(await self._unavailable(self.host, turn_on))
+                    raise ConnectorRefusedError(await self._unavailable(self.host))
                 await self.host.set_take_over(control)
                 bridge = DesktopConnector(self.host, person.connector_id)
             async with ConnectorApi(person.origin, self.tokens) as api:
@@ -523,6 +563,7 @@ class Desktop:
                         screen=bridge,
                         started=commands.add,
                         shell=self.shell,
+                        reached=self._reached,
                     ),
                     asyncio.Event(),
                 )
@@ -545,27 +586,23 @@ class Desktop:
                     finally:
                         await runner.stop()
         finally:
+            self.offline = False
             try:
                 commands.end()
             finally:
                 await self._close_screen()
 
-    async def _unavailable(self, host: DesktopScreenHost, turned_on: bool = False) -> str:
+    async def _unavailable(self, host: DesktopScreenHost) -> str:
         """Says why the screen cannot be shared, and opens the settings page of a permission."""
         state = host.state
-        findings = {check.finding for check in state.checks}
-        if ScreenFinding.SYSTEM_TOO_OLD in findings:
-            return MACOS_TOO_OLD_SENTENCE
-        if ScreenFinding.ACCESSIBILITY_NOT_INSTALLED in findings:
-            return ACCESSIBILITY_NOT_INSTALLED
-        if ScreenFinding.ACCESSIBILITY_NOT_RUNNING in findings:
-            return ACCESSIBILITY_STAYS_OFF if turned_on else ACCESSIBILITY_OFF
+        offered = state.readiness is not ScreenReadiness.NOT_IN_THIS_BUILD
+        if reason := screen_obstacle(ScreenReport(state.checks, offered)):
+            return reason
         missing = [
             PERMISSIONS[check.finding] for check in state.checks if check.finding in PERMISSIONS
         ]
         if state.problem or not missing:
-            reason = state.readiness.value.replace("_", " ")
-            return state.problem or f"Screen unavailable: {reason}."
+            return state.problem or DRIVER_START_FAILED_SENTENCE
         # The first time, macOS shows a prompt that leads there. It shows that prompt only once.
         page = missing[0][1]
         if page in self.asked:
@@ -584,6 +621,27 @@ class Desktop:
                 await host.close()
             finally:
                 host.dispose()
+
+
+async def screen_report() -> ScreenReport:
+    """What the screen of this computer needs. It asks the person nothing and downloads nothing."""
+    store = DriverStore(
+        DriverPin.read(), DriverPin.this_system(), default_config_folder() / "screen-driver"
+    )
+    driver = str(store.version_folder), store.artifact is not None
+    if sys.platform == "win32":
+        from drover.desktop_screen.windows_host import screen_setup
+
+        return screen_setup(*driver)
+    from drover.desktop_screen.posix_host import linux_screen_setup
+
+    return await linux_screen_setup(*driver)
+
+
+async def turn_on_accessibility() -> None:
+    from drover.desktop_screen.posix_host import linux_turn_on_accessibility
+
+    await linux_turn_on_accessibility()
 
 
 def setup_state(report: ScreenReport) -> dict[str, object]:
@@ -726,10 +784,6 @@ def lock(home: Path) -> BinaryIO | None:
 
 
 def main() -> None:
-    if sys.platform == "darwin" and sys.argv[1:] == [RECORDING]:
-        from drover.desktop_screen.posix_host import macos_screen_recording_allowed
-
-        sys.exit(0 if macos_screen_recording_allowed() else 1)
     home = home_folder()
     os.environ["DROVER_CONNECTOR_HOME"] = str(home)
     for stream in (sys.stdin, sys.stdout):

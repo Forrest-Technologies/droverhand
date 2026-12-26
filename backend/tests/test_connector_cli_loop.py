@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import ipaddress
 import json
 import os
 import socket
@@ -23,7 +24,7 @@ from uuid import uuid4
 import pytest
 from aiohttp import web
 
-from drover.connector_cli.api import ConnectorApi
+from drover.connector_cli.api import FORGOTTEN_SENTENCE, ConnectorApi
 from drover.connector_cli.cli import parse_arguments, run_async
 from drover.connector_cli.errors import (
     CliUsageError,
@@ -38,6 +39,8 @@ from drover.connector_cli.loop import (
     ROUTINES_OFF_SENTENCE,
     SHARED_OFF_SENTENCE,
     ConnectorLoop,
+    _Output,
+    _pause,
 )
 from drover.connector_cli.models import (
     CliSettings,
@@ -64,6 +67,7 @@ from drover.connectors.contracts import (
     ConnectorStateRequest,
     PairConnectorRequest,
 )
+from drover.providers import transport
 
 
 @dataclass
@@ -89,6 +93,9 @@ class FakeConnectorServer:
     frame_status: int = 204
     pair_requests: list[dict[str, object]] = field(default_factory=list)
     claim_times: list[float] = field(default_factory=list)
+    # Statuses to answer first, by the last part of the path. 0 drops the connection, -1 is silence.
+    answers: dict[str, deque[int]] = field(default_factory=dict)
+    redirect: str = ""
     origin: str = ""
     _queued: deque[dict[str, object]] = field(default_factory=deque)
     _futures: dict[str, asyncio.Future[dict[str, object]]] = field(default_factory=dict)
@@ -181,6 +188,18 @@ class FakeConnectorServer:
     async def _handle(self, request: web.Request) -> web.StreamResponse:
         path = request.path
         method = request.method
+        if self.redirect:
+            return web.Response(status=307, headers={"Location": self.redirect})
+        if answers := self.answers.get(path.rpartition("/")[2]):
+            status = answers.popleft()
+            if status > 0:
+                await request.read()
+                return self._json({}, status)
+            if status < 0:
+                await asyncio.sleep(3)
+            if request.transport is not None:
+                request.transport.close()
+            return web.Response(status=500)
         if method == "POST" and path == "/api/connector/pair":
             body = await self._body(request)
             pair_request = PairConnectorRequest.model_validate(body)
@@ -1116,11 +1135,198 @@ async def test_disconnect_recovers_a_pairing_without_settings(tmp_path: Path) ->
         assert await tokens.load() is None
 
 
-@pytest.mark.asyncio
-async def test_pair_rejects_non_loopback_private_address(tmp_path: Path) -> None:
-    async with ConnectorApi("https://192.168.1.10", _store(tmp_path)) as api:
+async def test_pairs_with_a_server_on_a_private_address_and_follows_no_redirect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def resolve(_host: str, port: int, _family: object) -> list[tuple[str, int, int]]:
+        return [("127.0.0.1", port, socket.AF_INET)]
+
+    monkeypatch.setattr(transport, "_resolve", resolve)
+    async with FakeConnectorServer() as server, FakeConnectorServer() as other:
+        origin = server.origin.replace("127.0.0.1", "home.test")
+        async with ConnectorApi(origin, _store(tmp_path)) as api:
+            # A public looking name of this computer itself stays refused.
+            with pytest.raises(ConnectorRefusedError, match="could not be reached"):
+                await api.pair("ABC123", "Test", "linux")
+        # Loopback stands in for the private address, which a test machine may not have.
+        monkeypatch.setattr(transport, "_OWN_SERVER", (ipaddress.IPv4Network("127.0.0.0/8"),))
+        server.redirect = f"{other.origin}/api/connector/pair"
+        async with ConnectorApi(origin, _store(tmp_path)) as api:
+            with pytest.raises(ConnectorRefusedError, match="307"):
+                await api.pair("ABC123", "Test", "linux")
+            assert not server.pair_requests and not other.pair_requests
+            server.redirect = ""
+            assert (await api.pair("ABC123", "Test", "linux")).origin == origin
+        assert len(server.pair_requests) == 1
+
+
+@pytest.mark.parametrize(
+    "address", ["169.254.169.254", "[fe80::1]", "[fd00:ec2::254]", "100.100.100.200", "[::]"]
+)
+async def test_never_pairs_with_an_address_that_no_server_has(tmp_path: Path, address: str) -> None:
+    async with ConnectorApi(f"https://{address}", _store(tmp_path)) as api:
         with pytest.raises(ConnectorRefusedError, match="server address"):
             await api.pair("ABC123", "Test", "linux")
+
+
+@asynccontextmanager
+async def _shared(
+    server: FakeConnectorServer, tmp_path: Path
+) -> AsyncIterator[tuple[asyncio.Task[None], asyncio.Event, list[bool]]]:
+    """A paired computer that shares and tries again quickly, and what it said about the server."""
+    tokens, guard, reached = _store(tmp_path), _guard(tmp_path), list[bool]()
+    if await tokens.load() is None:
+        await _pair(server, tokens)
+    async with ConnectorApi(server.origin, tokens) as api:
+        loop = ConnectorLoop(
+            api,
+            ConnectorSettings(guard.folders),
+            guard,
+            tokens,
+            NullLogger(),
+            retry_after=0.05,
+            reached=reached.append,
+        )
+        stop = asyncio.Event()
+        running = asyncio.create_task(loop.run(stop))
+        try:
+            yield running, stop, reached
+        finally:
+            stop.set()
+            await asyncio.wait_for(running, timeout=10)
+
+
+@pytest.mark.parametrize("status", [0, 429, 500, 503])
+async def test_only_a_401_on_refresh_ends_sharing(tmp_path: Path, status: int) -> None:
+    async with FakeConnectorServer() as server:
+        server.answers["refresh"] = deque([status] * 3)
+        async with _shared(server, tmp_path) as (running, _, reached):
+            await _until(lambda: reached == [False, True], 10)
+            assert reached == [False, True]
+            assert not running.done() and server.states
+        assert await _store(tmp_path).load() is not None
+
+
+async def test_a_busy_server_is_not_asked_in_a_hot_loop(tmp_path: Path) -> None:
+    async with FakeConnectorServer() as server:
+        server.answers["claim"] = deque([503] * 1000)
+        async with _shared(server, tmp_path) as (_, _, reached):
+            await asyncio.sleep(1)
+            # It says so once more at most, although the server takes the state each time.
+            assert reached in ([True, False], [True, False, True, False])
+        assert 3 <= 1000 - len(server.answers["claim"]) <= 7
+
+
+async def test_stop_does_not_wait_for_the_next_try(tmp_path: Path) -> None:
+    async with FakeConnectorServer() as server:
+        tokens, guard = _store(tmp_path), _guard(tmp_path)
+        await _pair(server, tokens)
+        server.answers["refresh"] = deque([503] * 1000)
+        async with ConnectorApi(server.origin, tokens) as api:
+            reached: list[bool] = []
+            loop = ConnectorLoop(
+                api,
+                ConnectorSettings(guard.folders),
+                guard,
+                tokens,
+                NullLogger(),
+                retry_after=60,
+                reached=reached.append,
+            )
+            stop = asyncio.Event()
+            running = asyncio.create_task(loop.run(stop))
+            await _until(lambda: reached == [False], 10)
+            stop.set()
+            await asyncio.wait_for(running, timeout=2)
+
+
+async def test_a_claim_that_hangs_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A connection that died while the computer slept gives neither an answer nor an error."""
+    monkeypatch.setattr("drover.connector_cli.api.ANSWER_SECONDS", 0.5)
+    async with FakeConnectorServer() as server:
+        server.answers["claim"] = deque([-1, -1])
+        async with _shared(server, tmp_path) as (_, _, reached):
+            # The stand-in hangs up by itself after 3 seconds, so waiting for that takes 6.
+            await _until(lambda: reached == [True, False, True], 4)
+            assert reached == [True, False, True]
+
+
+def test_the_pause_grows_to_a_limit_and_differs() -> None:
+    pauses = [_pause(failures, 5) for failures in range(1, 40)]
+    assert 5 <= pauses[0] <= 7.5 and 10 <= pauses[1] <= 15
+    assert all(20 <= pause <= 30 for pause in pauses[2:]) and len(set(pauses)) == len(pauses)
+
+
+async def test_output_is_sent_in_few_parts_in_order_and_survives_a_busy_server(
+    tmp_path: Path,
+) -> None:
+    script = "import sys\nfor i in range(3000):\n print(f'out {i:05} ' + 'x' * 40, flush=True)\n"
+    script += " print(f'err {i:05}', file=sys.stderr, flush=True)\nprint('café end')\n"
+    (tmp_path / "talk.py").write_text(script, encoding="utf-8")
+    command = (
+        f"{'& ' if os.name == 'nt' else ''}'{sys.executable}' -X utf8 '{tmp_path / 'talk.py'}'"
+    )
+    async with FakeConnectorServer() as server:
+        server.answers["output"] = deque([429, 503])
+        async with _shared(server, tmp_path):
+            answer = await asyncio.wait_for(
+                server.queue("run", {"command": command, "folder": None, "timeoutSeconds": 60}), 60
+            )
+    assert not answer["isError"], answer
+    text = {"stdout": "", "stderr": ""}
+    for part in server.outputs:
+        text[str(part["stream"])] += str(part["text"])
+    lines = text["stdout"].splitlines()
+    assert lines == [f"out {i:05} " + "x" * 40 for i in range(3000)] + ["café end"]
+    assert text["stderr"].splitlines() == [f"err {i:05}" for i in range(3000)]
+    # 180 KB of 6001 lines. The server takes 120 parts a minute and 256 KiB in each.
+    assert len(server.outputs) <= 6
+    assert all(len(str(part["text"]).encode()) <= 256 * 1024 for part in server.outputs)
+
+
+async def test_output_stops_after_what_the_server_keeps() -> None:
+    sent: list[tuple[str, str]] = []
+
+    async def send(stream: str, text: str) -> None:
+        sent.append((stream, text))
+
+    output = _Output(send)
+    for _ in range(1000):
+        await output.add("stdout", "ü" * 4096)
+    await output.finish()
+    size = sum(len(text.encode()) for _, text in sent)
+    assert 1024 * 1024 < size <= 1024 * 1024 + 256 * 1024
+
+
+async def test_a_result_is_sent_again_after_a_short_outage(tmp_path: Path) -> None:
+    async with FakeConnectorServer() as server:
+        server.answers["result"] = deque([503, 0, 429])
+        async with _shared(server, tmp_path):
+            answer = await asyncio.wait_for(server.queue("list_files", {}), 10)
+    assert not answer["isError"]
+
+
+@pytest.mark.parametrize("status", [0, 503])
+async def test_removing_forgets_the_pairing_and_says_the_server_was_not_told(
+    tmp_path: Path, status: int
+) -> None:
+    async with FakeConnectorServer() as server:
+        tokens = _store(tmp_path)
+        await _pair(server, tokens)
+        server.answers["connector"] = deque([status] * 5)
+        async with ConnectorApi(server.origin, tokens) as api:
+            with pytest.raises(ConnectorRefusedError) as error:
+                await api.remove_self()
+        assert str(error.value) == FORGOTTEN_SENTENCE and "Computers" in FORGOTTEN_SENTENCE
+        assert await tokens.load() is None and not server.removed_self
+
+
+async def test_a_used_code_asks_for_a_new_one(tmp_path: Path) -> None:
+    async with FakeConnectorServer() as server:
+        server.answers["pair"] = deque([401])
+        async with ConnectorApi(server.origin, _store(tmp_path)) as api:
+            with pytest.raises(ConnectorRefusedError, match="Pair this computer again"):
+                await api.pair("ABC123", "Test", "linux")
 
 
 class PicturingHost(FakeScreenHost):

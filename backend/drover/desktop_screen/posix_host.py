@@ -24,7 +24,7 @@ import time
 import unicodedata
 import urllib.parse
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,9 +34,16 @@ from drover.desktop_overlay.place import Box
 from drover.desktop_screen.checks import (
     LinuxAccessibility,
     LinuxDesktop,
+    ScreenCheck,
+    ScreenCheckKind,
     ScreenFacts,
+    ScreenFinding,
     ScreenProbes,
+    ScreenReadiness,
+    ScreenReport,
     current_system,
+    lock_check,
+    platform_report,
     read_screen_facts,
 )
 from drover.desktop_screen.driver_screen import (
@@ -1668,16 +1675,27 @@ def linux_is_locked(
     timeout: float = _BUS_LIMIT_SECONDS,
 ) -> bool:
     """True when logind says this session is locked or the answer cannot be read."""
+    return linux_lock(env=env, logger=logger, open_bus=open_bus, timeout=timeout) is not False
+
+
+def linux_lock(
+    *,
+    env: Mapping[str, str] | None = None,
+    logger: logging.Logger | None = None,
+    open_bus: BusOpener | None = None,
+    timeout: float = _BUS_LIMIT_SECONDS,
+) -> bool | None:
+    """Whether logind says this session is locked, or None when it does not say."""
     log = logger or _LOGGER
     opener = open_bus or _open_bus
     try:
         bus = opener("system", timeout, env)
-    except Exception as error:  # noqa: BLE001 - fail closed: no bus answer counts as locked
+    except Exception as error:  # noqa: BLE001 - no bus answer says nothing
         log.debug(
             "The login service did not say whether this session is locked (%s).",
             type(error).__name__,
         )
-        return True
+        return None
     try:
         body = bus.call(
             _LOGIN1,
@@ -1688,12 +1706,12 @@ def linux_is_locked(
             _body_strings("org.freedesktop.login1.Session", "LockedHint"),
         )
         return _read_variant_bool(body)
-    except Exception as error:  # noqa: BLE001 - fail closed: an unreadable hint counts as locked
+    except Exception as error:  # noqa: BLE001 - an unreadable hint says nothing
         log.debug(
             "The login service did not say whether this session is locked (%s).",
             type(error).__name__,
         )
-        return True
+        return None
     finally:
         _close_quietly(bus, log)
 
@@ -2183,6 +2201,43 @@ def linux_probes(
         await linux_turn_on_accessibility(env=env, logger=logger, open_bus=open_bus)
 
     return ScreenProbes(accessibility, turn_on)
+
+
+# What the pinned driver is linked with beyond the C library, as `readelf -d` lists it.
+_DRIVER_LIBRARIES: Final = ("libX11.so.6", "libXi.so.6", "libxkbcommon.so.0")
+
+
+def _missing_libraries(names: Sequence[str] = _DRIVER_LIBRARIES) -> tuple[str, ...]:
+    missing: list[str] = []
+    for name in names:
+        try:
+            _load_first_library((name,))
+        except OSError:
+            missing.append(name)
+    return tuple(missing)
+
+
+async def linux_screen_setup(
+    driver_folder: str,
+    has_driver: bool,
+    *,
+    env: Mapping[str, str] | None = None,
+    logger: logging.Logger | None = None,
+    open_bus: BusOpener | None = None,
+    missing_libraries: Callable[[], tuple[str, ...]] = _missing_libraries,
+) -> ScreenReport:
+    """What a person sees before they share the screen. It asks and changes nothing."""
+    facts = screen_facts(driver_folder, has_driver, system="linux", env=env)
+    report = await platform_report(facts, linux_probes(env=env, logger=logger, open_bus=open_bus))
+    if report.readiness is not ScreenReadiness.READY:
+        return report
+    if missing := await asyncio.to_thread(missing_libraries):
+        libraries = ScreenCheck(
+            ScreenCheckKind.LINUX_LIBRARIES, ScreenFinding.LIBRARIES_MISSING, " and ".join(missing)
+        )
+        return ScreenReport((*report.checks, libraries))
+    locked = await asyncio.to_thread(linux_lock, env=env, logger=logger, open_bus=open_bus)
+    return ScreenReport((*report.checks, lock_check(locked)))
 
 
 def linux_screen_system(

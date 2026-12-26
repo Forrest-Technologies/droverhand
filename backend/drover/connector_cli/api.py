@@ -11,7 +11,11 @@ from typing import Final, Protocol, Self
 
 import aiohttp
 
-from drover.connector_cli.errors import ConnectorRefusedError, ConnectorRemovedError
+from drover.connector_cli.errors import (
+    ConnectorRefusedError,
+    ConnectorRemovedError,
+    ServerUnreachableError,
+)
 from drover.connector_cli.http import is_loopback, origin_host
 from drover.connector_cli.models import (
     ConnectorCredential,
@@ -24,8 +28,17 @@ from drover.providers.transport import guarded_connector, outbound_host
 
 REFRESH_MARGIN: Final = timedelta(minutes=2)
 UNREACHABLE_SENTENCE: Final = (
-    "The server could not be reached. Check this computer's connection, then try again."
+    "The server could not be reached. Check this computer's connection, then try again. "
+    "Computer sharing does not use a proxy, so it does not work on a network that needs one."
 )
+FORGOTTEN_SENTENCE: Final = (
+    "This computer forgot its pairing, but the server could not be told. "
+    "Remove this computer under Computers too."
+)
+# The server answers a claim within 25 seconds and everything else at once. Without a limit, a
+# connection that died while this computer slept would be waited for until someone stops sharing.
+ANSWER_SECONDS: Final = 40.0
+CONNECT_SECONDS: Final = 15.0
 
 
 class Clock(Protocol):
@@ -73,14 +86,18 @@ class ConnectorApi:
 
     async def _client(self) -> aiohttp.ClientSession:
         if self._session is None:
+            # The server is the one the person signed in to or typed, so it may be on their own
+            # network or VPN. Every request goes to this origin, and no redirect is followed.
             allow_local = is_loopback(origin_host(self._origin))
             try:
-                outbound_host(self._origin, allow_private_network=allow_local)
+                outbound_host(self._origin, allow_private_network=allow_local, own_server=True)
             except (ValueError, ConnectionError) as error:
                 raise ConnectorRefusedError("Check the server address and try again.") from error
             self._session = aiohttp.ClientSession(
-                connector=guarded_connector(allow_private_network=allow_local),
-                timeout=aiohttp.ClientTimeout(total=None),
+                connector=guarded_connector(allow_private_network=allow_local, own_server=True),
+                timeout=aiohttp.ClientTimeout(
+                    total=None, sock_connect=CONNECT_SECONDS, sock_read=ANSWER_SECONDS
+                ),
                 cookie_jar=aiohttp.CookieJar(unsafe=False),
             )
             self._owns_session = True
@@ -107,7 +124,7 @@ class ConnectorApi:
         if not 200 <= status < 300:
             if status == 401:
                 raise ConnectorRefusedError(
-                    "That code is wrong or has run out. Add the computer again in Drover for a new one."
+                    "That code is wrong or has run out. Pair this computer again with a new one."
                 )
             if status == 429:
                 raise ConnectorRefusedError("Too many tries. Wait a minute, then try again.")
@@ -143,12 +160,17 @@ class ConnectorApi:
         return credential
 
     async def remove_self(self) -> None:
+        """Forgets the pairing here in any case, so that a server that is gone does not hold it."""
         try:
-            await self._send("DELETE", "/api/connector")
+            status, _ = await self._send("DELETE", "/api/connector")
         except ConnectorRemovedError:
-            pass
+            return
+        except (ConnectorRefusedError, aiohttp.ClientError, TimeoutError, OSError) as error:
+            raise ConnectorRefusedError(FORGOTTEN_SENTENCE) from error
         finally:
             await self._tokens.delete()
+        if not 200 <= status < 300:
+            raise ConnectorRefusedError(FORGOTTEN_SENTENCE)
 
     async def send_state(self, state: dict[str, object]) -> None:
         status, raw = await self._send("PUT", "/api/connector/state", state)
@@ -159,8 +181,10 @@ class ConnectorApi:
 
     async def claim(self) -> JobAssignment | None:
         status, raw = await self._send("POST", "/api/connector/jobs/claim")
-        if status != 200:
+        if status == 204:
             return None
+        if status != 200:
+            raise ServerUnreachableError(_later(status, raw))
         value = json_object(json_bytes(raw))
         try:
             job_id = str(_required(value, "id"))
@@ -266,9 +290,11 @@ class ConnectorApi:
                 {"refreshToken": credential.refresh_token},
             )
         except (aiohttp.ClientError, TimeoutError, OSError) as error:
-            raise ConnectorRefusedError(UNREACHABLE_SENTENCE) from error
+            raise ServerUnreachableError(UNREACHABLE_SENTENCE) from error
         if status == 401:
             raise ConnectorRemovedError()
+        if _is_later(status):
+            raise ServerUnreachableError(_later(status, raw))
         if not 200 <= status < 300:
             raise ConnectorRefusedError(
                 _problem_title(raw)
@@ -304,12 +330,16 @@ class ConnectorApi:
             used = self._access_token
             headers = {"Authorization": f"Bearer {used}"}
             status, raw = await self._plain_request(method, path, body, headers=headers)
+            if _is_later(status):
+                raise ServerUnreachableError(_later(status, raw))
             if status != 401:
                 return status, raw
-            if attempt > 0:
-                raise ConnectorRemovedError()
-            await self._refresh_after_unauthorized(used)
-        raise ConnectorRemovedError()
+            if attempt == 0:
+                await self._refresh_after_unauthorized(used)
+        # The refresh worked, so the server still knows this computer. If it was removed since, the
+        # next refresh says so.
+        self._access_token = None
+        raise ServerUnreachableError("The server did not take this computer's new token.")
 
     async def _plain_request(
         self,
@@ -329,6 +359,15 @@ class ConnectorApi:
         ) as response:
             raw = await response.read()
             return response.status, raw
+
+
+def _is_later(status: int) -> bool:
+    """The server is busy, starting or behind something that cannot reach it."""
+    return status == 429 or status >= 500
+
+
+def _later(status: int, raw: bytes) -> str:
+    return _problem_title(raw) or f"The server answered {status}. Try again in a moment."
 
 
 def _problem_title(raw: bytes) -> str | None:

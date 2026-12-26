@@ -6,6 +6,8 @@ import { Inspector } from './ScreenNavigation'
 import { feedback, layout, useTheme } from './theme'
 import { Button, Problem, SettingSwitch, T, s } from './ui'
 
+export const starting = 'Starting. The first screen session downloads a component, which can take a few minutes on a slow connection.'
+
 const steps: { step: SetupStep; title: string; detail: string }[] = [
     {
         step: 'pair', title: 'Pair this Mac',
@@ -132,7 +134,7 @@ export function ComputerSetup({ desktop, state, pair, asking, problem, close }: 
                                             <>
                                                 <T kind="sub">{detail}</T>
                                                 {state.phase === 'starting' && (
-                                                    <Pending>Starting. The first screen session downloads a component.</Pending>
+                                                    <Pending>{starting}</Pending>
                                                 )}
                                                 {checking ? <Pending>Checking the permissions of this Mac…</Pending> : action(step)}
                                             </>
