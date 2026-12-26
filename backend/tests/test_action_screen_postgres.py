@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from io import BytesIO
@@ -16,7 +17,7 @@ from PIL import Image
 from test_connectors_postgres import Seed, _paired, _seed
 
 from drover.accounts.credentials import Tickets
-from drover.agents import ToolCallRequest, ToolOutcome
+from drover.agents import ApprovalRequested, ToolCallRequest, ToolOutcome
 from drover.catalog import builtins
 from drover.connectors import ConnectorBroker, ScreenPreviews
 from drover.connectors.contracts import ConnectorJobResultRequest
@@ -865,3 +866,31 @@ async def test_leave_to_read_that_was_taken_back_meanwhile_keeps_the_screen_from
     outcome = await work
     assert not outcome.is_error, outcome.result
     assert _value(outcome) == {"computer": "Mac mini", "done": True}
+
+
+async def test_a_run_tainted_while_a_click_is_answered_keeps_the_answer(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    """The offer of a longer approval follows what the run has read. The grant is the same."""
+    phone, governor, request = await _gated(database, app_pool, None)
+    await database.execute("UPDATE tool_grants SET effect='ask' WHERE tool_id=$1", phone.seed.tool)
+    asked = ApprovalRequested(
+        "approval", request.call_id, request.tool_name, json.dumps(request.arguments)
+    )
+    await governor.wait(asked)
+    await database.execute(
+        "UPDATE tool_calls SET status='approved',decided_by_user_id=$1", phone.seed.owner
+    )
+    work = asyncio.create_task(governor.invoke(replace(request, approved=True)))
+    job = None
+    while job is None:
+        job = await phone.broker.claim(phone.paired.identity, wait_seconds=0.2)
+    # A call beside it brought a web page back.
+    await database.execute("UPDATE runs SET tainted=true WHERE id=$1", phone.seed.run)
+    await phone.broker.result(
+        phone.paired.identity,
+        job.id,
+        ConnectorJobResultRequest(claimId=job.claimId, result={"done": True}),
+    )
+    outcome = await work
+    assert not outcome.is_error, outcome.result

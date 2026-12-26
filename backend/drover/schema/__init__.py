@@ -75,6 +75,7 @@ _PYTHON = (
     ("20261225190000_WatchedSources", True),
     ("20261225200000_FollowUps", True),
     ("20261225210000_LookAgain", True),
+    ("20261226100000_ScreenTaint", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

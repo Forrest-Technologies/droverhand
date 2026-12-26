@@ -8,7 +8,7 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol, cast
 from uuid import UUID
@@ -56,10 +56,13 @@ from drover.redaction import redact
 from drover.rules.runtime import RuleRuntime, RuleSet
 from drover.rules.types import RuleDecision, RuleSubject, ToolKind
 from drover.vault import Vault
-from drover.worker.guardrails import tool_rule
+from drover.worker.guardrails import call_refusal, tool_rule
 from drover.worker.ledger import Claim
 
 _MAX_TREE = 32_000
+# As long as a job may take: a person may be asked on the computer itself, and a queue has its waits.
+# A computer that does not take the job at all is given up on sooner, see ConnectorBroker.
+_JOB_SECONDS = 100.0
 # PilotScreen.MaxLineCharacters and ScreenPilot's cut marker.
 _MAX_SAID = 240
 _LOG = logging.getLogger(__name__)
@@ -236,14 +239,25 @@ class PilotTick:
         return bool(self.done or self.risky or self.action is not None and not self.guess)
 
 
-type PilotPermission = Literal["allow", "ask", "refuse"]
+@dataclass(frozen=True, slots=True)
+class PilotRuled:
+    """A rule that does not let a call go as it is, with the words that name it."""
+
+    effect: Literal["ask", "refuse"]
+    note: str
+
+
+type PilotPermission = Literal["allow", "ask", "refuse"] | PilotRuled
 
 
 class PilotAuthority(Protocol):
     async def check(
         self, requests: tuple[tuple[str, Mapping[str, object]], ...]
     ) -> tuple[PilotPermission, ...]:
-        """What the tool gate says of each of these calls now, in their order."""
+        """What the tool gate says of each of these calls now, in their order.
+
+        Ends the plan as ``_Ended`` when the run was stopped or steered by then.
+        """
         ...
 
     async def interrupted(self) -> str | None: ...
@@ -827,14 +841,16 @@ class PilotRunner:
     ) -> bool:
         """Hand over each screen's new lines. False when the watcher replaced the steps."""
         seen: set[str] = set()
+        # An earlier collecting step, or one the watcher replaced, may have read this list too.
+        kept = {*flight.collected, *flight.unsure}
         for number in range(1, collect.screens + 1):
             screen = await self._see(plan, flight, words_only=True)
             fresh = [line for line in dict.fromkeys(screen_words(screen.tree)) if line not in seen][
                 :_MAX_LINES
             ]
             seen.update(fresh)
-            if fresh:
-                judge(tuple(fresh))
+            if asked := tuple(line for line in fresh if line not in kept):
+                judge(asked)
             if number == collect.screens or not fresh and number > 1 or await enough():
                 return True
             if flight.actions >= plan.max_actions or _seconds_left(plan, flight) <= 0:
@@ -882,10 +898,10 @@ class PilotRunner:
         looks = _looks(plan.window, side)
         tree, *picture = await self._permissions(looks)
         if tree != "allow":
-            raise _Ended(_permission_reason(tree))
+            raise _not_allowed(looks[0][0], tree)
         if any(permission != "allow" for permission in picture):
             if side == self._transport.point_side:
-                raise _Ended(_permission_reason(picture[0]))
+                raise _not_allowed(looks[-1][0], picture[0])
             flight.blind, side = True, None
         flight.take(await self._transport.read(plan.window, side), side)
         return cast(PilotScreen, flight.screen)
@@ -895,12 +911,10 @@ class PilotRunner:
     ) -> tuple[PilotPermission, ...]:
         """Ask the tool gate, and at the same time whether the run was stopped or steered."""
         started = time.monotonic()
-        permissions, interrupted = await _both(
-            self._authority.check(requests), self._authority.interrupted()
-        )
-        if interrupted is None and time.monotonic() - started > _GATE_QUICK_SECONDS:
-            interrupted = await self._authority.interrupted()
-        if interrupted is not None:
+        permissions = await self._authority.check(requests)
+        if time.monotonic() - started > _GATE_QUICK_SECONDS and (
+            interrupted := await self._authority.interrupted()
+        ):
             raise _Ended(interrupted)
         return permissions
 
@@ -926,15 +940,15 @@ class PilotRunner:
         permissions = await self._permissions(
             (*looks, *((action.tool, action.step) for action in gated))
         )
-        for permission in permissions[: len(looks)]:
+        for (tool, _), permission in zip(looks, permissions, strict=False):
             if permission != "allow":
-                raise _Ended(_permission_reason(permission))
+                raise _not_allowed(tool, permission)
         allowed = len(actions)
         for action, permission in zip(gated, permissions[len(looks) :], strict=True):
             if permission != "allow":
                 allowed = next(at for at, item in enumerate(actions) if item is action)
                 if allowed == 0:
-                    raise _Ended(_permission_reason(permission))
+                    raise _not_allowed(action.tool, permission)
                 break
         self._take_correction(flight)
         if flight.version != version:
@@ -1304,7 +1318,9 @@ class _DatabaseAuthority:
                 if effect == "allow" and rules.judgments_due(call.subject)
             ]
             if not due:
-                return await self._ruled(work, rules, calls, effects, {})
+                ruled = await self._ruled(work, rules, calls, effects, {})
+                await self._go_on(work)
+                return ruled
         judged = await asyncio.gather(
             *(judgments(self._decisions, rules, call.subject) for call in due)
         )
@@ -1312,9 +1328,12 @@ class _DatabaseAuthority:
         async with self._scope().begin() as work:
             current = await RuleRuntime(self._policy).load(work, self._prepared.context.bot)
             if current.rules != rules.rules:
+                await self._go_on(work)
                 return tuple("refuse" for _ in calls)
             effects = await self._effects(work, calls)
-            return await self._ruled(work, current, calls, effects, scores)
+            ruled = await self._ruled(work, current, calls, effects, scores)
+            await self._go_on(work)
+            return ruled
 
     def _scope(self) -> TenantScope:
         context = self._prepared.context
@@ -1338,17 +1357,14 @@ class _DatabaseAuthority:
     async def _effects(
         self, work: TenantWork, calls: tuple[_GatedCall, ...]
     ) -> tuple[PilotPermission, ...]:
-        """Each call's live grant. Calls of one tool share one read of it."""
-        effects: dict[str, PilotPermission] = {}
-        for call in calls:
-            if call.tool not in effects:
-                effects[call.tool] = await _authority_effect(
-                    work,
-                    self._prepared.context,
-                    call.tool,
-                    self._policy,
-                    self._prepared.plan.window,
-                )
+        """Each call's live grant, all read at once."""
+        effects = await _authority_effects(
+            work,
+            self._prepared.context,
+            {call.tool for call in calls},
+            self._policy,
+            self._prepared.plan.window,
+        )
         return tuple(effects[call.tool] for call in calls)
 
     async def _ruled(
@@ -1376,30 +1392,37 @@ class _DatabaseAuthority:
         return tuple(answers)
 
     async def interrupted(self) -> str | None:
-        context = self._prepared.context
         async with self._scope().begin() as work:
-            row = await work.connection.fetchrow(
-                """SELECT EXISTS(
-                       SELECT 1 FROM tool_calls tc
-                       JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
-                       JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
-                      WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
-                        AND r.status='running'
-                        AND r.cancel_requested_at IS NULL AND r.lease_owner=$3 AND r.attempt=$4
-                        AND r.lease_expires_at>clock_timestamp()
-                        AND root.status='running' AND root.cancel_requested_at IS NULL
-                        AND root.lease_owner=$3 AND root.attempt=$4
-                        AND root.lease_expires_at>clock_timestamp()) active,
-                     EXISTS(SELECT 1 FROM messages WHERE thread_id=$5 AND author_user_id=$6
-                              AND position IS NULL AND shelved_at IS NULL AND NOT withheld
-                              AND steers) steered""",
-                context.tool_call,
-                context.run,
-                context.owner,
-                context.attempt,
-                context.thread,
-                context.user,
-            )
+            return await self._interrupted(work)
+
+    async def _go_on(self, work: TenantWork) -> None:
+        if (interrupted := await self._interrupted(work)) is not None:
+            raise _Ended(interrupted)
+
+    async def _interrupted(self, work: TenantWork) -> str | None:
+        context = self._prepared.context
+        row = await work.connection.fetchrow(
+            """SELECT EXISTS(
+                   SELECT 1 FROM tool_calls tc
+                   JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
+                   JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
+                  WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
+                    AND r.status='running'
+                    AND r.cancel_requested_at IS NULL AND r.lease_owner=$3 AND r.attempt=$4
+                    AND r.lease_expires_at>clock_timestamp()
+                    AND root.status='running' AND root.cancel_requested_at IS NULL
+                    AND root.lease_owner=$3 AND root.attempt=$4
+                    AND root.lease_expires_at>clock_timestamp()) active,
+                 EXISTS(SELECT 1 FROM messages WHERE thread_id=$5 AND author_user_id=$6
+                          AND position IS NULL AND shelved_at IS NULL AND NOT withheld
+                          AND steers) steered""",
+            context.tool_call,
+            context.run,
+            context.owner,
+            context.attempt,
+            context.thread,
+            context.user,
+        )
         if row is None or not row["active"]:
             return "device_gone"
         return "steered" if row["steered"] else None
@@ -1669,21 +1692,23 @@ class _BrokerTransport:
 
     async def _job(self, kind: str, request: Mapping[str, object]) -> JobResult:
         context = self._prepared.context
-        job = await self._broker.queue(
-            context.space,
-            context.user,
-            self._prepared.computer.id,
-            context.tool_call,
-            kind,
-            # Each step is also shown to the person in the conversation, see ConnectorExecution.
-            {**request, "frame": True},
-            bot_id=context.bot,
-            unattended=context.unattended,
-            shared=context.shared,
-        )
-        answer = await self._broker.wait_result(
-            context.space, context.user, job, timeout_seconds=100 if "steps" in request else 30
-        )
+        try:
+            answer = await self._broker.ask(
+                context.space,
+                context.user,
+                self._prepared.computer.id,
+                context.tool_call,
+                kind,
+                # Each step is also shown to the person in the conversation, see ConnectorExecution.
+                {**request, "frame": True},
+                bot_id=context.bot,
+                unattended=context.unattended,
+                shared=context.shared,
+                timeout_seconds=_JOB_SECONDS,
+            )
+        except Problem as error:
+            # The computer went away, or stopped being this bot's to use, between two steps.
+            raise OSError(error.title or "This computer can no longer be used.") from error
         if answer is None:
             raise OSError("The computer did not answer the pilot job.")
         return answer
@@ -2256,8 +2281,15 @@ def _fits_one_job(action: PilotAction) -> bool:
 _BUILTINS = {tool.name: tool for tool in builtins()}
 
 
-def _permission_reason(permission: PilotPermission) -> str:
-    return "needs_person" if permission == "ask" else "needs_planner"
+def _not_allowed(tool: str, permission: PilotPermission) -> _Ended:
+    """The end of a plan whose next call the tool gate holds or refuses, and why it does."""
+    if isinstance(permission, PilotRuled):
+        effect, note = permission.effect, permission.note
+    elif permission == "ask":
+        effect, note = "ask", f"A person must approve each {tool} of this bot."
+    else:
+        effect, note = "refuse", f"This bot may not use {tool} now."
+    return _Ended("needs_person" if effect == "ask" else "needs_planner", note)
 
 
 def _uses_point(step: Mapping[str, object]) -> bool:
@@ -2415,39 +2447,45 @@ def _sight_point(
     return min(width - 1, round(across * width)), min(height - 1, round(down * height))
 
 
-async def _authority_effect(
-    work: TenantWork, context: PilotContext, tool: str, policy: Policy = DEFAULT, window: str = ""
-) -> PilotPermission:
+async def _authority_effects(
+    work: TenantWork,
+    context: PilotContext,
+    tools: Collection[str],
+    policy: Policy = DEFAULT,
+    window: str = "",
+) -> dict[str, PilotPermission]:
+    """The live grant of each of these tools. One without a row is refused."""
+    effects: dict[str, PilotPermission] = dict.fromkeys(tools, "refuse")
     if not policy.enabled("AllowScreenPilot"):
-        return "refuse"
-    if tool == "local.browser" and (
+        return effects
+    if "local.browser" in effects and (
         context.unattended
         or context.shared
         or context.audience != context.user
         or not policy.enabled("AllowLocalScreen")
         or not policy.enabled("AllowLocalConnectors")
     ):
-        return "refuse"
-    effect = await work.connection.fetchval(
-        """SELECT target.effect FROM tool_calls tc
+        return effects
+    rows = await work.connection.fetch(
+        """SELECT action.name,target.effect FROM tool_calls tc
              JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
              JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
              JOIN threads h ON h.id=root.thread_id AND h.space_id=r.space_id
              JOIN spaces s ON s.id=r.space_id
              JOIN decision_connections d ON d.space_id=s.id AND d.status='ready'
-             JOIN tools action ON action.space_id=r.space_id AND action.name=$8 AND action.source_kind='builtin'
+             JOIN tools action ON action.space_id=r.space_id AND action.name=ANY($8::text[]) AND action.source_kind='builtin'
                  AND action.state='available'
              JOIN effective_grants(r.bot_id) target ON target.tool_id=action.id
              JOIN tools sight ON sight.space_id=r.space_id AND sight.source_kind='builtin'
-                  AND sight.name=CASE WHEN $8='local.browser' THEN 'local.browser' ELSE 'local.look' END AND sight.state='available'
+                  AND sight.name=CASE WHEN action.name='local.browser' THEN 'local.browser' ELSE 'local.look' END AND sight.state='available'
                  JOIN effective_grants(r.bot_id) own ON own.tool_id=sight.id
             WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
               AND d.kind=ANY($9::text[])
-              AND (($8='local.browser' AND tc.tool_name IN ('local.browser','local_browser')
+              AND ((action.name='local.browser' AND tc.tool_name IN ('local.browser','local_browser')
                     AND tc.arguments->>'action'='pilot' AND tc.arguments->>'tab'=$10
                     AND root.trigger='message' AND h.audience_user_id=r.principal_user_id
                     AND r.principal_user_id=root.principal_user_id)
-                   OR ($8<>'local.browser' AND tc.tool_name IN ('local.pilot','local_pilot')))
+                   OR (action.name<>'local.browser' AND tc.tool_name IN ('local.pilot','local_pilot')))
               AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
               AND r.status='running' AND r.cancel_requested_at IS NULL
               AND r.lease_owner=$6 AND r.attempt=$7
@@ -2464,13 +2502,14 @@ async def _authority_effect(
         context.thread,
         context.owner,
         context.attempt,
-        tool,
+        list(effects),
         list(offered_decision_kinds(policy)),
         window,
     )
-    if effect == "allow":
-        return "allow"
-    return "ask" if effect == "ask" else "refuse"
+    for row in rows:
+        if row["effect"] in ("allow", "ask"):
+            effects[row["name"]] = cast(PilotPermission, row["effect"])
+    return effects
 
 
 def _rule_permission(
@@ -2479,10 +2518,16 @@ def _rule_permission(
     if decision is None:
         return "allow"
     if decision.effect == "ask":
-        return "ask"
-    if decision.effect == "redact" and decision.redacted_json == dict(arguments):
-        return "allow"
-    return "refuse"
+        return PilotRuled(
+            "ask", f'The rule "{decision.rule_name}" asks a person first: {decision.why}.'
+        )
+    if decision.effect == "redact":
+        if decision.redacted_json == dict(arguments):
+            return "allow"
+        return PilotRuled(
+            "refuse", f'The rule "{decision.rule_name}" would change this action: {decision.why}.'
+        )
+    return PilotRuled("refuse", call_refusal(decision))
 
 
 def _exact_action(step: PilotStep) -> PilotAction:

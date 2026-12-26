@@ -26,15 +26,17 @@ from drover.connectors.pilot import (
     PilotComputer,
     PilotContext,
     PilotPermission,
+    PilotRuled,
     PilotRunner,
     PilotScreen,
     PreparedPilot,
-    _authority_effect,
+    _authority_effects,
     _BrokerTransport,
     _browser_rule_arguments,
     _exact_action,
     _Flight,
     _rule_arguments,
+    _rule_permission,
     _SystemOneDecider,
 )
 from drover.connectors.pilot_plan import PilotPlan, PilotPlanError
@@ -43,6 +45,8 @@ from drover.connectors.pilot_watcher import PilotCorrection, PilotWatchState
 from drover.data import TenantWork
 from drover.decisions import service
 from drover.decisions.client import Failure
+from drover.http import Problem
+from drover.rules.types import Effect, RuleDecision
 
 PHONE = 'e1 FrameLayout\n  e2 Button "Play" at 40,90\n  e5 Button "Exit" at 40,190'
 
@@ -189,13 +193,13 @@ class _AuthorityConnection:
     def __init__(self, effect: object) -> None:
         self.effect = effect
 
-    async def fetchval(self, query: str, *values: object) -> object:
+    async def fetch(self, query: str, *values: object) -> list[dict[str, object]]:
         assert "root.lease_owner=$6" in query
         assert "root.cancel_requested_at IS NULL" in query
         assert "fast_computer_use" in query
         assert len(values) == 10
         assert values[5:7] == ("worker-1", 3)
-        return self.effect
+        return [{"name": "local.click", "effect": self.effect}] if self.effect else []
 
 
 class _AuthorityWork:
@@ -215,14 +219,9 @@ async def test_action_authority_fails_closed_on_reassignment_or_cancellation() -
         "worker-1",
         3,
     )
-    assert (
-        await _authority_effect(cast(TenantWork, _AuthorityWork("allow")), context, "local.click")
-        == "allow"
-    )
-    assert (
-        await _authority_effect(cast(TenantWork, _AuthorityWork(None)), context, "local.click")
-        == "refuse"
-    )
+    for held, effect in (("allow", "allow"), ("ask", "ask"), ("deny", "refuse"), (None, "refuse")):
+        work = cast(TenantWork, _AuthorityWork(held))
+        assert await _authority_effects(work, context, {"local.click"}) == {"local.click": effect}
 
 
 def test_plan_refuses_a_move_mixing_a_point_and_a_watched_word() -> None:
@@ -1211,6 +1210,57 @@ async def test_a_held_scroll_or_a_provider_failure_keeps_what_was_read() -> None
     assert result["reason"] == "done" and result["unsure"] == ["one", "two"]
 
 
+async def test_two_steps_over_one_list_keep_each_line_once() -> None:
+    page = "\n".join(f"line {number}" for number in range(5))
+    gather: dict[str, object] = {"intent": "Gather", "collect": {"keep": "fits", "screens": 1}}
+    result, _, decisions = await _judged(
+        lambda state, asked, _: {**dict.fromkeys(asked, 0.9), "k1": 0.1, "k2": 0.5},
+        _plan(gather, gather),
+        Computer(page),
+    )
+    assert result["reason"] == "done"
+    # The dropped line is asked about again, since the second step may want it, and is kept by it
+    # no more than by the first.
+    assert [len(asked) for _, asked in decisions.requests] == [5, 1]
+    assert result["collected"] == ["line 2", "line 3", "line 4"] and result["unsure"] == ["line 1"]
+
+
+async def test_a_list_the_watcher_starts_again_keeps_each_line_once() -> None:
+    lines = [f"line {number}" for number in range(12)]
+    gather: dict[str, object] = {"intent": "Gather", "collect": {"keep": "fits", "screens": 4}}
+    looks = 0
+
+    async def watch(state: PilotWatchState) -> PilotCorrection:
+        nonlocal looks
+        looks += 1
+        if looks > 1:
+            return PilotCorrection("continue", None)
+        for _ in range(60):
+            await asyncio.sleep(0)
+        return PilotCorrection("correct", "go on", _collect(4).steps)
+
+    class Slow(_Pages):
+        async def batch(
+            self, window: str, actions: tuple[PilotAction, ...], side: int | None
+        ) -> PilotActionResult:
+            for _ in range(20):
+                await asyncio.sleep(0)
+            return await super().batch(window, actions, side)
+
+    computer = Slow(*("\n".join(lines[at : at + 4]) for at in range(0, 9, 2)))
+    decider = _SystemOneDecider(
+        cast(service.Decisions, Decisions(lambda _, asked, __: dict.fromkeys(asked, 0.9))),
+        None,
+        platform="android",
+    )
+    result = await PilotRunner(Authority(), computer, decider, watch, 1).run(
+        _plan(_tap("line 0"), gather)
+    )
+    assert result["reason"] == "done" and looks >= 1
+    collected = cast(list[str], result["collected"])
+    assert len(collected) >= 8 and len(collected) == len(set(collected))
+
+
 # A computer without the queue -----------------------------------------------------------------
 
 
@@ -1251,12 +1301,12 @@ async def test_an_old_computer_still_collects() -> None:
 
 
 class _Peer:
-    def __init__(self, *replies: JobResult) -> None:
+    def __init__(self, *replies: JobResult | Exception) -> None:
         self.replies = list(replies)
         self.calls: list[tuple[str, dict[str, object]]] = []
         self.timeout = 0.0
 
-    async def queue(
+    async def ask(
         self,
         space: UUID,
         user: UUID,
@@ -1264,21 +1314,21 @@ class _Peer:
         call: UUID,
         kind: str,
         request: object,
+        *,
+        timeout_seconds: float,
         **options: object,
-    ) -> UUID:
+    ) -> JobResult:
         self.calls.append(
             (ConnectorBroker._wire_kind(kind, request), cast(dict[str, object], request))
         )
-        return uuid4()
-
-    async def wait_result(
-        self, space: UUID, user: UUID, job: UUID, *, timeout_seconds: float
-    ) -> JobResult:
         self.timeout = timeout_seconds
-        return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
 
-def _wire(platform: str, *replies: JobResult) -> tuple[_BrokerTransport, _Peer]:
+def _wire(platform: str, *replies: JobResult | Exception) -> tuple[_BrokerTransport, _Peer]:
     peer = _Peer(*replies)
     return _BrokerTransport(cast(ConnectorBroker, peer), _prepared(platform)), peer
 
@@ -1309,6 +1359,31 @@ async def test_a_phone_screen_used_by_its_picture_is_not_waited_for_as_long() ->
     transport, peer = _wire("android", _DONE)
     await transport.batch("7", (PilotAction("local.click", {"do": "click"}),), 1024)
     assert peer.calls[0][1]["settleMs"] == 400
+
+
+async def test_a_person_at_the_computer_has_time_to_answer() -> None:
+    """An app the person has not let bots into asks on the computer for a minute."""
+    transport, peer = _wire("android", JobResult({"tree": "[ok] Go"}, False, False), _DONE)
+    await transport.read("7")
+    assert peer.timeout >= 75
+    await transport.single("7", PilotAction("local.click", {"do": "click"}))
+    assert peer.timeout >= 75
+
+
+async def test_a_computer_that_went_away_keeps_what_was_done() -> None:
+    gone = Problem(409, "That computer is not connected.")
+    transport, _ = _wire("android", _DONE, _DONE, gone)
+    result = await PilotRunner(Authority(), transport, Decider()).run(
+        _plan(_step("One"), _step("Two"))
+    )
+    assert (result["reason"], result["note"]) == ("device_gone", gone.title)
+    assert (result["stepsDone"], result["actions"]) == (1, 1)
+    assert result["screen"] == "[ok] Done"
+
+    transport, _ = _wire("android", _DONE, gone)
+    result = await PilotRunner(Authority(), transport, Decider()).run(_collect(3))
+    assert (result["reason"], result["note"]) == ("device_gone", gone.title)
+    assert result["collected"] == ["kept"] and result["unsure"] == ["unsure"]
 
 
 @pytest.mark.parametrize("count", [0, 21])
@@ -1507,6 +1582,45 @@ async def test_a_reviewed_press_is_looked_at_again_before_it_is_repeated() -> No
         computer,
     )
     assert result["reason"] == "done" and len(computer.acted) == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason", "note"),
+    [
+        ("ask", "needs_person", "A person must approve each local.click of this bot."),
+        ("refuse", "needs_planner", "This bot may not use local.click now."),
+        (PilotRuled("ask", "The rule asks."), "needs_person", "The rule asks."),
+        (PilotRuled("refuse", "The rule says no."), "needs_planner", "The rule says no."),
+    ],
+)
+async def test_a_step_the_gate_holds_says_why(
+    answer: PilotPermission, reason: str, note: str
+) -> None:
+    computer = Computer()
+    result = await PilotRunner(
+        Authority(lambda tool, _: answer if tool == "local.click" else "allow"), computer, Decider()
+    ).run(_plan(_tap("One")))
+    assert (result["reason"], result["note"]) == (reason, note)
+    assert computer.acted == []
+
+
+def test_a_rule_answers_in_its_own_words() -> None:
+    def ruled(effect: Effect, changed: object = None) -> PilotPermission:
+        decision = RuleDecision(
+            effect, "it names a shop", uuid4(), "No shops", redacted_json=changed
+        )
+        return _rule_permission(decision, {"text": "shop"})
+
+    assert ruled("block") == PilotRuled(
+        "refuse", 'The rule "No shops" does not allow this: it names a shop.'
+    )
+    assert ruled("ask") == PilotRuled(
+        "ask", 'The rule "No shops" asks a person first: it names a shop.'
+    )
+    assert ruled("redact", {"text": "shop"}) == "allow"
+    assert ruled("redact", {"text": "***"}) == PilotRuled(
+        "refuse", 'The rule "No shops" would change this action: it names a shop.'
+    )
 
 
 async def test_a_message_during_a_slow_gate_stops_the_dispatch() -> None:

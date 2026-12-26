@@ -91,6 +91,8 @@ _ANDROID_SIGHT_SETTLE_MS = 400
 # Asks for a JPEG. Without a quality a computer sends a PNG, which is several times larger.
 _PICTURE_QUALITY = 85
 _READ_SECONDS = 15.0
+# How long the browser add-on gives a person to sign in by themselves (HandoffTimeoutMs).
+_HANDOFF_SECONDS = 300
 # How a reading after a done action may fail. None of these make the action a failure.
 _UNANSWERED = (Problem, ValueError, OSError, asyncpg.PostgresError, asyncpg.InterfaceError)
 # What a computer answers when it does not know queues. It has done nothing then.
@@ -227,6 +229,8 @@ class ConnectorExecution:
             allowed = min(self._timeout(call.arguments), self._longest)
             request["timeoutSeconds"] = allowed
             running = allowed + _MARGIN
+        elif call.tool_name == "local.browser" and call.arguments.get("action") == "handoff":
+            running = _HANDOFF_SECONDS + _MARGIN
         result = await self._ask(call, computer, kind, request, call.wait_seconds, running)
         if result is None:
             return self._error("The computer did not finish this call in time.", computer.name)
@@ -290,7 +294,7 @@ class ConnectorExecution:
         seconds: float,
         running: float = 0,
     ) -> JobResult | None:
-        job = await self._broker.queue(
+        return await self._broker.ask(
             call.space_id,
             call.user_id,
             computer.id,
@@ -300,11 +304,6 @@ class ConnectorExecution:
             bot_id=call.bot_id,
             unattended=call.unattended,
             shared=call.shared,
-        )
-        return await self._broker.wait_result(
-            call.space_id,
-            call.user_id,
-            job,
             timeout_seconds=seconds,
             running_seconds=running,
         )

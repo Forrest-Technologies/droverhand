@@ -34,6 +34,8 @@ PAIRING_LIFETIME = timedelta(minutes=10)
 CONNECTED_WINDOW = timedelta(seconds=60)
 LAST_SEEN_WRITE_INTERVAL = timedelta(seconds=20)
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+# After a deletion ``gone``: the calls that wait for those jobs end now, not at their next poll.
+_TELL_GONE = "SELECT pg_notify($2,replace(id::text,'-','')) FROM gone"
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,8 +233,11 @@ class Connectors:
                     JOB_CHANNEL,
                 )
                 await work.connection.execute(
-                    "DELETE FROM connector_jobs WHERE connector_id=$1 AND status<>'done'",
+                    f"""WITH gone AS (DELETE FROM connector_jobs
+                            WHERE connector_id=$1 AND status<>'done' RETURNING id)
+                        {_TELL_GONE}""",  # noqa: S608 - fixed text.
                     identity.connector_id,
+                    JOB_CHANNEL,
                 )
                 seen: datetime | None = None
             else:
@@ -262,7 +267,11 @@ class Connectors:
             incompatible = [job["id"] for job in jobs if not connector_job_allowed(current, job)]
             if incompatible:
                 await work.connection.execute(
-                    "DELETE FROM connector_jobs WHERE id=ANY($1::uuid[])", incompatible
+                    f"""WITH gone AS (DELETE FROM connector_jobs
+                            WHERE id=ANY($1::uuid[]) RETURNING id)
+                        {_TELL_GONE}""",  # noqa: S608 - fixed text.
+                    incompatible,
+                    JOB_CHANNEL,
                 )
             await work.commit()
 
@@ -322,10 +331,12 @@ class Connectors:
             )
             if request.onlyChosenBots:
                 await work.connection.execute(
-                    """DELETE FROM connector_jobs j USING tool_calls c,runs r
-                        WHERE j.connector_id=$1 AND j.tool_call_id=c.id AND c.run_id=r.id
-                          AND NOT (r.bot_id=ANY($2::uuid[]))""",
+                    f"""WITH gone AS (DELETE FROM connector_jobs j USING tool_calls c,runs r
+                            WHERE j.connector_id=$1 AND j.tool_call_id=c.id AND c.run_id=r.id
+                              AND NOT (r.bot_id=ANY($3::uuid[])) RETURNING j.id)
+                        {_TELL_GONE}""",  # noqa: S608 - fixed text.
                     connector_id,
+                    JOB_CHANNEL,
                     list(wanted),
                 )
             await work.commit()
@@ -347,6 +358,12 @@ class Connectors:
             )
             if row is None or (stamp is not None and row["credential_stamp"] != stamp):
                 return False
+            await work.connection.execute(
+                f"""WITH gone AS (DELETE FROM connector_jobs WHERE connector_id=$1 RETURNING id)
+                    {_TELL_GONE}""",  # noqa: S608 - fixed text.
+                connector_id,
+                JOB_CHANNEL,
+            )
             await work.connection.execute("DELETE FROM connectors WHERE id=$1", connector_id)
             await self._audit(
                 work.connection,

@@ -75,6 +75,8 @@ Tree reads and screenshots have separate rule checks. A failed optional screensh
 the authorized tree. Typing requires a named control or element reference.
 
 The server gives a queue up to 100 seconds to report the result of its 90-second device budget.
+Every other pilot job has as long, since the computer may ask its person about an app first. A
+computer that does not take the job is given up on sooner ([23-local-connector.md](23-local-connector.md)).
 An expired claim cannot redeliver browser input. When sharing stops, the extension reports the
 confirmed prefix without a screenshot or page text. If withdrawal reaches the server before that
 report, the pilot reports takeover and warns that delivery is unconfirmed. Check the tab before
@@ -142,7 +144,7 @@ For each screen, the pilot reads the tree and sends the decision model one reque
 - at or below 0.25, it is dropped;
 - in between, or left unanswered, it goes into `unsure`, which is what is left for the bot's model to judge.
 
-Then the window is scrolled down one screen, through the tool gate as any scroll is, and the next screen is read. On a computer that knows `screen_queue` the scroll is a one-step batch and brings the next screen back with it. The next screen is fetched while the lines of the last one are being judged. A line that only moved is not asked about again. The step ends at the number of `screens` asked for (6 when left out, 15 at most), when a scroll shows no line that was not seen before, or at 120 lines kept and unsure together, counted over the whole plan. When the lines still being judged could reach that number, they are waited for before another scroll. The fast lane's budgets, the person's message and the computer's refusals end it as they end any step, and what was kept so far is still returned.
+Then the window is scrolled down one screen, through the tool gate as any scroll is, and the next screen is read. On a computer that knows `screen_queue` the scroll is a one-step batch and brings the next screen back with it. The next screen is fetched while the lines of the last one are being judged. A line that only moved is not asked about again, and neither is one that an earlier collecting step of the plan kept or was unsure of, so each line comes back once. The step ends at the number of `screens` asked for (6 when left out, 15 at most), when a scroll shows no line that was not seen before, or at 120 lines kept and unsure together, counted over the whole plan. When the lines still being judged could reach that number, they are waited for before another scroll. The fast lane's budgets, the person's message and the computer's refusals end it as they end any step, and what was kept so far is still returned.
 
 The tool result carries `collected` and `unsure` as lists of lines, labelled as text from the screen. The decision model wrote none of it: it only chose which of the window's own lines go back ([ADR 0052](../adr/0052-a-decision-model-may-choose-which-screen-lines-go-back-to-the-bot.md)). A collecting step has no `do`, is never sent ahead in a batch, and acts on nothing but the scroll.
 
@@ -150,8 +152,8 @@ The tool result carries `collected` and `unsure` as lists of lines, labelled as 
 
 `local.pilot` holds no grant for acting. Before each action it asks the gate exactly what a call of `local.click`, `local.type`, `local.key` or `local.scroll` with the same arguments would be asked: the live grant, the approval level, the person's approval of this screen, and the rules. Before every read of the window's tree it asks the same of `local.look` with `treeOnly`, and before every picture it asks it of `local.look` without, so a rule that lets a bot read a window as text only also keeps its picture from the decision model's provider. The plan's actions and seconds are checked again just before each action. Every step of a batch is asked before the batch is sent, each as its own call and all in one database transaction; a step the gate holds ends the batch before it, and nothing the gate has not answered for leaves the server. Between the steps of a batch the gate is not asked again ([ADR 0051](../adr/0051-a-batch-of-screen-actions-is-gated-before-it-is-sent.md)). A touch is asked as `local.click`, with where its first finger starts under the names a click uses (`element`, `x`, `y`) and every point of every finger in `strokes`. The gate reads the names the tool's own call has (`window`, `computer`, `double`). When the gate took more than 50 ms, the person's message is looked for once more before anything is sent. A batch is also cut where its steps' longest possible time would pass the plan's seconds, and its first step waits no longer than what is left of them.
 
-- A grant taken away, an approval withdrawn or a rule that says no stops the plan at the next action, in the gate's own words.
-- An answer that would ask a person is a stop too. The fast lane asks nobody.
+- A grant taken away, an approval withdrawn or a rule that says no stops the plan at the next action. The result's `note` names the rule and why it applies, as the gate does for an ordinary call, or the tool that the bot may not use now.
+- An answer that would ask a person is a stop too, and the `note` says what asks. The fast lane asks nobody.
 - A verb whose tool the run was not offered is not a choice for the decision model at all.
 - A rule that changes an action's arguments stops the plan: the bot decides what to do then.
 
@@ -166,11 +168,11 @@ The result names one reason. The bot's model reads it and goes on with the ordin
 | `done` | Every step's `expect` came true. |
 | `stuck` | No pick good enough after the tries above, a screen outside the plan, something in the way, the same action changing nothing, too many actions on one step, a provider failure or timeout after one retry, or no decision model left. |
 | `needs_planner` | A `commit` step, a screen that looks like it cannot be undone, an action the fast lane was not given, a no from the tool gate, or the watcher said stop. |
-| `needs_person` | The computer answered that only its person can go on (`needs_person`). |
+| `needs_person` | The computer answered that only its person can go on (`needs_person`), or the tool gate would ask a person. |
 | `person_took_over` | The computer answered that its person paused the screen or took it back (`paused`). |
 | `steered` | The person sent the run a message, typed or spoken in a call. The fast lane ends so the bot's model reads it now. |
 | `budget` | The plan's or the server's actions or seconds are used, or the run's own limits are. |
-| `device_gone` | The computer stopped answering. |
+| `device_gone` | The computer stopped answering, was disconnected or may no longer be used by this bot. What was done and collected by then is still returned. |
 
 The computer's refusal sentences are for a bot to read. The fast lane branches on the fixed word beside them (`ConnectorRefusalCodes`). A computer too old to send one ends the plan `stuck` with its sentence.
 

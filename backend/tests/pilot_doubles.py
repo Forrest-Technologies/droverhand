@@ -12,6 +12,7 @@ from drover.connectors.pilot import (
     PilotPermission,
     PilotScreen,
     PilotTick,
+    _Ended,
 )
 from drover.connectors.pilot_plan import PilotCollect, PilotPlan, PilotStep
 
@@ -37,6 +38,8 @@ class Authority:
         self, requests: tuple[tuple[str, Mapping[str, object]], ...]
     ) -> tuple[PilotPermission, ...]:
         self.asked.append(requests)
+        if (interrupted := await self.interrupted()) is not None:
+            raise _Ended(interrupted)
         return tuple(self.gate(tool, arguments) for tool, arguments in requests)
 
     async def interrupted(self) -> str | None:

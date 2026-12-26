@@ -39,6 +39,8 @@ FRAME_SECONDS = 20.0
 _MAX_FRAMES_AWAITED = 1024
 CLAIM_SECONDS = 25.0
 LEASE = timedelta(seconds=45)
+# How long a job may wait for its computer to take it while that computer does nothing else.
+UNCLAIMED_SECONDS = 30.0
 _MAX_CAPTURED_OUTPUT = 1024 * 1024
 _MAX_CAPTURED_OUTPUT_TOTAL = 8 * 1024 * 1024
 _MAX_OUTPUT_ENTRIES = 256
@@ -216,6 +218,14 @@ def _did_something(answer: ConnectorJobResultRequest) -> bool:
     return value.get("done") is not False and value.get("stop") != "refused"
 
 
+async def _woken(wake: asyncio.Event, seconds: float) -> None:
+    """Wait to be woken for up to ``seconds``, and never past the poll a lost wake falls back on."""
+    try:
+        await asyncio.wait_for(wake.wait(), min(seconds, 5.0))
+    except TimeoutError:
+        pass
+
+
 @dataclass(frozen=True, slots=True)
 class _AwaitedFrame:
     """An answered job whose computer may send one picture for the person's own conversation."""
@@ -278,6 +288,7 @@ class ConnectorBroker:
         bot_id: UUID | None = None,
         unattended: bool = False,
         shared: bool = False,
+        job_id: UUID | None = None,
     ) -> UUID:
         if kind not in _KINDS:
             raise ValueError("Unknown connector job kind.")
@@ -286,7 +297,7 @@ class ConnectorBroker:
         encoded = json.dumps(request, separators=(",", ":"), ensure_ascii=False)
         if len(encoded.encode()) > MAX_RESULT_BYTES:
             raise ValueError("A connector job request must be at most 2 MiB.")
-        job_id = uuid7()
+        job_id = job_id or uuid7()
         async with self._scope(space_id, user_id).begin() as work:
             connector = await work.connection.fetchrow(
                 """SELECT paired_at,only_chosen_bots,platform,last_seen_at
@@ -310,25 +321,19 @@ class ConnectorBroker:
             last_seen = connector["last_seen_at"]
             if last_seen is None or datetime.now(UTC) - last_seen > timedelta(seconds=60):
                 raise Problem(409, "That computer is not connected.")
-            if connector["only_chosen_bots"] and (
-                bot_id is None
-                or not await work.connection.fetchval(
-                    "SELECT true FROM connector_bots WHERE connector_id=$1 AND bot_id=$2",
-                    connector_id,
-                    bot_id,
-                )
-            ):
-                raise Problem(403, "That bot is not allowed to use this computer.")
-            count = await work.connection.fetchval(
-                "SELECT count(*) FROM connector_jobs WHERE connector_id=$1 AND status<>'done'",
-                connector_id,
-            )
-            if count >= MAX_ACTIVE_JOBS:
-                raise Problem(409, "That computer is busy.")
-            await work.connection.execute(
-                """INSERT INTO connector_jobs(id,space_id,audience_user_id,connector_id,tool_call_id,
-                       kind,request,status,unattended,shared,created_at)
-                   VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'queued',$8,$9,now())""",
+            # One statement, sent once the computer is locked: it reads what is true by then.
+            queued = await work.connection.fetchrow(
+                """WITH now_true AS MATERIALIZED (
+                       SELECT NOT $10 OR EXISTS(SELECT 1 FROM connector_bots
+                                WHERE connector_id=$4 AND bot_id=$11) chosen,
+                              (SELECT count(*) FROM connector_jobs
+                                WHERE connector_id=$4 AND status<>'done')<$12 room
+                   ), added AS (
+                       INSERT INTO connector_jobs(id,space_id,audience_user_id,connector_id,
+                              tool_call_id,kind,request,status,unattended,shared,created_at)
+                       SELECT $1,$2,$3,$4,$5,$6,$7::jsonb,'queued',$8,$9,now()
+                         FROM now_true WHERE chosen AND room RETURNING id)
+                   SELECT chosen,room,(SELECT pg_notify($13,$14) FROM added) FROM now_true""",
                 job_id,
                 space_id,
                 user_id,
@@ -338,11 +343,57 @@ class ConnectorBroker:
                 storable(encoded),
                 unattended,
                 shared,
+                connector["only_chosen_bots"],
+                bot_id,
+                MAX_ACTIVE_JOBS,
+                JOB_CHANNEL,
+                connector_id.hex,
             )
-            await work.connection.execute("SELECT pg_notify($1,$2)", JOB_CHANNEL, connector_id.hex)
+            if queued is None or not queued["chosen"]:
+                raise Problem(403, "That bot is not allowed to use this computer.")
+            if not queued["room"]:
+                raise Problem(409, "That computer is busy.")
             await work.commit()
         self._wakes.wake(connector_id)
         return job_id
+
+    async def ask(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        connector_id: UUID,
+        tool_call_id: UUID,
+        kind: str,
+        request: object,
+        *,
+        bot_id: UUID | None = None,
+        unattended: bool = False,
+        shared: bool = False,
+        timeout_seconds: float,
+        running_seconds: float = 0.0,
+    ) -> JobResult | None:
+        """Queue a job and wait for its result, as ``queue`` and ``wait_result`` do.
+
+        It listens before the job is there, so it need not look for an answer nobody can have
+        given yet.
+        """
+        job_id = uuid7()
+        async with self._wakes.listen(job_id, remote=True) as wake:
+            await self.queue(
+                space_id,
+                user_id,
+                connector_id,
+                tool_call_id,
+                kind,
+                request,
+                bot_id=bot_id,
+                unattended=unattended,
+                shared=shared,
+                job_id=job_id,
+            )
+            return await self._poll_result(
+                space_id, user_id, job_id, timeout_seconds, running_seconds, wake, look=False
+            )
 
     async def claim(
         self,
@@ -370,10 +421,7 @@ class ConnectorBroker:
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:
                     return None
-                try:
-                    await asyncio.wait_for(wake.wait(), min(remaining, 5.0))
-                except TimeoutError:
-                    pass
+                await _woken(wake, remaining)
 
     async def _unclaim(self, identity: ConnectorIdentity, job: ConnectorJobAssignment) -> None:
         """Queue again a job whose assignment was never sent, so nothing can have acted on it."""
@@ -498,6 +546,8 @@ class ConnectorBroker:
             if not self._picture_type(request.picture):
                 raise Problem(400, "A picture must be a PNG or a JPEG.")
         async with self._scope(identity.space_id, identity.user_id).begin() as work:
+            # The computer before its job, as a heartbeat and a state change lock them.
+            await self._touch(work.connection, identity.connector_id, datetime.now(UTC))
             job = await work.connection.fetchrow(
                 "SELECT * FROM connector_jobs WHERE id=$1 FOR UPDATE", job_id
             )
@@ -520,7 +570,6 @@ class ConnectorBroker:
                 storable(json.dumps(stored, ensure_ascii=False)),
                 job_id,
             )
-            await self._touch(work.connection, identity.connector_id, datetime.now(UTC))
             await work.connection.execute("SELECT pg_notify($1,$2)", JOB_CHANNEL, job_id.hex)
             await work.commit()
             if request.picture is not None:
@@ -608,7 +657,9 @@ class ConnectorBroker:
         """The job's result, or none after ``timeout_seconds``.
 
         A computer that took the job has ``running_seconds`` from then, if that is longer, for
-        as long as it holds the job.
+        as long as it holds the job. One that stopped renewing its claim is not waited for, and
+        neither is one that has left the job alone for ``UNCLAIMED_SECONDS`` while it held no
+        other: many computers do one job at a time.
         """
         async with self._wakes.listen(job_id, remote=timeout_seconds > 0) as wake:
             return await self._poll_result(
@@ -623,9 +674,15 @@ class ConnectorBroker:
         timeout_seconds: float,
         running_seconds: float,
         wake: asyncio.Event,
+        *,
+        look: bool = True,
     ) -> JobResult | None:
         try:
-            deadline, running_until = monotonic() + max(timeout_seconds, 0), 0.0
+            started, running_until = monotonic(), 0.0
+            deadline = started + max(timeout_seconds, 0)
+            unclaimed_until = started + UNCLAIMED_SECONDS
+            if not look:
+                await _woken(wake, deadline - started)
             while True:
                 wake.clear()
                 async with self._scope(space_id, user_id).begin() as work:
@@ -636,12 +693,16 @@ class ConnectorBroker:
                                DELETE FROM connector_jobs WHERE id=$1 AND status='done'
                                RETURNING status,tool_call_id,result::text AS result
                            )
-                           SELECT status,tool_call_id,result,false AS held FROM consumed
+                           SELECT status,tool_call_id,result,false AS held,false AS busy
+                             FROM consumed
                            UNION ALL
-                           SELECT status,tool_call_id,NULL::text,
-                                  status='claimed' AND lease_expires_at>now()
-                             FROM connector_jobs
-                            WHERE id=$1 AND status<>'done'""",
+                           SELECT j.status,j.tool_call_id,NULL::text,
+                                  j.status='claimed' AND j.lease_expires_at>now(),
+                                  EXISTS(SELECT 1 FROM connector_jobs o
+                                          WHERE o.connector_id=j.connector_id AND o.id<>j.id
+                                            AND o.status='claimed' AND o.lease_expires_at>now())
+                             FROM connector_jobs j
+                            WHERE j.id=$1 AND j.status<>'done'""",
                         job_id,
                     )
                     if row is not None and row["status"] == "done":
@@ -669,20 +730,31 @@ class ConnectorBroker:
                 if row is None:
                     return None
                 now = monotonic()
-                running_until = running_until or (now + running_seconds if row["held"] else 0.0)
-                remaining = (max(deadline, running_until) if row["held"] else deadline) - now
+                if row["held"]:
+                    running_until = running_until or now + running_seconds
+                    remaining = max(deadline, running_until) - now
+                elif row["status"] == "claimed":
+                    remaining = 0.0
+                else:
+                    if row["busy"]:
+                        unclaimed_until = now + UNCLAIMED_SECONDS
+                    remaining = min(deadline, unclaimed_until) - now
                 if remaining <= 0:
                     async with self._scope(space_id, user_id).begin() as work:
-                        await work.connection.execute(
-                            "DELETE FROM connector_jobs WHERE id=$1", job_id
+                        # A job answered or taken since the look above is looked at again.
+                        ended = await work.connection.fetchval(
+                            """DELETE FROM connector_jobs WHERE id=$1 AND status<>'done'
+                                 AND ($2 OR status='queued' OR lease_expires_at<=now())
+                               RETURNING true""",
+                            job_id,
+                            row["held"],
                         )
                         await work.commit()
+                    if not ended:
+                        continue
                     self._wakes.wake(job_id)
                     return None
-                try:
-                    await asyncio.wait_for(wake.wait(), min(remaining, 5.0))
-                except TimeoutError:
-                    pass
+                await _woken(wake, remaining)
         except asyncio.CancelledError:
             async with self._scope(space_id, user_id).begin() as work:
                 await work.connection.execute("DELETE FROM connector_jobs WHERE id=$1", job_id)
