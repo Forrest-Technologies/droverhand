@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from drover.awareness import log
 from drover.awareness.events import Event, record_event
-from drover.awareness.evidence import CONVERSATION
+from drover.awareness.evidence import CONVERSATION, NOTE
 from drover.awareness.items import Connection
 from drover.awareness.sources import reader_of
 from drover.policy import Policy
@@ -64,7 +64,7 @@ class Found:
 def needed(sources: Collection[str], watched: Collection[str]) -> frozenset[str]:
     """The sources to read before somebody is told that a thing did not arrive: where it was said,
     or the mailbox when it was only said in a chat."""
-    named = frozenset(sources) - {CONVERSATION}
+    named = frozenset(sources) - {CONVERSATION, NOTE}
     return named or frozenset({"mail"}) & frozenset(watched)
 
 

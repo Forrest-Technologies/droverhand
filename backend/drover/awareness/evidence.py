@@ -20,6 +20,7 @@ from drover.awareness.sources import kind_of_server
 
 MESSAGE: Final = "message:"
 CONVERSATION: Final = "conversation"
+NOTE: Final = "note"
 _TITLE_CHARACTERS: Final = 120
 _REFERENCE_CHARACTERS: Final = 400
 _SHORTEST_ID: Final = 4

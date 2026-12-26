@@ -433,7 +433,7 @@ class Runtime:
             own_words_only = looks_back or is_review(run["trigger"], row["thread_origin"])
             if looks_back:
                 review = (
-                    await prepare_dream(db, claim.thread)
+                    await prepare_dream(db, claim.thread, self.policy)
                     if row["dreams"]
                     else await prepare_skill_review(db, claim.thread, claim.bot)
                 )

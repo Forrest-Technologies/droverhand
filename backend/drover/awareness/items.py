@@ -22,7 +22,8 @@ LISTS: Final = ("goals", "upcoming", "loops", "ideas")
 _ROWS: Final = ("upcoming", "loops")
 # Which list a kind is shown in, and the kind an entry written into a list becomes.
 _LIST_OF: Final = "CASE WHEN {0}.kind IN ('promise','expectation') THEN 'loops' ELSE 'upcoming' END"
-_KIND_OF: Final = """CASE WHEN n.list<>'loops' THEN 'observation'
+_KIND_OF: Final = """CASE WHEN n.list<>'loops' THEN
+    CASE WHEN n.kind='watch' THEN 'watch' ELSE 'observation' END
   WHEN n.owed_by IS NULL THEN 'promise' ELSE 'expectation' END"""
 _MOMENT: Final = "(to_jsonb({0} AT TIME ZONE 'UTC')#>>'{{}}')||'+00:00'"
 
@@ -48,7 +49,7 @@ def plan_sql(person: str, *, noticed_by: bool = False) -> str:
               'id',i.id,'text',i.title,'due',{_MOMENT.format("i.due_at")},
               'source',i.evidence->0->>'source','source_ref',i.evidence->0->>'ref',
               'evidence',i.evidence,'owed_by',i.owed_by,'tainted',i.tainted,'updated_at',{_MOMENT.format("i.updated_at")},
-              'bot_id',i.noticed_by_bot_id{name}) ORDER BY i.updated_at,i.id) AS entries
+              'bot_id',i.noticed_by_bot_id,'kind',i.kind{name}) ORDER BY i.updated_at,i.id) AS entries
           FROM awareness_items i
           WHERE i.audience_user_id={person} AND i.state IN ('open','waiting') GROUP BY 1) shown
         ),'{{}}'::jsonb) FROM person_plans p WHERE p.audience_user_id={person})"""  # noqa: S608 - fixed text.
@@ -80,7 +81,8 @@ written AS (
     n.bot_id,coalesce(n.tainted,false),$4,n.updated_at,$4,
     CASE WHEN n.list='loops' AND n.owed_by IS NOT NULL THEN n.due END
   FROM jsonb_to_recordset($6::jsonb) AS n(id uuid,list text,text text,due timestamptz,source text,
-    source_ref text,evidence jsonb,owed_by text,tainted boolean,bot_id uuid,updated_at timestamptz)
+    source_ref text,evidence jsonb,owed_by text,tainted boolean,bot_id uuid,updated_at timestamptz,
+    kind text)
   ON CONFLICT (space_id,id) DO UPDATE SET
     kind=CASE WHEN i.kind='watch' AND excluded.kind='observation' THEN i.kind ELSE excluded.kind END,
     title=excluded.title,owed_by=excluded.owed_by,due_at=excluded.due_at,state='open',
@@ -135,10 +137,12 @@ async def save_plan(
 
 
 async def made_of(db: Connection, user: UUID, ref: str) -> list[asyncpg.Record]:
-    """Every matter this source is evidence of, open or not, the open ones first."""
+    """Every matter this source is evidence of, open or not, the open ones first. A pattern only
+    counts it as an example."""
     return await db.fetch(
         """SELECT id,state,evidence::text AS evidence FROM awareness_items
-           WHERE audience_user_id=$1 AND evidence @> jsonb_build_array(jsonb_build_object('ref',$2::text))
+           WHERE audience_user_id=$1 AND kind<>'watch'
+             AND evidence @> jsonb_build_array(jsonb_build_object('ref',$2::text))
            ORDER BY state IN ('open','waiting') DESC,updated_at DESC""",
         user,
         ref,

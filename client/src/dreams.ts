@@ -5,7 +5,7 @@ import type { BotPlanList } from './botInitiative.ts'
 import { ApiError } from './http.ts'
 import { lists } from './initiativeDraft.ts'
 
-export const dreamKinds = ['retired', 'merged', 'reworded', 'added'] as const
+export const dreamKinds = ['retired', 'merged', 'reworded', 'added', 'linked'] as const
 export type DreamKind = typeof dreamKinds[number]
 export type DreamEntry = { text: string; due: string | null }
 export type DreamSource = { threadId: string; messageId: string }
@@ -33,7 +33,7 @@ export type Dream = {
 }
 
 export const kindTitles: Record<DreamKind, string> = {
-    retired: 'Retired', merged: 'Merged', reworded: 'Reworded', added: 'New',
+    retired: 'Retired', merged: 'Merged', reworded: 'Reworded', added: 'New', linked: 'Linked',
 }
 
 /** Where an entry is kept, as the bot's records name it. */

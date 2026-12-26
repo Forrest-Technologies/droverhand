@@ -250,7 +250,7 @@ async function check(page, origin, width) {
     await field('Start').fill('20:00')
     await field('Weekday brief time').fill('07:45')
     await field('Change feed, ' + feed.toolId).press('Space')
-    await fit('Proposed memory changes')
+    await fit('Overnight changes to notes')
     await page.keyboard.press('Escape')
     await act('Keep editing')
     await alternate('Save settings')

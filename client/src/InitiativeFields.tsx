@@ -219,14 +219,14 @@ export function SettingsFields({
                 />
             </View>
             <Select
-                title="Proposed memory changes"
+                title="Overnight changes to notes"
                 labels={{ review: 'Review first', auto: 'Apply automatically' }}
                 value={draft.dreamApply}
                 choose={dreamApply => update({ dreamApply })}
             />
             <T kind="sub">{hours.start === hours.end
-                ? 'Set quiet hours to let the bot tidy its notes and plan at night.'
-                : 'Once a night, after quiet hours start, the bot tidies its notes and plan if something changed. You can undo it for 7 days.'}</T>
+                ? 'Set quiet hours so your lead can review the day.'
+                : 'During quiet hours, your lead updates your plan automatically. You have 7 days to undo changes.'}</T>
         </>
     )
 }
