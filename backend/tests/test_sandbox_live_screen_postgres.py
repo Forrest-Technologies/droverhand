@@ -189,10 +189,7 @@ async def test_the_stream_requires_an_owner_and_the_same_origin(
                 await first.send_str(json.dumps({"type": "control", "on": True}))
                 granted = await _text(first, "control")
                 assert granted == {"type": "control", "on": True}
-            await asyncio.sleep(0.1)
-            assert not await database.fetchval(
-                "SELECT true FROM sandbox_screen_controls WHERE user_id=$1", owner.user_id
-            )
+            await _control_released(database, owner)
     finally:
         server.should_exit = server.force_exit = True
         await serving
@@ -243,10 +240,7 @@ async def test_two_tabs_of_the_same_login_do_not_share_or_release_control(
                 assert still == holder
                 await first.send_str(json.dumps({"type": "input", "kind": "click", "x": 4, "y": 5}))
                 assert await _text(first, "ok") == {"type": "ok"}
-            await asyncio.sleep(0.1)
-            assert not await database.fetchval(
-                "SELECT true FROM sandbox_screen_controls WHERE user_id=$1", owner.user_id
-            )
+            await _control_released(database, owner)
     finally:
         server.should_exit = server.force_exit = True
         await serving
@@ -391,6 +385,17 @@ async def _second_session(database: asyncpg.Connection[Any], identity: Identity)
         identity.user_id,
     )
     return Identity(identity.user_id, session, identity.stamp)
+
+
+async def _control_released(database: asyncpg.Connection[Any], owner: Identity) -> None:
+    """The server gives control back after the socket closes. The caller's timeout bounds this."""
+    while True:
+        held = await database.fetchval(
+            "SELECT true FROM sandbox_screen_controls WHERE user_id=$1", owner.user_id
+        )
+        if not held:
+            return
+        await asyncio.sleep(0.02)
 
 
 async def _refused(
