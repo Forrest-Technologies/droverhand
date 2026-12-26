@@ -1,4 +1,4 @@
-import { LeadActivityPanel } from './LeadActivity'
+import { LeadActivityPanel } from './LeadActivityPanel'
 import { ScreenModal } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
 import { SafeAreaView, ScrollView, View } from 'react-native'

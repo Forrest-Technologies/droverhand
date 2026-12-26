@@ -3945,7 +3945,7 @@
         "client/src/Crew.tsx",
         "client/src/Initiative.tsx",
         "client/src/InitiativeFields.tsx",
-        "client/src/LeadActivity.tsx",
+        "client/src/LeadActivityPanel.tsx",
         "client/src/leadActivity.ts",
         "client/src/botInitiative.ts",
         "client/src/botInitiativeHandlers.ts",
