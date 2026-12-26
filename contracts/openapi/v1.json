@@ -6351,10 +6351,16 @@
         "type": "object"
       },
       "MemoryServiceBody": {
-        "description": "The memory service this server uses, by the name people see, and whether it answers.",
+        "description": "The memory service this server uses, by the name people see, and whether it answers. waiting means it answers\nand has no models to learn with, which the server owner chooses. leadRecalls means the person's lead is given what it\nlearns with this bot too, unless they keep the bot private.",
         "properties": {
+          "leadRecalls": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
+          },
+          "waiting": {
+            "type": "boolean"
           },
           "working": {
             "type": "boolean"

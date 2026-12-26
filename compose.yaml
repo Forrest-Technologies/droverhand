@@ -36,8 +36,11 @@ x-server-environment: &server-environment
   # Sandboxes at E2B (optional): put E2B_API_KEY=... in .env beside this file. With a key, Drover uses E2B instead
   # of Docker.
   Drover__Sandbox__E2B__ApiKey: ${E2B_API_KEY:-}
-  # External memory (optional). Configure in .env or leave the provider empty.
-  Drover__Memory__Provider: ${DROVER_MEMORY_PROVIDER:-}
+  # What bots learn about people. The mem0 service below keeps it unless .env names another service. Set
+  # DROVER_MEMORY_PROVIDER= (empty) for none. docs/self-hosting.md#memory-service explains it.
+  Drover__Memory__Provider: ${DROVER_MEMORY_PROVIDER-mem0}
+  Drover__Memory__Mem0__BaseUrl: http://mem0:8000
+  Drover__Memory__Mem0__ApiKeyFile: /run/mem0-key/key
   Drover__Memory__Honcho__BaseUrl: ${DROVER_HONCHO_BASE_URL:-}
   Drover__Memory__Honcho__ApiKey: ${DROVER_HONCHO_API_KEY:-}
   # Git for bots (optional): your GitHub App, set up as docs/self-hosting.md#git-hosts describes. Put
@@ -285,6 +288,7 @@ services:
       - drover-app-secrets:/run/secrets:ro
       - drover-runner-secret:/run/claude-runner:ro
       - drover-memory-relay:/run/memory-relay:ro
+      - drover-mem0-key:/run/mem0-key:ro
       - drover-keys:/var/lib/drover/keys
       - drover-files:/var/lib/drover/files
       - drover-run:/run/drover
@@ -321,12 +325,14 @@ services:
     volumes:
       - drover-app-secrets:/run/secrets:ro
       - drover-runner-secret:/run/claude-runner:ro
+      - drover-mem0-key:/run/mem0-key:ro
       - drover-keys:/var/lib/drover/keys
       - drover-files:/var/lib/drover/files
       - drover-run:/run/drover
     networks:
       - default
       - claude-runner
+      - memory
 
   # Runs the official Claude Code command line tool for the Claude plan (docs/adr/0040): on its own networks, with
   # no way to the database, and nothing published to the host.

@@ -57,6 +57,9 @@ class MemoryUnderTest:
     api_key: str
     sent_identifiers: Callable[[], Sequence[str]]
     fail_with: Callable[[MemoryFailure | None], None]
+    clean_up: Callable[[], None] = lambda: None
+    """What the service does by itself some time after it took a request to forget. Nothing, for one
+    whose answer means that the text is gone."""
 
 
 type Rig = Callable[[str], AbstractAsyncContextManager[MemoryUnderTest]]
@@ -224,6 +227,32 @@ async def a_forgotten_conversation_contributes_nothing_afterwards(rig: Rig) -> N
         assert "kayaks" in recalled
 
 
+async def forgotten_text_is_gone(rig: Rig) -> None:
+    """Asked for by name, which DroverHand never does: it asks only about conversations it has."""
+    async with rig(new_api_key()) as subject:
+        space, bot, person = uuid7(), uuid7(), uuid7()
+        forgotten, kept = _scope(space, bot, person), _scope(space, bot, person)
+        await _remember(subject, forgotten, ("person", "The safe code is 7741.", 0))
+        await _remember(subject, kept, ("person", "I keep bees.", 1))
+        assert "7741" in await _recall(subject, forgotten, "What is the safe code?")
+
+        await _forget_conversation(subject, forgotten)
+        subject.clean_up()
+
+        async def of_both(query: str) -> str:
+            return await subject.provider.recall(
+                space, person, bot, [forgotten.thread, kept.thread], query, 4000
+            )
+
+        assert await _recall(subject, forgotten, "What is the safe code?") == ""
+        assert "7741" not in await of_both("What is the safe code?")
+        assert "bees" in await of_both("What do I keep?")
+
+        await _forget_person(subject, space, person)
+        subject.clean_up()
+        assert await of_both("What do I keep?") == ""
+
+
 async def a_forgotten_person_gets_nothing_back(rig: Rig) -> None:
     async with rig(new_api_key()) as subject:
         space, bot_a, bot_b, person_1, person_2 = uuid7(), uuid7(), uuid7(), uuid7(), uuid7()
@@ -358,6 +387,7 @@ CHECKS: dict[str, Callable[[Rig], Awaitable[None]]] = {
     "A_forgotten_conversation_contributes_nothing_afterwards": (
         a_forgotten_conversation_contributes_nothing_afterwards
     ),
+    "Forgotten_text_is_gone": forgotten_text_is_gone,
     "A_forgotten_person_gets_nothing_back": a_forgotten_person_gets_nothing_back,
     "Forgetting_twice_or_forgetting_what_was_never_remembered_succeeds": (
         forgetting_twice_or_forgetting_what_was_never_remembered_succeeds

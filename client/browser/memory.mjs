@@ -453,6 +453,12 @@ async function settings(page, size) {
         await text('Sample recall isn’t answering right now. This bot still works and still keeps its own notes.').waitFor()
         await toggle.scrollIntoViewIfNeeded()
         await capture('service-silent')
+        service = { name: 'Sample recall', working: true, waiting: true, leadRecalls: true }
+        await open()
+        await text('Sample recall is waiting for models, so it isn’t learning yet. The server owner chooses them in Settings.').waitFor()
+        await page.getByText(/Your lead bot can recall it too, unless you keep these chats private\./).waitFor()
+        await toggle.scrollIntoViewIfNeeded()
+        await capture('service-waiting')
         service = null
         await open()
         await page.getByText(/note/i).first().waitFor()

@@ -42,9 +42,22 @@ _FAILING = (
     """(SELECT failed_at > now()-interval '5 minutes' FROM memory_service_status) AS failing"""
 )
 
+# The other bots whose private conversations a person's lead may be told of too: where the person lets
+# their lead read conversations, those that use the service and that the person did not keep private.
+# $6 says whether this server's service and rules have it.
+_OTHERS = """SELECT o.id FROM person_initiative i
+    JOIN bots l ON l.id=i.lead_bot_id AND l.initiative_allowed
+    JOIN bots o ON o.id<>l.id AND NOT o.is_chat_host AND o.status<>'removed'
+      AND o.memory_settings->'enabled'='true'::jsonb
+      AND o.memory_settings->'use_memory_service' IS DISTINCT FROM 'false'::jsonb
+    WHERE $6::boolean AND i.lead_bot_id=$3 AND i.audience_user_id=$4 AND i.level<>'off'
+      AND i.sources ? 'conversations'
+      AND NOT i.private_bot_ids && ARRAY[$3::uuid,o.id]"""
+
 # What a recall asks with: the conversations its facts may come from, and the person's latest words.
-_REQUEST = f"""SELECT r.trigger,{_FAILING},
-    ARRAY(SELECT s.id FROM threads s WHERE s.bot_id=$3 AND s.audience_user_id=$4
+_REQUEST = f"""SELECT r.trigger,{_FAILING},ARRAY({_OTHERS}) AS others,
+    ARRAY(SELECT s.id FROM threads s WHERE (s.bot_id=$3 OR s.bot_id IN ({_OTHERS}))
+      AND s.audience_user_id=$4
       AND s.origin NOT IN ('delegation','initiative')
       ORDER BY s.last_activity_at DESC,s.id DESC LIMIT 1000) AS sources,
     (SELECT q.parts FROM messages q WHERE q.thread_id=$2 AND q.role='user' AND q.author_user_id=$4
@@ -53,8 +66,9 @@ _REQUEST = f"""SELECT r.trigger,{_FAILING},
       ORDER BY q.position DESC LIMIT 1) AS said
     {_ELIGIBLE} AND r.cancel_requested_at IS NULL"""  # noqa: S608 - fixed conditions of this module.
 
-_STILL = f"""SELECT (SELECT count(*) FROM threads s WHERE s.id=ANY($6::uuid[]) AND s.bot_id=$3
-      AND s.audience_user_id=$4)=cardinality($6::uuid[]) {_ELIGIBLE}"""  # noqa: S608 - as above.
+_STILL = f"""SELECT (SELECT count(*) FROM threads s WHERE s.id=ANY($7::uuid[])
+      AND (s.bot_id=$3 OR s.bot_id IN ({_OTHERS}))
+      AND s.audience_user_id=$4)=cardinality($7::uuid[]) {_ELIGIBLE}"""  # noqa: S608 - as above.
 
 # A planning pass is the bot's own work, so nothing it says is the person's to remember.
 _REMEMBERS = f"""SELECT {_FAILING} {_ELIGIBLE}
@@ -77,6 +91,8 @@ class Facts:
 
     text: str
     sources: list[UUID]
+    # Whether they may include conversations of the person's other bots.
+    others: bool = False
 
 
 def spoken(parts: str) -> str:
@@ -98,10 +114,11 @@ def spoken(parts: str) -> str:
 
 async def still_known(work: TenantWork, c: Claim, facts: Facts) -> bool:
     """Whether the run may still be given facts that were asked for outside a transaction: a
-    conversation they may come from can have been deleted since, or memory turned off."""
+    conversation they may come from can have been deleted or kept private since, or memory turned
+    off."""
     return bool(
         await work.connection.fetchval(
-            _STILL, c.run, c.thread, c.bot, c.user, "running", facts.sources
+            _STILL, c.run, c.thread, c.bot, c.user, "running", facts.others, facts.sources
         )
     )
 
@@ -136,9 +153,13 @@ class MemoryFeed:
     # Until when the service is not asked, and why.
     _resting: tuple[float, str] = (0.0, "")
 
-    def __init__(self, pool: DatabasePool, provider: MemoryProvider) -> None:
+    def __init__(
+        self, pool: DatabasePool, provider: MemoryProvider, *, leads: bool = False
+    ) -> None:
+        """``leads`` says whether bots may lead on this server (AllowInitiative)."""
         self.pool = pool
         self.provider = provider
+        self._others = leads and provider.lead_recalls_all
 
     async def recall_or_reason(self, c: Claim) -> tuple[Facts | None, str | None]:
         """The recalled facts, or why the memory service could not give them (MemoryFeed.Recall)."""
@@ -164,7 +185,7 @@ class MemoryFeed:
         async with asyncio.timeout(self.provider.limits.recall_timeout):
             async with c.begin(self.pool) as work:
                 asked = await work.connection.fetchrow(
-                    _REQUEST, c.run, c.thread, c.bot, c.user, "running"
+                    _REQUEST, c.run, c.thread, c.bot, c.user, "running", self._others
                 )
                 if asked is None:
                     return None
@@ -182,11 +203,12 @@ class MemoryFeed:
                     asked["sources"],
                     spoken(asked["said"]) if asked["said"] else "",
                     self.provider.limits.recall_characters,
+                    asked["others"],
                 )
                 answered = True
             finally:
                 _note_call(c, asked["failing"], answered)
-        return Facts(_HEADING + text, asked["sources"]) if text else None
+        return Facts(_HEADING + text, asked["sources"], self._others) if text else None
 
     async def remember(self, c: Claim) -> None:
         """Send a completed run's words to the service, and store its status if that changed."""

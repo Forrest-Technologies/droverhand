@@ -1,18 +1,17 @@
 """Operator-configured Honcho v3 transport for private conversation memory."""
 
-import hashlib
 import json
 import os
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar, Self
 from uuid import UUID
 
 from drover.config import secret
-from drover.memory.provider import MemoryLimits, MemoryRefused
-from drover.memory.service import flatten, quoted
+from drover.memory.facts import bounded, person_in_space
+from drover.memory.provider import MemoryLimits, MemoryRefused, MemoryState
 from drover.policy import Policy
 from drover.providers.transport import SecureTransport
 
@@ -67,33 +66,8 @@ def observations(representation: str) -> list[str]:
     return [_DATED.sub(r"[\1] ", fact, count=1) for fact in sorted(facts, key=when, reverse=True)]
 
 
-def bounded(facts: Iterable[str], maximum: int) -> str:
-    """Each distinct fact as one quoted line, those that fit, and a count of those that do not."""
-    lines = [f"- {quoted(fact)}" for fact in dict.fromkeys(map(flatten, facts)) if fact]
-    whole = "\n".join(lines)
-    if len(whole) <= maximum:
-        return whole
-    room = maximum - len(_left_out(len(lines))) - 2
-    kept: list[str] = []
-    for line in lines:
-        cost = len(line) + (1 if kept else 0)
-        if cost <= room:
-            kept.append(line)
-            room -= cost
-    notice = _left_out(len(lines) - len(kept))
-    if not kept:
-        return notice if len(notice) <= maximum else ""
-    return "\n".join(kept) + "\n\n" + notice
-
-
-def _left_out(count: int) -> str:
-    return f"{count} recalled {'fact' if count == 1 else 'facts'} did not fit."
-
-
 def workspace(space: UUID, person: UUID) -> str:
-    digest = hashlib.sha256(space.bytes + person.bytes).digest()
-    # The original adapter constructs a Guid from a little-endian byte array.
-    return f"/v3/workspaces/{UUID(bytes_le=digest[:16]).hex}"
+    return f"/v3/workspaces/{person_in_space(space, person)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +81,9 @@ class Honcho:
         _PREFIX + "MaxResponseBytes",
         _PREFIX + "RequestTimeoutSeconds",
     )
+    # What it derives belongs to the bot that heard it, and is recalled from that bot's side.
+    lead_recalls_all: ClassVar[bool] = False
+    tells_state: ClassVar[bool] = False
 
     transport: SecureTransport
     key: str | None = field(default=None, repr=False)
@@ -137,6 +114,13 @@ class Honcho:
             reuse=False,
         )
         return cls(transport, token, max_response_bytes, limits)
+
+    @classmethod
+    def is_set_up(cls) -> bool:
+        return bool(os.getenv(_PREFIX + "BaseUrl", "").strip())
+
+    async def state(self) -> MemoryState:
+        raise NotImplementedError("Honcho does not say how it is")
 
     async def aclose(self) -> None:
         await self.transport.aclose()
@@ -238,8 +222,16 @@ class Honcho:
         self.known[session] = until
 
     async def recall(
-        self, space: UUID, person: UUID, bot: UUID, sources: list[UUID], query: str, maximum: int
+        self,
+        space: UUID,
+        person: UUID,
+        bot: UUID,
+        sources: list[UUID],
+        query: str,
+        maximum: int,
+        others: Sequence[UUID] = (),
     ) -> str:
+        del others  # Never given any: see lead_recalls_all.
         if not sources or maximum <= 0:
             return ""
         root = workspace(space, person)

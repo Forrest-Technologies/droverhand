@@ -116,7 +116,9 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
         memory = load_memory(runtime.policy)
         if memory:
             resources.push_async_callback(memory.aclose)
-            runtime.memory = MemoryFeed(runtime.pool, memory)
+            runtime.memory = MemoryFeed(
+                runtime.pool, memory, leads=runtime.policy.enabled("AllowInitiative")
+            )
             retry = ForgetRetry(runtime.pool, memory)
             # A deleted conversation is asked to be forgotten within a minute; a request the service
             # did not take waits half an hour before it is sent again.

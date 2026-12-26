@@ -62,6 +62,24 @@ async def _newest(pool: DatabasePool) -> dict[str, tuple[UUID, UUID]]:
     return {row["use"]: (row["space_id"], row["user_id"]) for row in rows}
 
 
+async def models_chosen(pool: DatabasePool) -> bool:
+    """Whether a memory service has both models to ask."""
+    newest = await _newest(pool)
+    for use in USES:
+        if use not in newest:
+            return False
+        space, user = newest[use]
+        async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
+            if not await work.connection.fetchval(
+                """SELECT EXISTS(SELECT FROM memory_models
+                    WHERE space_id=$1 AND use=$2 AND model_connection_id IS NOT NULL)""",
+                space,
+                use,
+            ):
+                return False
+    return True
+
+
 async def _administers(work: TenantWork, space: UUID, user: UUID) -> bool:
     return bool(
         await work.connection.fetchval(
