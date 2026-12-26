@@ -304,7 +304,7 @@ picture or seeded character. The call state and captions remain available with e
 
 ## Key screens
 
-New chat opens an empty composer headed Start a chat. Chats needing a response come first in the list, followed by bots with their side chats and then Your chats. A personal chat uses its title in navigation, notifications and search. Its replies carry no portrait or author label. The usage row has no bot destination.
+New chat opens an empty composer headed Start a chat. The message box shows the model the chat will use, and pressing it lists the others. Choosing one keeps the draft and makes nothing on the server. Chats needing a response come first in the list, followed by bots with their side chats and then Your chats. A personal chat uses its title in navigation, notifications and search. Its replies carry no portrait or author label. The usage row has no bot destination.
 
 ### 1. Conversations
 

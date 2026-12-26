@@ -927,9 +927,10 @@ export default React.memo(function ChatComposer({
                                         <Icon name="Plus" color={c.sub} />
                                     )}
                                 </Button>
-                                {!id ? null : showModel ? (
+                                {!id && !model ? null : showModel ? (
                                     <Button
-                                        title={'Chat settings, model ' + model}
+                                        title={(id ? 'Chat settings, model ' : 'Choose model, ') + model}
+                                        disabled={!id && (sending || fileBusy)}
                                         press={() => {
                                             if (touchMobile) Keyboard.dismiss()
                                             onOpenOptions()
@@ -947,7 +948,8 @@ export default React.memo(function ChatComposer({
                                     </Button>
                                 ) : (
                                     <Button
-                                        title="Chat settings"
+                                        title={id ? 'Chat settings' : 'Choose model, ' + model}
+                                        disabled={!id && (sending || fileBusy)}
                                         press={() => {
                                             if (touchMobile) Keyboard.dismiss()
                                             onOpenOptions()

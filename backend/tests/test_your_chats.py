@@ -15,6 +15,7 @@ from test_awareness_postgres import _add, _claim
 from test_mcp_postgres import _seed_execution
 from test_run_shaping_postgres import _chunks, _world
 
+from drover import schema
 from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
 from drover.agents import ToolCallRequest, ToolOutcome
@@ -439,3 +440,182 @@ async def test_a_chat_file_is_found_by_the_chat_title_and_never_by_the_host(
             assert [row["botName"] for row in found.json()["conversationFiles"]] == [shown]
         assert (await w.client.get(f"{w.prefix}/files?bot={w.space}")).status_code == 404
         assert (await w.client.get(f"{w.prefix}/bots/{w.space}/files")).status_code == 404
+
+
+async def _second_model(database: asyncpg.Connection, space: UUID, name: str) -> UUID:
+    connection = uuid4()
+    await database.execute(
+        """INSERT INTO model_connections(id,space_id,name,kind,auth_kind,credential_scope,status)
+        VALUES ($1,$2,$3,'openai_compatible','none','space','ready')""",
+        connection,
+        space,
+        name,
+    )
+    await database.execute(
+        """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,last_seen_at)
+        VALUES ($1,$2,$3,$4,'available',now())""",
+        space,
+        connection,
+        name.lower(),
+        name,
+    )
+    return connection
+
+
+async def test_your_chats_use_their_own_model_then_the_default_then_what_they_had(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as w:
+        path, defaults = w.prefix + "/chats/model", w.prefix + "/bot-defaults"
+        first = await database.fetchval("SELECT id FROM model_connections")
+        # Later in the alphabet, so neither is ever the fallback.
+        picked, usual = [await _second_model(database, w.space, n) for n in ("Picked", "Usual")]
+
+        async def host() -> tuple[UUID, str]:
+            row = await database.fetchrow(
+                "SELECT model_connection_id,model FROM bots WHERE is_chat_host"
+            )
+            assert row
+            return row["model_connection_id"], row["model"]
+
+        async def choose(connection: UUID | None, model: str | None) -> dict[str, Any]:
+            body = {"modelConnectionId": connection and str(connection), "model": model}
+            saved = await w.client.put(path, json=body)
+            assert saved.status_code == 200, saved.text
+            assert saved.json() == (await w.client.get(path)).json()
+            state: dict[str, Any] = saved.json()
+            return state
+
+        async def default(connection: UUID | None, model: str | None) -> None:
+            body = (await w.client.get(defaults)).json()["defaults"]
+            body |= {"modelConnectionId": connection and str(connection), "model": model}
+            saved = await w.client.put(defaults, json={"defaults": body})
+            assert saved.status_code == 200, saved.text
+
+        # Before the first chat, the answer is what that chat will start with.
+        before = (await w.client.get(path)).json()
+        assert before["chosen"] is None and before["byDefault"] is None
+        assert before["current"]["model"] == "local-test"
+        chat = (await w.client.post(w.prefix + "/chats")).json()["id"]
+        assert await host() == (first, "local-test")
+
+        # With nothing chosen the chats follow the default, also when it goes away again.
+        await default(usual, "usual")
+        assert await host() == (usual, "usual")
+        await default(None, None)
+        assert await host() == (usual, "usual")
+        await default(first, "local-test")
+        assert await host() == (first, "local-test")
+
+        # A choice wins over the default and reaches the chat that was already there.
+        named = {
+            "modelConnectionId": str(picked),
+            "model": "picked",
+            "name": "Picked",
+            "connectionName": "Picked",
+        }
+        state = await choose(picked, "picked")
+        assert state["chosen"] == state["current"] == named
+        assert state["byDefault"]["model"] == "local-test"
+        assert await host() == (picked, "picked")
+        await default(usual, "usual")
+        assert await host() == (picked, "picked")
+        view = (await w.client.get(f"{w.prefix}/threads/{chat}/models?allConnections=true")).json()
+        assert view["botModel"] == "picked" and view["chosen"] is None
+
+        # One chat's own model stays, and a real run uses it.
+        own = await w.client.put(
+            f"{w.prefix}/threads/{chat}/model?allConnections=true",
+            json={"connectionId": str(first), "model": "local-test"},
+        )
+        assert own.status_code == 200, own.text
+        assert (await w.status(await w.run(chat, "Hello")))["status"] == "completed"
+        assert w.called[0]["model"] == "local-test"
+
+        state = await choose(None, None)
+        assert state["chosen"] is None and state["current"]["model"] == "usual"
+        assert await host() == (usual, "usual")
+
+        # Removing its connection clears the choice, and the chats go on with the default.
+        await choose(picked, "picked")
+        removed = await w.client.delete(f"{w.prefix}/model-connections/{picked}")
+        assert removed.status_code == 204, removed.text
+        assert (await w.client.get(path)).json()["chosen"] is None
+        assert await host() == (usual, "usual")
+        log = await database.fetch(
+            "SELECT data::text FROM audit_log WHERE action='space.chats_model_changed'"
+        )
+        assert len(log) == 3 and any("picked" in row["data"] for row in log)
+
+
+async def test_only_an_admin_chooses_the_model_of_your_chats_and_only_one_the_space_has(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as w:
+        path = w.prefix + "/chats/model"
+        connection = await database.fetchval("SELECT id FROM model_connections")
+        body = {"modelConnectionId": str(connection), "model": "local-test"}
+        elsewhere = uuid4()
+        await database.execute(
+            """INSERT INTO spaces(id,name,kind,slug,settings)
+            SELECT $1,'Elsewhere',kind,$2,settings FROM spaces""",
+            elsewhere,
+            "elsewhere-" + elsewhere.hex,
+        )
+        foreign = await _second_model(database, elsewhere, "Foreign")
+        for wrong in (
+            {"modelConnectionId": str(foreign), "model": "foreign"},
+            {"modelConnectionId": str(uuid4()), "model": "local-test"},
+            {"modelConnectionId": str(connection), "model": "unknown"},
+            {"modelConnectionId": str(connection), "model": " "},
+            {"model": "local-test"},
+            body | {"extra": 1},
+        ):
+            assert (await w.client.put(path, json=wrong)).status_code == 400, wrong
+        await database.execute(
+            "UPDATE model_connections SET status='disabled' WHERE id=$1", connection
+        )
+        assert (await w.client.put(path, json=body)).status_code == 400
+        assert (await w.client.get(path)).json()["current"] is None
+        await database.execute(
+            "UPDATE model_connections SET status='ready' WHERE id=$1", connection
+        )
+        assert not await database.fetchval("SELECT count(*) FROM spaces WHERE settings ? 'chats'")
+        assert (await w.client.put(path, json=body)).status_code == 200
+        assert await database.fetchval("SELECT id FROM spaces WHERE settings ? 'chats'") == w.space
+
+        await database.execute("UPDATE memberships SET role='member'")
+        assert (await w.client.put(path, json={})).status_code == 403
+        assert (await w.client.get(path)).json()["chosen"]["model"] == "local-test"
+        await database.execute("DELETE FROM memberships")
+        for answer in (await w.client.get(path), await w.client.put(path, json=body)):
+            assert answer.status_code == 404
+
+
+async def test_the_upgrade_moves_your_chats_to_the_default_there_already_is(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as w:
+        assert (await w.client.post(w.prefix + "/chats")).status_code == 201
+        usual = await _second_model(database, w.space, "Usual")
+        # As a server before this step left it: a default saved after the first chat.
+        await database.execute(
+            """UPDATE spaces SET settings=settings||jsonb_build_object('bot_defaults',
+               jsonb_build_object('model_connection_id',$1::uuid,'model','usual'))""",
+            usual,
+        )
+        others = "SELECT id,model FROM bots WHERE NOT is_chat_host"
+        before = await database.fetch(others)
+        step = next(s for s in schema._PYTHON_STEPS if s.name.endswith("_ChatsFollowDefault"))
+        await database.execute("SET ROLE drover_owner")
+        await database.execute(step.statements[0])
+        await database.execute("RESET ROLE")
+        row = await database.fetchrow(
+            "SELECT model_connection_id,model FROM bots WHERE is_chat_host"
+        )
+        assert row and tuple(row) == (usual, "usual")
+        assert await database.fetch(others) == before
+        assert await database.fetchval(
+            """SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class
+               WHERE oid=ANY('{bots,spaces,model_connections}'::regclass[])"""
+        )

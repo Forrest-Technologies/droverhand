@@ -48,6 +48,7 @@ import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
 import { handleCatalogSettings } from './catalogSettingsHandlers.ts'
 import { handleModelConnections } from './modelConnectionHandlers.ts'
 import { handleDecisionModel } from './decisionModelHandlers.ts'
+import { handleChatsModel } from './chatsModelHandlers.ts'
 import { handleMemoryModels } from './memoryModelsHandlers.ts'
 import { handleBotDefaults } from './botDefaultsHandlers.ts'
 import { handleCrewUsage } from './crewUsageHandlers.ts'
@@ -492,6 +493,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async memoryModels(action: string, args: Record<string, unknown> = {}) {
             return handleMemoryModels(scopedHttp(), action, args)
+        },
+        async chatsModel(action: string, args: Record<string, unknown> = {}) {
+            return handleChatsModel(scopedHttp(), action, args)
         },
         async botDefaults(action: string, args: Record<string, unknown> = {}) {
             const generation = session.generation

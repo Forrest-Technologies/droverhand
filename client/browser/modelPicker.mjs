@@ -7,6 +7,7 @@ import { everySize } from './skillHost.mjs'
 export async function checkModelPicker(browser, out) {
     await everySize(browser, inEditor, out)
     await everySize(browser, inConversation, out)
+    await everySize(browser, forYourChats, out)
     await everySize(browser, onModels, out)
     await everySize(browser, twoThousand, out)
 }
@@ -192,6 +193,108 @@ async function inConversation(page, size) {
         await act('Apply to this chat')
         await text('This chat').waitFor({ state: 'detached' })
         assert.equal(chosen, 'sample/reader-large')
+        assert.deepEqual(errors, [])
+    } catch (error) {
+        await host.failed(error)
+    }
+}
+
+// The model your chats use, first as the space's setting and then for one chat before its first message.
+async function forYourChats(page, size) {
+    const connection = '11111111-1111-4111-8111-111111111111'
+    const chat = '22222222-2222-4222-8222-222222222222'
+    const named = ({ model, displayName }) => ({
+        modelConnectionId: connection, model, name: displayName, connectionName: 'Sample connection',
+    })
+    const planner = named(sample[4])
+    const state = { chosen: null, byDefault: null, current: planner }
+    let refuse = true
+    const made = { id: chat, isMain: false, isShared: false, isYours: true, title: null, lastActivityAt: '2026-12-22T12:00:00Z' }
+    const host = await memoryHost(page, size, ({ endpoint, method, body }) => {
+        if (endpoint === `/model-connections/${connection}/models`) return [sample]
+        if (endpoint === '/models') return [{
+            models: sample.filter(item => item.state === 'available').map(({ model, displayName }) => ({
+                name: displayName, model, connectionId: connection, provider: 'Sample connection', kindName: 'Sample provider',
+                reasoningEfforts: [], webSearch: false, favorite: false,
+            })),
+            unavailable: [{ connectionId: space.id, name: 'Sample plan', kindName: 'Sample provider', action: 'sign-in',
+                problem: 'Sign in to Sample plan before using its models.' }],
+        }]
+        if (endpoint === '/chats/model') {
+            if (method === 'PUT') {
+                const row = sample.find(item => item.model === body.model)
+                state.chosen = row ? named(row) : null
+                state.current = state.chosen ?? state.current
+            }
+            return [state]
+        }
+        if (endpoint === '/chats' && method === 'POST') return [{ ...made, botId: space.id }, 201]
+        if (endpoint === `/threads/${chat}/model` && refuse) {
+            refuse = false
+            return [{ title: 'That model is not offered by that connection.' }, 400]
+        }
+        if (endpoint.startsWith(`/threads/${chat}/model`)) return [{
+            chosen: 'sample/reader-large', chosenConnectionId: connection, botModel: planner.model, botModelName: planner.name,
+            botModelConnectionId: connection, unavailable: [],
+            models: [{ name: 'Sample reader large', model: 'sample/reader-large', connectionId: connection, webSearch: false }],
+        }]
+        if (endpoint === `/threads/${chat}` && method === 'DELETE') return [null, 204]
+        if (endpoint === `/threads/${chat}`) return [{ ...made, botId: space.id }]
+        if (endpoint === `/threads/${chat}/messages/page`) return [{ hasEarlier: false, messages: [] }]
+        if (endpoint === `/threads/${chat}/messages`) return [{ runId: chat, message: {
+            id: chat, threadId: chat, role: 'user', position: 1, createdAt: made.lastActivityAt, parts: [{ kind: 'text', text: body.text }],
+        } }, 202]
+    })
+    const { origin, space, writes, errors, button, text, field, act, key, capture, last } = host
+    try {
+        // With nothing chosen and no default, the setting says what your chats use.
+        await page.goto(origin + '/settings')
+        await button('Model for your chats').scrollIntoViewIfNeeded()
+        await key('Model for your chats')
+        await page.waitForURL(origin + '/settings/your-chats-model')
+        const follow = /^Model, Same as Bot defaults, No default is set, so Sample planner stays/
+        await button(follow).waitFor()
+        await capture('your-chats-setting')
+        await key(follow)
+        await field('Search models').waitFor()
+        await text('Sign in to Sample plan before using its models.').waitFor()
+        await capture('your-chats-choosing')
+        await act(/^Sample house, Sample connection/)
+        await button(/^Model, Sample house/).waitFor()
+        assert.deepEqual(last(), { method: 'PUT', endpoint: '/chats/model',
+            body: { modelConnectionId: connection, model: 'sample/house' } })
+        await capture('your-chats-chosen')
+        await act(/^Model, Sample house/)
+        await act(/^Same as Bot defaults/)
+        await button(/^Model, Same as Bot defaults/).waitFor()
+        assert.deepEqual(last().body, { modelConnectionId: null, model: null })
+
+        // A new chat says which model it starts with. Looking at the list makes nothing on the server.
+        await page.goto(origin + '/chats/new')
+        writes.length = 0
+        const composer = page.getByRole('textbox', { name: 'Message' })
+        await composer.fill('Which trail is open?')
+        await key('Choose model, Sample house')
+        await button(/^Default model, Sample house/).waitFor()
+        await capture('new-chat-models')
+        await act(/^Sample reader large, Sample connection/)
+        await button('Choose model, Sample reader large').waitFor()
+        assert.equal(await composer.inputValue(), 'Which trail is open?')
+        assert.deepEqual(writes, [])
+        await capture('new-chat-model')
+
+        // The chat gets its model before its first message, and a refused model sends nothing.
+        await act('Send')
+        await page.getByRole('alert').getByText('That model is not offered by that connection.').waitFor()
+        assert.deepEqual(writes.map(({ method, endpoint }) => method + ' ' + endpoint),
+            ['POST /chats', `PUT /threads/${chat}/model`, `DELETE /threads/${chat}`])
+        assert.equal(await composer.inputValue(), 'Which trail is open?')
+        writes.length = 0
+        await act('Send')
+        await page.waitForURL(`${origin}/chats/${chat}`)
+        assert.deepEqual(writes.slice(0, 3).map(({ method, endpoint }) => method + ' ' + endpoint),
+            ['POST /chats', `PUT /threads/${chat}/model`, `POST /threads/${chat}/messages`])
+        assert.deepEqual([writes[1].body.model, writes[1].body.connectionId], ['sample/reader-large', connection])
         assert.deepEqual(errors, [])
     } catch (error) {
         await host.failed(error)

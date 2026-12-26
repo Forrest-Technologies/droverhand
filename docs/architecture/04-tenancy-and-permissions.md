@@ -398,6 +398,8 @@ Apart from that lowering, changing a default changes no bot that is already ther
 
 Every member reads the defaults (`GET /api/spaces/{id}/bot-defaults`); only an owner or admin changes them (`PUT`) or applies one. Each change is audited against the space as `space.bot_defaults_changed`, with the defaults before and after, and each apply as `space.bot_defaults_applied`, with the setting and the bots it changed. In the shared React client, open Settings → Bot defaults. Members see the saved settings. Owners and admins can edit several settings together and review the changes before saving. To apply one saved setting to existing bots, open it with no pending edits and choose “Preview for all bots”. If the affected list changes, the client shows the new list for a fresh confirmation. In the bot editor, the model, memory, voice, sandbox and limits sections each say whether the bot has the space default or its own, and offer "Use the space default".
 
+Personal chats have a model of their own. Every member reads it (`GET /api/spaces/{id}/chats/model`) and an owner or admin changes it (`PUT`), audited as `space.chats_model_changed`. It must be a model the space offers. While it is empty these chats follow the model in the bot defaults, at every save of either. In the client, open Settings → Model for your chats.
+
 ### Authority in the tree
 
 | Actor | May act on | Through |

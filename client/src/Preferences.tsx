@@ -10,6 +10,7 @@ import SpaceVoice from './SpaceVoice'
 import Notifications from './Notifications'
 import { AboutYouSettings } from './AboutYou'
 import BotDefaultsSettings from './BotDefaultsSettings'
+import ChatsModelSetting from './ChatsModelSetting'
 import SpaceRules from './SpaceRules'
 import { useTheme } from './theme'
 import { SettingSwitch, Button, Input, Problem, Row, T, s } from './ui'
@@ -46,6 +47,7 @@ export function SpacePreferences({ request, manage, space }: Omit<Props, 'connec
     return (
         <>
             <BotDefaultsSettings {...{ request, manage, space }} />
+            <ChatsModelSetting {...{ request, manage, space }} />
             <Row title={labels.instructions} detail="Instructions for all bots" press={() => choose('instructions')} />
             {manage && <SpaceRules {...{ request, space }} />}
             <Row title={labels.approvals} detail="When tools need permission" press={() => choose('approvals')} />

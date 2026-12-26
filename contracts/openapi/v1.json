@@ -2598,6 +2598,72 @@
         ],
         "type": "object"
       },
+      "ChatsModelChoice": {
+        "description": "A model on a connection of the space, as a person reads it.",
+        "properties": {
+          "connectionName": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelConnectionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "modelConnectionId",
+          "model",
+          "name",
+          "connectionName"
+        ],
+        "type": "object"
+      },
+      "ChatsModelResponse": {
+        "description": "The model of the space's own chats: the one chosen for them, the one the bot defaults give, and the one a chat without its own model uses now. Null where there is none.",
+        "properties": {
+          "byDefault": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChatsModelChoice"
+              }
+            ]
+          },
+          "chosen": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChatsModelChoice"
+              }
+            ]
+          },
+          "current": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChatsModelChoice"
+              }
+            ]
+          }
+        },
+        "required": [
+          "chosen",
+          "byDefault",
+          "current"
+        ],
+        "type": "object"
+      },
       "CheckGitTokenRequest": {
         "description": "Input only: a personal access token to check at a host, by string GitHostSummary.Kind. The server keeps it in\nmemory for a short choice and then in the secret vault with the account connected from it. Never part of a response.",
         "properties": {
@@ -11783,6 +11849,25 @@
         ],
         "type": "object"
       },
+      "SetChatsModelRequest": {
+        "description": "Both fields, or neither to follow the bot defaults.",
+        "properties": {
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "modelConnectionId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "SetDecisionModelRequest": {
         "description": "Input only: connects the space's decision model, or replaces the one it has. The key may be left out to keep the\nstored one when only the model or the price changes on the same kind and address.",
         "properties": {
@@ -20388,6 +20473,84 @@
         },
         "tags": [
           "ThreadEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/chats/model": {
+      "get": {
+        "operationId": "GetChatsModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatsModelResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Gets the model the space's own chats use.",
+        "tags": [
+          "ModelEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "SetChatsModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetChatsModelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatsModelResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Sets the model of every chat without its own. Owners and admins only.",
+        "tags": [
+          "ModelEndpoints"
         ]
       }
     },

@@ -123,6 +123,7 @@
  "SaveVoiceSettings": 403,
  "SendBotSandboxInput": 403,
  "SetBotDefaults": 403,
+ "SetChatsModel": 403,
  "SetBotToolGrant": 403,
  "SetBotToolGrants": 403,
  "SetDecisionModel": 403,

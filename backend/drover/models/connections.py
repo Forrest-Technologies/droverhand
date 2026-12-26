@@ -317,6 +317,13 @@ def model_routes(
                     if count == 1
                     else f"{count} bots use this connection. Choose another model for them first.",
                 )
+            if (json.loads(settings).get("chats") or {}).get("model_connection_id") == str(
+                connection_id
+            ):
+                settings = await db.fetchval(
+                    "UPDATE spaces SET settings=settings-'chats' WHERE id=$1 RETURNING settings",
+                    space_id,
+                )
             if await db.fetchval(
                 "SELECT true FROM bots WHERE is_chat_host AND model_connection_id=$1", connection_id
             ):

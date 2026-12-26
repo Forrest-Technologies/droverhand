@@ -93,7 +93,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | 8 | Implemented |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | 2 | Implemented |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | 13 | Partial |
-| [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 6 | Implemented |
+| [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 8 | Implemented |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Implemented |
 | [Memory models for the whole server](../capabilities.md#modelsmemory-models) | 3 | Implemented |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | 16 | Partial |

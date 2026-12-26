@@ -19,6 +19,7 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.limits import Limits
 from drover.policy import Policy
+from drover.threads.host import follow_choice
 
 _POLICIES = ("none", "private", "subtree", "named")
 _NETWORKS = ("off", "allowlist", "open")
@@ -316,6 +317,7 @@ def default_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> 
                     space,
                     d.stored(),
                 )
+                await follow_choice(work)
             await db.execute(
                 """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
                 VALUES($1,$2,'user',$3,$4,'space',$2,$5)""",
