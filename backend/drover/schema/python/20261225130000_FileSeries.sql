@@ -5,7 +5,12 @@
 ALTER TABLE files ADD COLUMN IF NOT EXISTS series_id uuid;
 ALTER TABLE files ADD COLUMN IF NOT EXISTS version integer NOT NULL DEFAULT 1;
 
+-- The owner runs this with no space set, so forced row security would hide every row from it.
+ALTER TABLE files NO FORCE ROW LEVEL SECURITY;
+
 UPDATE files SET series_id = id WHERE series_id IS NULL;
+
+ALTER TABLE files FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE files ALTER COLUMN series_id SET NOT NULL;
 
