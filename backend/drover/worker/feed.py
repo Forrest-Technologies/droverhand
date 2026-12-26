@@ -233,7 +233,7 @@ class MemoryFeed:
                   (SELECT 1 FROM runs WHERE trigger_message_id=m.id AND status='completed' AND id<>$1))))
                 OR (m.role='assistant' AND m.author_bot_id=$4 AND m.run_id=$1
                   AND NOT EXISTS(SELECT 1 FROM runs WHERE root_run_id=$1 AND tainted)
-                  AND m.id=(SELECT id FROM messages WHERE run_id=$1 AND role='assistant'
+                  AND m.id=(SELECT id FROM messages WHERE run_id=$1 AND thread_id=$2 AND role='assistant'
                     AND shelved_at IS NULL ORDER BY position DESC NULLS LAST LIMIT 1)))
                 ORDER BY position,created_at,id LIMIT 101""",
                 c.run,

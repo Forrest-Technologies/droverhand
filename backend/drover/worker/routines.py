@@ -339,11 +339,22 @@ class RunEnding:
     delivery: Delivery | None = None
 
 
-# A quiet routine's final reply, when it can stand in the main conversation by its words alone. A
-# conversation the person was already shown keeps its reply, and so does one that holds a file, a
-# card or a page, because those belong to it.
+# A quiet routine's final reply, when it can stand in the main conversation, and the cards it showed
+# with their results. A conversation the person was already shown keeps its reply, and so does one
+# that holds a file or a page, because those belong to it.
 _REPORT = """
-SELECT jsonb_path_query_array(said.parts,'$[*] ? (@.type=="text" || @.type=="source")')::text AS parts,
+WITH shown AS (
+  SELECT part, m.position, n FROM messages m, jsonb_array_elements(m.parts) WITH ORDINALITY AS p(part,n)
+   WHERE m.thread_id=$1 AND m.run_id=$2 AND m.position IS NOT NULL AND m.shelved_at IS NULL
+     AND NOT m.withheld AND part->>'type' IN ('tool_call','tool_result')
+     AND EXISTS(SELECT FROM tool_calls c WHERE c.id::text=part->>'tool_call_id' AND c.run_id=$2
+                  AND c.tool_name IN ('conversation.show','conversation_show')
+                  AND c.status='completed' AND NOT c.is_error))
+SELECT (jsonb_path_query_array(said.parts,'$[*] ? (@.type=="text" || @.type=="source")')
+          || coalesce((SELECT jsonb_agg(part ORDER BY position,n) FROM shown
+                        WHERE part->>'type'='tool_call'),'[]'))::text AS parts,
+       (SELECT jsonb_agg(part ORDER BY position,n) FROM shown
+         WHERE part->>'type'='tool_result')::text AS results,
        said.model, asked.schedule_id
   FROM threads t
   JOIN messages asked ON asked.id=$3 AND asked.schedule_id IS NOT NULL
@@ -354,8 +365,6 @@ SELECT jsonb_path_query_array(said.parts,'$[*] ? (@.type=="text" || @.type=="sou
    AND said.parts @? '$[*] ? (@.type=="text" && @.text like_regex "[^[:space:]]")'
    AND NOT EXISTS(SELECT FROM files WHERE thread_id=t.id)
    AND NOT EXISTS(SELECT FROM outputs WHERE thread_id=t.id)
-   AND NOT EXISTS(SELECT FROM tool_calls WHERE thread_id=t.id
-                    AND tool_name IN ('conversation.show','conversation_show'))
 """
 
 
@@ -365,7 +374,11 @@ async def _report(
     thread: UUID,
     now: datetime,
 ) -> UUID | None:
-    """Posts a quiet routine's report in the main conversation, or None when it stays with the check."""
+    """Posts a quiet routine's report in the main conversation, or None when it stays with the check.
+
+    A card is answered through the run that showed it, so a report with one names that run and its
+    calls move along. The report's words and cards are one message, for a client to show together.
+    """
     found = await db.fetchrow(_REPORT, thread, run["id"], run["trigger_message_id"])
     if found is None:
         return None
@@ -381,7 +394,18 @@ async def _report(
         now,
         schedule=found["schedule_id"],
         model=found["model"],
+        run=run["id"] if found["results"] else None,
+        results=found["results"],
     )
+    if found["results"]:
+        await db.execute(
+            """UPDATE tool_calls SET thread_id=$3 WHERE thread_id=$1 AND run_id=$2
+               AND id::text IN (SELECT part->>'tool_call_id' FROM jsonb_array_elements($4::jsonb) part)""",
+            thread,
+            run["id"],
+            main,
+            found["results"],
+        )
     await announce(db, Delivery(run["space_id"], user, bot, main, False))
     return main
 

@@ -905,14 +905,19 @@ async def post(
     mark: str | None = None,
     schedule: UUID | None = None,
     model: str | None = None,
+    run: UUID | None = None,
+    results: str | None = None,
 ) -> UUID:
-    """Adds what the bot says without being asked to the end of a main conversation the caller locked."""
+    """Adds what the bot says without being asked to the end of a main conversation the caller locked.
+
+    ``results`` answers the calls in ``parts``, in a tool message that follows, both of ``run``.
+    """
     message = uuid7()
     await db.execute(
         """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,
-           parts,parent_id,mark,schedule_id,model,tainted,created_at)
+           parts,parent_id,mark,schedule_id,model,tainted,created_at,run_id)
            SELECT $1,sys.current_space(),$2,$3,coalesce(last.position,0)+1,'assistant',$4,$5::jsonb,last.id,
-           $6,$7,$8,$9,$10 FROM (SELECT 1) seed
+           $6,$7,$8,$9,$10,$11 FROM (SELECT 1) seed
            LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$3 AND position IS NOT NULL
              AND shelved_at IS NULL ORDER BY position DESC LIMIT 1) last ON true""",
         message,
@@ -925,7 +930,19 @@ async def post(
         model,
         tainted,
         now,
+        run,
     )
+    if results is not None:
+        await db.execute(
+            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,run_id,parts,
+               parent_id,created_at)
+               SELECT $1,space_id,audience_user_id,thread_id,position+1,'tool',run_id,$3::jsonb,id,$4
+                 FROM messages WHERE id=$2""",
+            uuid7(),
+            message,
+            results,
+            now,
+        )
     await db.execute("UPDATE threads SET last_activity_at=$2 WHERE id=$1", main, now)
     return message
 

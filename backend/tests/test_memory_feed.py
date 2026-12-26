@@ -109,6 +109,36 @@ async def test_private_memory_is_scoped_and_the_reply_to_recalled_facts_is_remem
         assert len(provider.requests) == 3
 
 
+async def test_a_routines_reply_is_remembered_when_its_report_is_in_another_conversation(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    c, _, reply, _ = await _seed(database)
+    await database.execute(
+        """UPDATE messages SET parts='[{"type":"text","text":"private reply"}]' WHERE id=$1""",
+        reply,
+    )
+    await database.execute(
+        """WITH main AS (INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin)
+             SELECT gen_random_uuid(),space_id,audience_user_id,bot_id,owner_user_id,origin
+             FROM threads WHERE id=$1 RETURNING id)
+           INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,
+             run_id,parts)
+           SELECT gen_random_uuid(),m.space_id,m.audience_user_id,main.id,900,'assistant',
+             m.author_bot_id,$3,m.parts FROM messages m,main WHERE m.id=$2""",
+        c.thread,
+        reply,
+        c.run,
+    )
+    await database.execute(
+        """UPDATE runs SET status='completed',finished_at=now(),lease_owner=NULL,
+             lease_expires_at=NULL WHERE id=$1""",
+        c.run,
+    )
+    async with _feed(database, app_pool, c.bot) as (feed, provider):
+        await feed.remember(c)
+        assert "private reply" in json.dumps(provider.requests[-1][1])
+
+
 async def test_facts_are_looked_up_with_what_the_person_last_said(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
