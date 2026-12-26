@@ -17,7 +17,10 @@ the run redactor before making a provider request, and no key is written to a to
 The `cellular` route uses the same tools through a [paired Android phone](24-android-companion.md#cellular-ai-calling-on-a-paired-phone).
 The authenticated connector supplies readiness. It needs no separate phone-provider key. In a private conversation,
 the bot can supply the destination, task, first sentence and Live voice. If both Bland and the SIM are available,
-the bot names the provider. A failed SIM request does not trigger a Bland call.
+the bot names the provider. A configured relay alone does not count as a paired phone. When the provider is
+omitted in a private conversation with a ready key-backed connection, the worker checks handset readiness
+outside the database transaction and rechecks authority before dialing. An inconclusive relay check stops
+the call. An explicit provider skips this check. A failed SIM request does not trigger a Bland call.
 
 ## Setup and grants
 

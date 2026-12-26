@@ -8,16 +8,28 @@ relay's accept a running call a rule check cleared, and refuse one that is no lo
 
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from uuid import uuid4
 
 import asyncpg
 import pytest
 from test_connectors_postgres import _seed
+from test_voice import _CountingCellularBridge, _CountingPhoneProvider
 
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.policy import DEFAULT
+from drover.vault import Vault
+from drover.voice.protocols import PhoneProvider
 from drover.voice.relay import CellularRelayServer
-from drover.voice.tools import PhoneToolContext, PhoneToolError, _require_authority
+from drover.voice.tools import (
+    PhoneToolContext,
+    PhoneToolError,
+    PhoneToolHandlers,
+    _require_authority,
+)
+from drover.worker.remote import phone_failure
 
 
 async def _running_phone_call(database: asyncpg.Connection[Any], cleared: bool) -> PhoneToolContext:
@@ -77,3 +89,87 @@ async def test_a_phone_call_that_is_no_longer_running_has_none(
     relay = CellularRelayServer(tmp_path / "relay.sock", app_pool, None)  # type: ignore[arg-type]
     with pytest.raises(PhoneToolError):
         await relay._authorize(context, "read")
+
+
+@pytest.mark.parametrize(
+    ("provider", "ready", "expected"),
+    [
+        (None, False, "bland"),
+        (None, True, "ambiguous"),
+        (None, False, "revoked"),
+        (None, False, "offline"),
+        ("bland", True, "bland"),
+        ("cellular", True, "cellular"),
+        ("unknown", True, "unavailable"),
+    ],
+)
+async def test_only_a_ready_sim_competes_with_a_ready_phone_connection(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    provider: str | None,
+    ready: bool,
+    expected: str,
+) -> None:
+    context = await _running_phone_call(database, False)
+    await database.execute("UPDATE tools SET name='phone.call' WHERE name='phone.status'")
+    await database.execute(
+        "UPDATE tool_calls SET tool_name='phone_call' WHERE id=$1", context.tool_call
+    )
+    vault = Vault([secrets.token_bytes(32)])
+    scope = TenantScope(app_pool.raw_pool, TenantContext(context.space, context.user))
+    async with scope.begin() as work:
+        secret = await vault.store(
+            work, context.space, context.user, "phone_caller_key", secrets.token_hex()
+        )
+        await work.connection.execute(
+            """INSERT INTO phone_connections(id,space_id,kind,key_secret_id,status)
+               VALUES($1,$2,'bland',$3,'ready')""",
+            uuid4(),
+            context.space,
+            secret,
+        )
+        await work.commit()
+
+    class Bridge(_CountingCellularBridge):
+        checked = False
+
+        async def ready(self, current: PhoneToolContext) -> bool:
+            assert current == context
+            self.checked = True
+            if expected == "revoked":
+                await database.execute(
+                    "UPDATE tool_calls SET status='completed' WHERE id=$1", current.tool_call
+                )
+            if expected == "offline":
+                raise PhoneToolError("The cellular API relay is unavailable.")
+            return ready
+
+    bridge = Bridge()
+    bland = _CountingPhoneProvider()
+    bland.kind = "bland"
+    handlers = PhoneToolHandlers(
+        app_pool, vault, DEFAULT, {"bland": cast(PhoneProvider, bland)}, bridge
+    )
+    args = {"phone_number": "+14155550123", "task": "Ask for hours"}
+    if provider:
+        args["provider"] = provider
+    try:
+        async with scope.begin() as work:
+            prepared = await handlers.prepare(work, context, "phone.call", args)
+            assert not bridge.checked
+        result = await handlers.invoke(prepared)
+    except PhoneToolError as error:
+        assert (
+            phone_failure(error)
+            == {
+                "revoked": "This phone tool is no longer authorized.",
+                "offline": "The cellular API relay is unavailable.",
+                "ambiguous": "More than one phone provider can place calls. Name one.",
+                "unavailable": "The requested phone provider is not ready in this space.",
+            }[expected]
+        )
+    else:
+        assert result.value["provider"] == expected
+    assert bridge.checked == (provider is None)
+    assert bland.placed == int(expected == "bland")
+    assert bridge.placed == int(expected == "cellular")

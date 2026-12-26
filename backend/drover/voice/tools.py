@@ -95,6 +95,7 @@ class PreparedPhoneTool:
     provider_call_id: str | None = None
     request: PhoneCallRequest | None = None
     guidance: str | None = None
+    check_cellular: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +174,13 @@ class PhoneToolHandlers:
         return await self._prepare_read(work, context, name, row)
 
     async def invoke(self, prepared: PreparedPhoneTool) -> PhoneToolResult:
+        # The relay reads the committed running call. Never wait on it inside prepare's
+        # transaction, and recheck authority after the wait before dispatching.
+        if prepared.check_cellular:
+            if self._cellular is None:
+                raise PhoneToolError("The cellular API relay is unavailable.")
+            if await self._cellular.ready(prepared.context):
+                raise PhoneToolError("More than one phone provider can place calls. Name one.")
         await self._verify(prepared)
         try:
             if prepared.name == "phone.call":
@@ -232,8 +240,8 @@ class PhoneToolHandlers:
                 if choice[0] is not None and choice[0]["kind"] == requested_kind
             ]
             if not choices:
-                raise PhoneToolError(f"This space has no ready {requested_kind} phone connection.")
-        elif self._cellular is not None:
+                raise PhoneToolError("The requested phone provider is not ready in this space.")
+        elif not choices and self._cellular is not None:
             choices.append((None, None))
         if len(choices) != 1:
             if not choices:
@@ -267,6 +275,9 @@ class PhoneToolHandlers:
             row["id"],
             secret,
             request=request,
+            check_cellular=not requested_kind
+            and self._cellular is not None
+            and context.audience == context.user,
         )
 
     async def _prepare_read(

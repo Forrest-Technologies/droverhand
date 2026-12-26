@@ -190,7 +190,10 @@ class CellularRelayClient:
         self._path = _path(path)
 
     async def ready(self, context: PhoneToolContext) -> bool:
-        return bool(await self._call("ready", context))
+        value = await self._call("ready", context)
+        if not isinstance(value, bool):
+            raise PhoneToolError("The cellular API relay is unavailable.")
+        return value
 
     async def place(self, context: PhoneToolContext, request: PhoneCallRequest) -> PlacedPhoneCall:
         value = await self._call(

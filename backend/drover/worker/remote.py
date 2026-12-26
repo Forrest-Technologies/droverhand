@@ -111,9 +111,19 @@ async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin
     return found
 
 
-def _phone_failure(error: Exception) -> str:
+def phone_failure(error: Exception) -> str:
     # Only fixed local setup messages may enter a tool result. Never echo provider errors.
     if isinstance(error, PhoneToolError) and str(error) in {
+        "More than one phone provider can place calls. Name one.",
+        "The requested phone provider is not ready in this space.",
+        "This space has no ready phone provider that can place calls.",
+        "That is not a phone number DroverHand can dial. Numbers are E.164.",
+        "That number is an emergency or premium-rate number, and DroverHand does not dial it.",
+        "This phone's SIM is available only in a private conversation.",
+        "Cellular calling is not connected to this worker.",
+        "This phone tool is no longer authorized.",
+        "The phone provider connection changed before the call.",
+        "The phone provider connection is no longer ready.",
         "Enable cellular calling on one paired Android phone.",
         "This bot cannot use the selected phone.",
         "Choose a cellular live voice under Voice settings first.",
@@ -244,14 +254,26 @@ class Remote:
             handlers = PhoneToolHandlers(
                 self.pool, self.vault, self.policy, {provider.kind: provider}, cellular
             )
-            phone = await handlers.prepare(
-                work,
-                PhoneToolContext(
-                    c.space, c.user, c.audience, c.bot, c.thread, c.run, call, c.owner, c.attempt
-                ),
-                tool.name,
-                request.arguments,
-            )
+            try:
+                phone = await handlers.prepare(
+                    work,
+                    PhoneToolContext(
+                        c.space,
+                        c.user,
+                        c.audience,
+                        c.bot,
+                        c.thread,
+                        c.run,
+                        call,
+                        c.owner,
+                        c.attempt,
+                    ),
+                    tool.name,
+                    request.arguments,
+                )
+            except BaseException:
+                await provider.close()
+                raise
 
             async def dial() -> ToolOutcome:
                 try:
@@ -260,7 +282,7 @@ class Remote:
                     return ToolOutcome(cast("JsonValue", reply.value))
                 except (PhoneToolError, ValueError, OSError) as error:
                     self.taints = False
-                    return ToolOutcome({"error": _phone_failure(error)}, True)
+                    return ToolOutcome({"error": phone_failure(error)}, True)
                 finally:
                     await provider.close()
 
