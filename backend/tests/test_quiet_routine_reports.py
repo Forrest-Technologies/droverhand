@@ -8,8 +8,16 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 from aiohttp import web
+from test_event_parity_runs_postgres import _calls
 from test_run_shaping_postgres import _chunks, _World, _world
 
+from drover.agents.history import (
+    CanonicalMessage,
+    TextPart,
+    ToolCallPart,
+    ToolResultPart,
+    _reports_after_rounds,
+)
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.push.jobs import PushQueue
 from drover.push.service import Devices
@@ -19,6 +27,7 @@ from drover.worker.runtime import Runtime
 
 REPORT = "Three trail bookings need an answer."
 ASIDE = "I will look at the bookings first."
+CARD = {"kind": "choices", "title": "Which did you answer?", "choices": ["Lake", "Ridge"]}
 
 
 def _says(text: str) -> web.Response:
@@ -122,6 +131,101 @@ async def test_only_the_final_reply_is_posted(
         assert [json.loads(p["parts"]) for p in parts] == [[{"type": "text", "text": REPORT}]]
 
 
+def _shows_a_card(body: dict[str, Any], *cards: dict[str, Any]) -> web.Response:
+    """A check that shows cards and then reports, and any other run that answers in a word."""
+    if not _is_check(body):
+        return _says("Noted.")
+    if any(m["role"] == "tool" for m in body["messages"]):
+        return _says(REPORT)
+    return _calls(*((f"card-{n}", "conversation_show", c) for n, c in enumerate(cards or [CARD])))
+
+
+async def test_a_card_is_shown_and_answered_in_the_main_chat(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        main = await _main(world)
+        world.reply[0] = _shows_a_card
+        check, run, push = await _check(world, await _routine(world))
+        assert list(await _listed(world)) == [main], "no side chat appears"
+        assert (await _listed(world))[main]["attention"]["hasNew"] is True
+        assert push.pending.get_nowait().claim.thread == UUID(main)
+
+        # One message with the words and the card, and the card's result, both of the check's run.
+        said, result = (await world.client.get(f"{world.prefix}/threads/{main}/messages")).json()
+        assert [p["kind"] for p in said["parts"]] == ["text", "tool_call"]
+        assert said["parts"][0]["text"] == REPORT and said["scheduleId"] is not None
+        assert (result["role"], [p["kind"] for p in result["parts"]]) == ("tool", ["tool_result"])
+        assert said["runId"] == result["runId"] == str(run)
+        call = said["parts"][1]["toolCallId"]
+        assert result["parts"][0]["toolCallId"] == call
+        assert json.loads(result["parts"][0]["result"])["choices"] == CARD["choices"]
+
+        answer = {"answer": {"toolCallId": call, "choices": [0]}}
+        messages = f"{world.prefix}/threads/{main}/messages"
+        sent = await world.client.post(messages, json=answer)
+        assert sent.status_code == 202, sent.text
+        assert await Runner(world.pool, Runtime(world.pool, world.vault).execute).run_one()
+        told = [m for m in world.called[-1]["messages"] if m["role"] != "system"]
+        assert [m["role"] for m in told] == ["assistant", "tool", "user"]
+        assert told[0]["tool_calls"][0]["id"] == told[1]["tool_call_id"]
+        assert "Lake" in told[2]["content"]
+        assert (await world.client.post(messages, json=answer)).status_code == 409
+        assert await database.fetchval("SELECT archived_at FROM threads WHERE id=$1", check)
+
+
+async def test_deleting_the_checks_chat_leaves_its_report_in_the_main_chat(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        main = await _main(world)
+        world.reply[0] = _shows_a_card
+        check, _, _ = await _check(world, await _routine(world))
+        await world.run(main, "Thanks.")
+        messages = f"{world.prefix}/threads/{main}/messages"
+        before = (await world.client.get(messages)).json()
+
+        gone = await world.client.delete(f"{world.prefix}/threads/{check}")
+        assert gone.status_code == 204, gone.text
+        after = (await world.client.get(messages)).json()
+        assert [(m["id"], m["parts"]) for m in after] == [(m["id"], m["parts"]) for m in before]
+        # The run that could take the answer is gone with its chat.
+        card = {"toolCallId": before[0]["parts"][1]["toolCallId"], "choices": [0]}
+        assert (await world.client.post(messages, json={"answer": card})).status_code == 400
+        run = await world.run(main, "And now?")
+        assert (await world.status(run))["status"] == "completed"
+
+
+async def test_a_card_that_could_not_be_shown_is_left_out_of_the_report(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        main = await _main(world)
+        world.reply[0] = lambda body: _shows_a_card(body, {"kind": "choices", "title": "Which?"})
+        await _check(world, await _routine(world))
+        parts = await database.fetch("SELECT parts FROM messages WHERE thread_id=$1::uuid", main)
+        assert [json.loads(p["parts"]) for p in parts] == [[{"type": "text", "text": REPORT}]]
+
+
+@pytest.mark.parametrize("cards", [True, False])
+async def test_a_report_cannot_be_regenerated_as_an_answer(
+    database: asyncpg.Connection, app_pool: DatabasePool, cards: bool
+) -> None:
+    async with _world(database, app_pool) as world:
+        main = await _main(world)
+        await world.run(main, "Hello.")
+        world.reply[0] = lambda body: _shows_a_card(body) if cards else _says(REPORT)
+        await _check(world, await _routine(world))
+        report = await database.fetchval(
+            "SELECT id FROM messages WHERE thread_id=$1::uuid AND schedule_id IS NOT NULL", main
+        )
+        again = await world.client.post(
+            f"{world.prefix}/threads/{main}/messages/{report}/regenerate"
+        )
+        assert again.status_code == 400, again.text
+        assert "answers no message" in again.text
+
+
 async def test_nothing_to_report_changes_no_chat_and_wakes_no_device(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
@@ -179,25 +283,12 @@ async def _page(database: asyncpg.Connection, thread: UUID) -> None:
     )
 
 
-async def _card(database: asyncpg.Connection, thread: UUID) -> None:
-    await database.execute(
-        """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
-           tool_definition_hash,arguments,model_call_id,status,is_error)
-           SELECT $1,r.space_id,h.audience_user_id,r.id,h.id,t.id,'conversation.show',
-                  t.definition_hash,'{}'::jsonb,'card-1','completed',false
-           FROM runs r JOIN threads h ON h.id=r.thread_id
-           JOIN tools t ON t.name='conversation.show' WHERE h.id=$2""",
-        uuid4(),
-        thread,
-    )
-
-
 async def _opened(database: asyncpg.Connection, thread: UUID) -> None:
     # As a wait for a person leaves it.
     await database.execute("UPDATE threads SET archived_at=NULL WHERE id=$1", thread)
 
 
-@pytest.mark.parametrize("leave", [_file, _page, _card, _opened])
+@pytest.mark.parametrize("leave", [_file, _page, _opened])
 async def test_a_check_with_something_of_its_own_keeps_its_reply(
     database: asyncpg.Connection,
     app_pool: DatabasePool,
@@ -240,6 +331,36 @@ async def test_a_report_keeps_its_taint_for_the_run_that_reads_it(
             {"role": m["role"], "content": m["content"]} for m in world.called[-1]["messages"]
         ]
         assert await database.fetchval("SELECT tainted FROM runs WHERE id=$1", run) is tainted
+
+
+async def test_a_card_during_a_run_never_parts_a_call_from_its_result(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        main, routine = await _main(world), await _routine(world)
+
+        async def reply(body: dict[str, Any]) -> web.Response:
+            if _is_check(body):
+                return _shows_a_card(body)
+            if not any(m["role"] == "tool" for m in body["messages"]):
+                return _calls_a_tool()
+            if body["messages"][-1]["role"] == "tool":
+                await _check(world, routine)
+            return _says("Done")
+
+        world.reply[0] = reply
+        first = await world.run(main, "Look it up.")
+        assert (await world.status(first))["status"] == "completed"
+        await world.run(main, "Thanks.")
+        sent = [m for m in world.called[-1]["messages"] if m["role"] != "system"]
+        waiting: set[str] = set()
+        for message in sent:
+            if message["role"] == "tool":
+                waiting.remove(message["tool_call_id"])
+            else:
+                assert not waiting, f"a call was parted from its result: {sent}"
+                waiting = {call["id"] for call in message.get("tool_calls") or []}
+        assert sum(m["role"] == "tool" for m in sent) == 2
 
 
 async def test_a_report_during_a_run_never_parts_a_call_from_its_result(
@@ -337,3 +458,28 @@ async def test_a_daily_review_does_not_read_a_report_as_conversation(
             "I still need to choose a trail.",
             "Done",
         ]
+
+
+def _turn(run: str | None, *calls: str, answers: tuple[str, ...] = ()) -> CanonicalMessage:
+    if answers:
+        return CanonicalMessage(
+            "tool", [ToolResultPart(a, "ok", False) for a in answers], run_id=run
+        )
+    return CanonicalMessage("assistant", [ToolCallPart(c, "look", {}) for c in calls], run_id=run)
+
+
+def test_only_what_stands_between_a_call_and_its_result_moves() -> None:
+    call, half = _turn("a", "1", "2"), _turn("a", answers=("1",))
+    rest = _turn("a", answers=("2",))
+    card, shown = _turn("b", "1"), _turn("b", answers=("1",))
+    asked = CanonicalMessage("user", [TextPart("Hello")])
+
+    assert _reports_after_rounds([call, card, shown, half, asked, rest, asked]) == [
+        *(call, half, rest),
+        *(card, shown, asked, asked),
+    ]
+    settled = [asked, call, half, rest, card, shown, asked]
+    assert _reports_after_rounds(settled) == settled
+    # A call that still waits for a person has no result, and nothing after it is lost or moved.
+    unanswered = [call, half, asked, card, shown, _turn("c", "3"), asked]
+    assert _reports_after_rounds(unanswered) == unanswered

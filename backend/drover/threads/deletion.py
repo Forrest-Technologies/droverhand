@@ -104,6 +104,13 @@ async def delete_side_chat(
             "UPDATE messages SET parent_id=NULL WHERE thread_id=ANY($1::uuid[]) AND parent_id IS NOT NULL",
             threads,
         )
+        # A routine's report with a card stands in the main conversation, which stays.
+        await db.execute(
+            """UPDATE messages m SET run_id=NULL FROM runs r WHERE r.id=m.run_id
+            AND r.id=ANY($2::uuid[]) AND r.trigger='schedule' AND m.thread_id<>ALL($1::uuid[])""",
+            threads,
+            runs,
+        )
         await db.execute(
             "DELETE FROM messages WHERE thread_id=ANY($1::uuid[]) OR run_id=ANY($2::uuid[])",
             threads,

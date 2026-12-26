@@ -145,6 +145,7 @@ test('version changes respect order, ownership and a live run', () => {
     assert.equal(view.previous, 'a')
     assert.equal(view.next, 'z')
     assert.equal(view.regenerate, true)
+    assert.equal(actions({ ...reply, scheduled: true }, messages).regenerate, false, 'a routine’s report answers no message')
     assert.equal(actions({ ...reply, owned: false }, messages).rewrite, false)
     assert.equal(actions(reply, messages, 'busy').next, undefined)
     assert.equal(actions(reply, messages, 'busy').regenerate, false)

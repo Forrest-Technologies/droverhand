@@ -179,11 +179,16 @@ class Branch:
         ):
             raise Problem(404)
         if edit is None:
-            previous = await db.fetchrow(
-                """SELECT * FROM messages WHERE thread_id=$1 AND role='user'
+            # A routine's report follows a person's message only by chance.
+            previous = (
+                await db.fetchrow(
+                    """SELECT * FROM messages WHERE thread_id=$1 AND role='user'
               AND position<$2 AND shelved_at IS NULL ORDER BY position DESC LIMIT 1""",
-                self.id,
-                msg["position"],
+                    self.id,
+                    msg["position"],
+                )
+                if msg["schedule_id"] is None
+                else None
             )
             if previous is None:
                 raise Problem(

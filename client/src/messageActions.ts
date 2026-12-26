@@ -47,7 +47,7 @@ export function actions(m: Message, messages: Message[], run?: string) {
             (!run || messages.slice(index).some((v) => v.role === 'user' && !v.pending)),
         react: !m.pending && !m.withheld && (asked || reply),
         resend: mine && asked && free && !m.pending,
-        regenerate: mine && reply && free && prior && !!m.text,
+        regenerate: mine && reply && free && prior && !!m.text && !m.scheduled,
         rewrite: mine && !!m.text && (asked ? m.pending : reply && free && ending && !m.tools.length),
         steer:
             mine && asked && m.pending && !m.steers && !m.scheduled && !!run && m.steerableRunId === run,

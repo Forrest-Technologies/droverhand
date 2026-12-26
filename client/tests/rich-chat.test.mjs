@@ -43,6 +43,20 @@ test('only matched stored cards are interactive, including a sibling from the sa
     assert.equal(answerState(messages, first, waiting, false), 'Conversation moved on')
 })
 
+test('a routine’s report shows its card with its words, answerable in the main chat', () => {
+    const rows = [
+        message('user', [{ kind: 'text', text: 'Hello' }], { runId: null }),
+        message('assistant', [{ kind: 'text', text: 'Two bookings are open.' }, source(call)], { scheduleId: randomUUID() }),
+        message('tool', [result(call)]),
+    ]
+    const messages = history(rows)
+    const report = messages[1]
+    assert.equal(report.text, 'Two bookings are open.')
+    assert.deepEqual(report.cards.map(card => card.title), [spec.title])
+    assert.deepEqual(report.tools, [])
+    assert.equal(answerState(messages, report, report.cards[0], false), undefined)
+})
+
 test('unrelated, duplicate, withheld, failed and cross-thread results cannot manufacture cards', () => {
     const asked = message('assistant', [source(call)])
     const shown = message('tool', [result(call)])

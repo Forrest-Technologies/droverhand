@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -217,6 +218,7 @@ class PostgresCanonicalHistory:
         ]
         if repaired:
             messages = _results_after_calls(messages, repaired)
+        messages = _reports_after_rounds(messages)
         if summary is not None:
             messages.insert(
                 0,
@@ -711,6 +713,34 @@ def _results_after_calls(
         ]
         if given:
             ordered.append(CanonicalMessage("tool", given, run_id=message.run_id))
+    return ordered
+
+
+def _reports_after_rounds(messages: Sequence[CanonicalMessage]) -> list[CanonicalMessage]:
+    """What was posted while a run waited for its tools, given after their results. A routine's
+    report can hold a card, and a provider refuses a call that stands between another call and
+    its result."""
+    ordered: list[CanonicalMessage] = []
+    held: list[CanonicalMessage] = []
+    waiting: set[tuple[str | None, str]] = set()
+    left = deque(messages)
+    while left or held:
+        if held and (not waiting or not left):
+            # Answered, or never to be: what was held keeps its order.
+            left.extendleft(reversed(held))
+            held, waiting = [], set()
+        message = left.popleft()
+        answers = {
+            (message.run_id, p.call_id) for p in message.parts if isinstance(p, ToolResultPart)
+        }
+        if waiting and not waiting & answers:
+            held.append(message)
+            continue
+        ordered.append(message)
+        waiting -= answers
+        waiting |= {
+            (message.run_id, p.call_id) for p in message.parts if isinstance(p, ToolCallPart)
+        }
     return ordered
 
 
