@@ -1,11 +1,12 @@
 // Shared TypeScript transport for bots.initiative:
 // GetPersonInitiative, SetPersonInitiative, PausePersonInitiative, SetInitiativeLead, WatchSource, GetPersonPlan,
-// AddPersonPlanEntry, ChangePersonPlanEntry, and RemovePersonPlanEntry.
+// GetLeadActivity, AddPersonPlanEntry, ChangePersonPlanEntry, FinishPersonPlanEntry and RemovePersonPlanEntry.
 //
 // Nothing is retried. A change to part of the settings or of a plan entry reads the current one
 // first, so untouched fields survive, then writes once. The server decides who may do what.
 
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
+import { activityQuery, readActivity } from './leadActivity.ts'
 import { ApiError } from './http.ts'
 import {
     addPlanBodyOf,
@@ -33,6 +34,8 @@ export const botInitiativeActions = [
     'pauseBotInitiative',
     'setInitiativeLead',
     'watchSource',
+    'leadActivity',
+    'finishPlanEntry',
     'botPlan',
     'addBotPlanEntry',
     'changeBotPlanEntry',
@@ -52,6 +55,9 @@ export async function handleBotInitiative(
     const initiative = `${mine}/initiative`
     const plan = `${mine}/plan`
 
+    if (action === 'leadActivity') {
+        return readActivity(await call(http, 'GET', initiative + '/activity' + activityQuery(args)))
+    }
     if (action === 'botInitiative') {
         const zone = encodeURIComponent(timeZoneOf(args))
         return readBotInitiative(await call(http, 'GET', `${initiative}?zone=${zone}`))
@@ -90,6 +96,12 @@ export async function handleBotInitiative(
     }
     const entryId = planEntryIdOf(args)
     const entry = `${plan}/${encodeURIComponent(entryId)}`
+    if (action === 'finishPlanEntry') {
+        requireInitiativeConfirmed(args, 'Confirm marking this item done.')
+        if (args.reviewed) checkEntry(find(readBotPlan(await call(http, 'GET', plan)), entryId), args.reviewed)
+        await call(http, 'POST', entry + '/done')
+        return
+    }
     if (action === 'changeBotPlanEntry') {
         const edit = planEditOf(args)
         const current = find(readBotPlan(await call(http, 'GET', plan)), entryId)

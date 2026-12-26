@@ -1,10 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const root = resolve(import.meta.dirname, '..')
+
+test('extensionless imports resolve to one TypeScript file on case-insensitive filesystems', () => {
+    const modules = new Map()
+    for (const file of readdirSync(resolve(root, 'src'), { recursive: true })) {
+        if (!/\.tsx?$/.test(file)) continue
+        const name = file.replace(/\.tsx?$/, '').toLowerCase()
+        assert.ok(!modules.has(name), `${file} conflicts with ${modules.get(name)}`)
+        modules.set(name, file)
+    }
+})
 
 test('native bundler defaults to the Apple and Android live entries', () => {
     const bundle = readFileSync(resolve(root, 'bundle.cjs'), 'utf8')

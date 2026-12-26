@@ -380,7 +380,11 @@ async def test_every_bots_page_and_the_persons_own_route_answer_the_same_setting
         "kinds": {},
         "dreamApply": "review",
     }
+    body["kinds"] = {"morningOnly": True, "morningBrief": False}
+    assert (await mine.put(f"{space}/me/initiative", json=body)).status_code == 400
+    body["kinds"] = {"morningOnly": True, "morningBrief": True}
     saved = await mine.put(f"{space}/me/initiative", json=body)
+    assert saved.json()["kinds"]["morningOnly"] is True
     assert saved.status_code == 200, saved.text
     for bot in bots:
         seen = (await mine.get(f"{space}/bots/{bot}/initiative")).json()

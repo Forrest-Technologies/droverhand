@@ -66,6 +66,8 @@ async function exercise(page, width, theme, out, policy, fresh) {
         if (name === '/api/antiforgery') return route.fulfill({
             status: 204, headers: { 'Set-Cookie': 'XSRF-TOKEN=' + randomUUID() + '; Path=/; SameSite=Strict' },
         })
+        // This person owns a space. Only the server owner can choose memory models.
+        if (signed && request.method() === 'GET' && name === '/api/memory-models') return reply({}, 404)
         if (name === '/api/session') return signed ? reply(user) : reply({}, 401)
         if (name === '/api/setup') return reply({}, 404)
         if (name === '/api/register') return reply({ termsVersion: 'sample' })

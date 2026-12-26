@@ -1,6 +1,127 @@
 {
   "components": {
     "schemas": {
+      "ActivityCost": {
+        "properties": {
+          "amount": {
+            "format": "double",
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "unpriced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "unpriced"
+        ],
+        "type": "object"
+      },
+      "ActivityLine": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "bot": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "costs": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityCost"
+            },
+            "type": "array"
+          },
+          "dreamId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrackedItem"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "bot",
+          "costs",
+          "dreamId",
+          "id",
+          "items",
+          "kind",
+          "messageId",
+          "reason",
+          "threadId"
+        ],
+        "type": "object"
+      },
+      "ActivitySource": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "messageId",
+          "threadId"
+        ],
+        "type": "object"
+      },
       "AddPlanEntryRequest": {
         "properties": {
           "due": {
@@ -5578,6 +5699,10 @@
             "default": true,
             "type": "boolean"
           },
+          "morningOnly": {
+            "default": false,
+            "type": "boolean"
+          },
           "readyDraft": {
             "default": true,
             "type": "boolean"
@@ -5890,6 +6015,27 @@
           "linkedFrom",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "LeadActivity": {
+        "properties": {
+          "activity": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityLine"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrackedItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "activity",
+          "items"
         ],
         "type": "object"
       },
@@ -13806,6 +13952,60 @@
         ],
         "type": "object"
       },
+      "TrackedItem": {
+        "properties": {
+          "due": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "nextCheckAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "noticedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ActivitySource"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "due",
+          "id",
+          "kind",
+          "nextCheckAt",
+          "noticedBy",
+          "sources",
+          "state",
+          "title"
+        ],
+        "type": "object"
+      },
       "TranscriptResponse": {
         "description": "The words of a recording.",
         "properties": {
@@ -14909,7 +15109,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.2.0"
+    "version": "1.3.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -22179,6 +22379,43 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/me/initiative/activity": {
+      "get": {
+        "operationId": "GetLeadActivity",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "messageId",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadActivity"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/me/initiative/lead": {
       "put": {
         "operationId": "SetInitiativeLead",
@@ -22675,6 +22912,33 @@
         },
         "tags": [
           "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/plan/{entryId}/done": {
+      "post": {
+        "operationId": "FinishPersonPlanEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
         ]
       }
     },

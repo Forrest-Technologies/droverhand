@@ -21,11 +21,12 @@ from drover import schema
 from drover.agents import ToolCallRequest, ToolOutcome
 from drover.agents.events import AgentEvent, RunFinished, TextDelta
 from drover.catalog import builtins, seed_tools
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.decisions.service import Decisions
 from drover.mcp import execution
 from drover.mcp.client import McpEndpoint
 from drover.policy import DEFAULT, Policy
+from drover.schedules import activity
 from drover.schedules.service import Access, Initiative
 from drover.vault import Vault
 from drover.worker import bot_lookup
@@ -646,6 +647,14 @@ async def test_the_cost_of_a_lookup_in_a_pass_counts_toward_the_persons_daily_li
     service = Initiative(office.pool, DEFAULT)
     found = await service.get_person(Access(seed.space, seed.user, "owner"), "UTC")
     assert found.spend.cost == Decimal("1.25")
+    async with TenantScope(
+        office.pool.raw_pool, TenantContext(seed.space, seed.user)
+    ).begin() as work:
+        feed = await activity.read(work.connection, seed.user, "activity", None, True)
+    [lookup] = [line for line in feed.activity if line.kind == "lookup"]
+    assert lookup.id == child
+    assert lookup.costs[0].amount == found.spend.cost
+    assert sum(cost.amount for line in feed.activity for cost in line.costs) == found.spend.cost
 
 
 async def test_two_lookups_in_one_reply_take_turns(office: Office) -> None:

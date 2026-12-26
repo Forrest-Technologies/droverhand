@@ -315,6 +315,16 @@ def memory_routes(
     ) -> PlanEntryBody:
         return await changed_entry(request, space_id, bot_id, entry_id, body)
 
+    @router.post("/me/plan/{entry_id:uuid}/done", status_code=204)
+    async def finish_person_plan_entry(
+        request: Request, space_id: UUID, entry_id: UUID
+    ) -> Response:
+        if not await service.remove_plan(
+            await access(request, space_id), None, entry_id, closed="done"
+        ):
+            raise Problem(404)
+        return Response(status_code=204)
+
     @router.delete("/me/plan/{entry_id:uuid}", status_code=204)
     async def remove_person_plan(request: Request, space_id: UUID, entry_id: UUID) -> Response:
         return await removed_entry(request, space_id, None, entry_id)

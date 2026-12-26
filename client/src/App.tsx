@@ -962,7 +962,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             side(bot, tab)
             setShortcutChat(chat)
         }
-        function crew(view: 'edit' | 'console' | 'skills') {
+        function crew(view: 'edit' | 'console' | 'skills' | 'initiative') {
             load('Crew')
             configure({ bot, view })
             setShortcutChat(chat)
@@ -971,6 +971,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             { title: 'Bot chats', mark: 'Chats', press: () => records('Chats') },
             { title: 'Bot skills', mark: 'Controls', press: () => crew('skills') },
             { title: 'Computer', mark: 'Computers', press: () => crew('console') },
+            { title: 'Initiative', mark: 'Controls', press: () => crew('initiative') },
         ]
         if (canManage) items.push({ title: 'Edit bot', mark: 'Pencil', press: () => crew('edit') })
         items.push(
@@ -1274,6 +1275,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     )
     const detail = picker ? (
         <SideChats
+            openSource={({ threadId, messageId }) => openMessage({ thread: threadId, id: messageId })}
             tab={records}
             setTab={mode => {
                 setRecords(mode)
@@ -1322,6 +1324,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         />
     ) : tab === 'Crew' ? (
         <Crew
+            openSource={({ threadId, messageId }) => openMessage({ thread: threadId, id: messageId })}
             beforeLeave={beforeLeave}
             manage={canManage}
             role={space.role}

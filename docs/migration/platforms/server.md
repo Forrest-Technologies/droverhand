@@ -79,7 +79,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | 3 | Missing |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | 1 | Implemented |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | 1 | Implemented |
-| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | 19 | Implemented |
+| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | 21 | Implemented |
 | [Choose when a bot notifies you](../capabilities.md#botsnotify) | 2 | Implemented |
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | 13 | Partial |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | 10 | Missing |

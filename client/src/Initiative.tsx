@@ -1,3 +1,4 @@
+import { LeadActivityPanel } from './LeadActivityPanel'
 import { ScreenModal } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
 import { SafeAreaView, ScrollView, View } from 'react-native'
@@ -21,7 +22,7 @@ import { deviceZone, localTime } from './routineSchedule'
 import { useTheme } from './theme'
 import { Button, Icon, Problem, T, Toggle, s } from './ui'
 
-type Props = { bot: Bot; request: Request }
+type Props = { bot: Bot; request: Request; openSource?: (place: { threadId: string; messageId: string }) => void }
 type Draft = { settings: SettingsDraft } | { entry: EntryDraft; original?: BotPlanEntry }
 type Prompt = { title: string; summary: string; action: string; confirm: () => void }
 
@@ -41,11 +42,12 @@ export default function Initiative({
     )
 }
 
-export function InitiativePanel({ bot, request, close }: Props & { close: () => void }) {
+export function InitiativePanel({ bot, request, openSource, close }: Props & { close: () => void }) {
     const c = useTheme()
     const [zone] = useState(deviceZone)
     const [saved, set] = useState<BotInitiative>()
     const [attempt, retry] = useState(0)
+    const [activity, showActivity] = useState<'open' | 'activity'>()
     const [plan, showPlan] = useState(false)
     const [draft, edit] = useState<Draft>()
     const [prompt, ask] = useState<Prompt>()
@@ -378,6 +380,16 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                         ))}
                     </View>
                 )}
+                {(['open', 'activity'] as const).map(view => {
+                    const label = view === 'open' ? 'What your lead is keeping track of' : 'On its own'
+                    return (
+                        <Button key={view} title={label} style={[s.item, { backgroundColor: c.panel }]}
+                            press={() => showActivity(view)}>
+                            <View style={s.fill}><T kind="name">{label}</T></View>
+                            <Icon name="Next" color={c.sub} />
+                        </Button>
+                    )
+                })}
                 <Button
                     title="See the game plan"
                     style={[s.item, { backgroundColor: c.panel }]}
@@ -402,6 +414,10 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
             </>
         )
     }
+    if (activity) return (
+        <LeadActivityPanel request={request} view={activity} openSource={openSource}
+            close={() => { showActivity(undefined); reload() }} />
+    )
     return (
         <ScreenModal
             visible

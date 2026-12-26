@@ -6,13 +6,15 @@ from uuid import UUID
 from fastapi import APIRouter, Request, Response
 
 from drover.accounts.routes import Authentication
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.policy import DEFAULT, Policy
+from drover.schedules import activity
 from drover.schedules.contracts import (
     BotInitiativeResponse,
     BotScheduleBody,
     BotScheduleResponse,
+    LeadActivity,
     PauseInitiativeRequest,
     PersonInitiativeResponse,
     RoutineCallAuth,
@@ -460,5 +462,21 @@ def schedule_routes(
         if found is None:
             raise Problem(404)
         return found
+
+    @router.get("/api/spaces/{space_id:uuid}/me/initiative/activity")
+    async def lead_activity(
+        request: Request, space_id: UUID, view: str = "activity", messageId: UUID | None = None
+    ) -> LeadActivity:
+        who = await access(request, space_id)
+        if view not in {"open", "activity", "quiet"} or messageId and view != "activity":
+            raise Problem(400, "Choose open items, activity or quiet decisions.")
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, who.user_id)).begin() as work:
+            return await activity.read(
+                work.connection,
+                who.user_id,
+                view,
+                messageId,
+                policy.enabled("AllowToolConnections"),
+            )
 
     return router

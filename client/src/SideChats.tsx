@@ -12,6 +12,7 @@ import { Button, Face, Row, Problem, T, s, Icon } from './ui'
 
 import BotRecords from './BotRecords'
 type Props = {
+    openSource: (place: { threadId: string; messageId: string }) => void
     tab: RecordsTab
     setTab: (tab: RecordsTab) => void
     hasMain: boolean
@@ -28,6 +29,7 @@ type Props = {
 }
 type Before = SidePage['older']
 export default function SideChats({
+    openSource,
     tab, setTab, hasMain,
     configure,
     create,
@@ -139,7 +141,7 @@ export default function SideChats({
                         </T>
                     </Button>
                 ))}
-                <Initiative bot={bot} request={request} />
+                <Initiative openSource={openSource} bot={bot} request={request} />
             </>
         }>
             {tab !== 'Chats' ? (

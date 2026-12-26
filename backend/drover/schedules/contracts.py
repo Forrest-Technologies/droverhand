@@ -230,6 +230,7 @@ class InitiativeKindsBody(WireModel):
     morningBrief: bool = True
     headsUp: bool = True
     readyDraft: bool = True
+    morningOnly: bool = False
 
 
 class InitiativeSpendBody(WireModel):
@@ -333,3 +334,44 @@ class RoutineCallPreset(WireModel):
 
 class CallBody(WireModel):
     body: bytes = Field(repr=False)
+
+
+class ActivitySource(WireModel):
+    label: str
+    threadId: UUID | None
+    messageId: UUID | None
+
+
+class TrackedItem(WireModel):
+    id: UUID
+    title: str
+    kind: str
+    state: str
+    due: WireDatetime | None
+    nextCheckAt: WireDatetime | None
+    noticedBy: str | None
+    sources: list[ActivitySource]
+
+
+class ActivityCost(WireModel):
+    currency: str
+    amount: WireCost
+    unpriced: bool
+
+
+class ActivityLine(WireModel):
+    id: UUID
+    at: WireDatetime
+    kind: str
+    reason: str
+    bot: str | None
+    costs: list[ActivityCost]
+    items: list[TrackedItem]
+    dreamId: UUID | None
+    messageId: UUID | None
+    threadId: UUID | None
+
+
+class LeadActivity(WireModel):
+    items: list[TrackedItem]
+    activity: list[ActivityLine]
