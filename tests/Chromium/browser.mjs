@@ -592,6 +592,24 @@ try {
     assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
     await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
 
+    progress("taking a picture of a zoomed page in the size it says");
+    await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), tabId);
+    await controlledPage.waitForFunction(() => devicePixelRatio === 1.5);
+    const zoomed = await fixture.run(browserJob("screenshot", { tab: tabId }));
+    const actual = await popup.evaluate(async picture => {
+        const image = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${picture}`)).blob());
+        return [image.width, image.height];
+    }, zoomed.picture);
+    assert.deepEqual(actual, [zoomed.result.width, zoomed.result.height]);
+    await worker.evaluate(id => chrome.tabs.setZoom(id, 1), tabId);
+
+    progress("sending the page an Escape of the bot, which does not stop it");
+    await controlledPage.evaluate(() => addEventListener("keydown", event => { document.body.dataset.key = event.key; }));
+    await fixture.run(browserJob("key", { tab: tabId, keys: ["escape"] }));
+    assert.equal(await controlledPage.evaluate(() => document.body.dataset.key), "Escape");
+    await fixture.run(browserJob("read", { tab: tabId }));
+    assert.equal((await state(popup)).paused, false);
+
     progress("stopping control with Escape");
     await fixture.run(browserJob("move", { tab: tabId, x: 100, y: 150 }));
     await controlledPage.bringToFront();
@@ -627,6 +645,24 @@ try {
     await expectState(popup, value => !value.paused && !value.blocked && value.mode === "ask");
     await popup.getByLabel("When a bot requests access").selectOption("auto");
     await expectState(popup, value => value.mode === "auto");
+
+    progress("letting go of a tab whose service worker was stopped");
+    const left = (await fixture.run(browserJob("open", { url: `${site.origin}/orders` }))).result.tab;
+    const leftPage = context.pages().find(page => page.url() === `${site.origin}/orders`);
+    await leftPage.locator("#drover-browser-control").waitFor({ state: "attached" });
+    const workers = await context.newCDPSession(popup);
+    await workers.send("ServiceWorker.enable");
+    await workers.send("ServiceWorker.stopAllWorkers");
+    await expectState(popup, value => value.paired && value.status === "Connected");
+    await leftPage.locator("#drover-browser-control").waitFor({ state: "detached" });
+    // The claim of the stopped worker is still open for a moment too.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await fixture.run(browserJob("read", { tab: left }));
+    await leftPage.bringToFront();
+    await leftPage.keyboard.press("Escape");
+    await expectState(popup, value => value.paused);
+    await popup.getByRole("button", { name: "Resume access" }).click();
+    await expectState(popup, value => !value.paused);
 
     progress("recovering the persistent connection after a browser restart");
     await popup.close();
@@ -820,10 +856,7 @@ function connectorFixture() {
         },
         async close() {
             stopped = true;
-            for (const response of waiters) {
-                response.writeHead(204).end();
-            }
-            waiters.clear();
+            endClaims();
             await close(server);
         },
         async run(request, timeout = 5_000) {
@@ -915,6 +948,8 @@ function connectorFixture() {
                 return;
             }
             fixture.enabled = body.browserEnabled;
+            // Chromium keeps a claim open at the server that the add-on has given up. It would take the next job with it.
+            if (!fixture.enabled) endClaims();
             if (fixture.enabled && fixture.failNextResume) {
                 fixture.failNextResume = false;
                 response.writeHead(503).end();
@@ -983,6 +1018,11 @@ function connectorFixture() {
             accountName: "Sample person",
             spaceName: "Sample space",
         };
+    }
+
+    function endClaims() {
+        for (const response of waiters) response.writeHead(204).end();
+        waiters.clear();
     }
 
     function wakeClaim() {

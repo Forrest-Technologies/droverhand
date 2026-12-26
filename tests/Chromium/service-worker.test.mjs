@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 
+// Some tests let the add-on's clock run faster. The tests themselves keep to this one.
+const { setTimeout, clearTimeout } = globalThis;
+
 function fakeChrome() {
     const stored = {};
     const listeners = { message: [] };
@@ -9,7 +12,7 @@ function fakeChrome() {
         runtime: {
             id: "extension-id",
             getURL: value => `chrome-extension://extension-id/${value}`,
-            getManifest: () => ({ version: "1.0.10" }),
+            getManifest: () => ({ version: "1.0.11" }),
             onInstalled: { addListener: () => undefined },
             onStartup: { addListener: () => undefined },
             onMessage: { addListener: listener => listeners.message.push(listener) },
@@ -74,6 +77,7 @@ function pythonServer() {
     const waiters = [];
     const completed = new Map();
     const resultPlans = new Map();
+    const heartbeatPlans = new Map();
 
     const issue = stamp => {
         sequence += 1;
@@ -137,7 +141,7 @@ function pythonServer() {
             if (path === "/api/connector/pair") {
                 assert.equal(options.credentials, "omit");
                 assert.equal(options.redirect, "error");
-                assert.deepEqual(body, { code: "ABCD-EFGH-JKLM", name: "Browser", platform: "browser", version: "1.0.10" });
+                assert.deepEqual(body, { code: "ABCD-EFGH-JKLM", name: "Browser", platform: "browser", version: "1.0.11" });
                 currentStamp = nextStamp++;
                 previousStamp = null;
                 refreshConfirmed = false;
@@ -177,6 +181,10 @@ function pythonServer() {
             const heartbeat = /^\/api\/connector\/jobs\/([^/]+)\/heartbeat$/u.exec(path);
             if (heartbeat && options.method === "POST") {
                 assert.equal(typeof body.claimId, "string");
+                const plan = heartbeatPlans.get(heartbeat[1]) ?? [];
+                const behavior = plan.length > 1 ? plan.shift() : plan[0];
+                if (behavior === "throw") throw new TypeError("Failed to fetch");
+                if (behavior && behavior !== 200) return empty(behavior);
                 return response({ cancel: fixture.withdrawn.has(heartbeat[1]) });
             }
             const result = /^\/api\/connector\/jobs\/([^/]+)\/result$/u.exec(path);
@@ -212,6 +220,10 @@ function pythonServer() {
         planResult(id, behaviors) {
             resultPlans.set(id, [...behaviors]);
         },
+        // The last one goes on for good.
+        planHeartbeats(id, behaviors) {
+            heartbeatPlans.set(id, [...behaviors]);
+        },
         makeJob(request, { id = randomUUID(), unattended = false, shared = false, lease = 45_000 } = {}) {
             return {
                 id, claimId: randomUUID(), kind: "browser", request, unattended, shared,
@@ -242,11 +254,11 @@ function pythonServer() {
 }
 
 const waitUntil = async (predicate, timeout = 3000) => {
-    const until = Date.now() + timeout;
+    const until = performance.now() + timeout;
     do {
         if (await predicate()) return;
         await new Promise(resolve => setTimeout(resolve, 10));
-    } while (Date.now() < until);
+    } while (performance.now() < until);
     throw new Error("The condition was not met in time.");
 };
 
@@ -720,6 +732,212 @@ test("a page with a protected field is never sent to the chat", async () => {
         await server.run(reading, { id: "job-secret" });
         await quiet();
         assert.deepEqual([server.frames("job-secret"), options.captures], [[], undefined]);
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+// The add-on's own waits pass a hundred times faster, and its clock with them.
+function hurry(t) {
+    const start = Date.now();
+    const now = Date.now;
+    t.mock.method(globalThis, "setTimeout", (run, ms, ...more) => setTimeout(run, ms / 100, ...more));
+    t.mock.method(Date, "now", () => start + (now() - start) * 100);
+}
+
+const asking = { bot: "Sample bot", botId: "bot-1", conversation: "thread-1", run: "run-1", action: "tabs" };
+const stateOf = async browser => (await browser.popup({ type: "state" })).state;
+
+test("a lost heartbeat costs neither the waiting request nor the shared tabs", async t => {
+    const { browser, server } = await connectedBrowser();
+    try {
+        await browser.popup({ type: "share", tabId: 1 });
+        hurry(t);
+        server.planHeartbeats("job-blip", [502, "throw", 429, 200]);
+        const job = server.run(asking, { id: "job-blip" });
+        await waitUntil(() => server.heartbeats("job-blip") >= 5);
+        const { pending } = await stateOf(browser);
+        assert.equal(pending?.jobId, "job-blip");
+        await browser.popup({ type: "decide", allow: true, jobId: pending.jobId, nonce: pending.nonce });
+        const { isError, result } = await job;
+        assert.deepEqual([isError, result.tabs.map(tab => tab.tab)], [false, [1]]);
+    } finally {
+        t.mock.restoreAll();
+        await cleanup(browser);
+    }
+});
+
+test("heartbeats that never arrive end the job when the server has given it up", async t => {
+    const { browser, server } = await connectedBrowser();
+    try {
+        hurry(t);
+        server.planHeartbeats("job-lost", [200, 503]);
+        server.queue(asking, { id: "job-lost" });
+        await waitUntil(async () => (await stateOf(browser)).pending);
+        await waitUntil(async () => !(await stateOf(browser)).pending);
+        const asked = server.heartbeats("job-lost");
+        assert(asked >= 3 && asked <= 24, `${asked} heartbeats for one claim of 45 seconds`);
+    } finally {
+        t.mock.restoreAll();
+        await cleanup(browser);
+    }
+});
+
+test("a pause while a heartbeat is asked for again is still reported as a pause", async t => {
+    const { browser, server } = await connectedBrowser();
+    try {
+        server.planHeartbeats("job-paused-blip", [502]);
+        const job = server.run(asking, { id: "job-paused-blip" });
+        await waitUntil(() => server.heartbeats("job-paused-blip") === 1);
+        await browser.popup({ type: "pause" });
+        assert.deepEqual((await job).result, { reason: "paused", error: "The person paused browser access." });
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+test("a request the server ended leaves a sentence until it was read or another request comes", async t => {
+    const { browser, server } = await connectedBrowser();
+    const badges = [];
+    browser.chrome.action = { setBadgeText: async ({ text }) => badges.push(text) };
+    try {
+        hurry(t);
+        for (const status of [404, 409, 410]) {
+            const id = `job-gone-${status}`;
+            server.planHeartbeats(id, [200, status]);
+            server.queue(asking, { id });
+            await waitUntil(() => badges.at(-1) === "!");
+            assert.equal(server.heartbeats(id), 2, "a definite answer is not asked for again");
+            const { notice, pending } = await stateOf(browser);
+            assert.deepEqual([notice, pending], ["The request from Sample bot expired. Ask the bot to try again.", null]);
+            assert.equal((await stateOf(browser)).notice, null);
+            assert.equal(badges.at(-1), "");
+        }
+
+        server.planHeartbeats("job-unread", [200, 410]);
+        server.queue(asking, { id: "job-unread" });
+        await waitUntil(() => badges.at(-1) === "!");
+        server.queue(asking, { id: "job-new" });
+        await waitUntil(() => badges.at(-1) === "1");
+        const { notice, pending } = await stateOf(browser);
+        assert.deepEqual([notice, pending.jobId], [null, "job-new"]);
+
+        // Allowed a moment too late.
+        server.planHeartbeats("job-new", [410]);
+        await browser.popup({ type: "decide", allow: true, jobId: pending.jobId, nonce: pending.nonce });
+        await waitUntil(async () => (await stateOf(browser)).notice?.includes("expired"));
+
+        server.queue({ ...asking, conversation: "thread-2" }, { id: "job-denied" });
+        await waitUntil(() => badges.at(-1) === "1");
+        await browser.popup({ type: "pause" });
+        assert.equal((await stateOf(browser)).notice, null, "the person ended this one");
+    } finally {
+        t.mock.restoreAll();
+        await cleanup(browser);
+    }
+});
+
+test("a browser whose site access was taken away says so, stops asking the server and goes on once it is back", async () => {
+    let granted = true;
+    let added;
+    const { browser, server } = await connectedBrowser(({ chrome }) => {
+        chrome.permissions = {
+            contains: async ({ origins }) => {
+                assert.deepEqual(origins, ["https://drover.test/*"]);
+                return granted;
+            },
+            onAdded: { addListener: listener => { added = listener; } },
+        };
+    });
+    const requests = () => server.requests.length;
+    try {
+        assert.equal((await stateOf(browser)).needsAccess, false);
+        granted = false;
+        await browser.popup({ type: "pause" });
+        const resumed = await browser.popup({ type: "resume" });
+        assert.equal(resumed.ok, false);
+        assert.match(resumed.error, /Choose Allow access/u);
+        assert.equal((await stateOf(browser)).needsAccess, true);
+
+        granted = true;
+        added();
+        await waitUntil(async () => !(await stateOf(browser)).needsAccess);
+        assert.equal((await browser.popup({ type: "resume" })).ok, true);
+        const claims = () => server.requests.filter(item => item.path.endsWith("/claim")).length;
+        const claimed = claims();
+        await waitUntil(() => claims() > claimed);
+
+        granted = false;
+        // The claim that waited comes back, and the next one is not sent.
+        await server.run(asking, { unattended: true });
+        await waitUntil(async () => (await stateOf(browser)).needsAccess);
+        const { status } = await stateOf(browser);
+        assert.match(status, /no longer has access to your DroverHand server/u);
+        const before = requests();
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.equal(requests(), before);
+
+        granted = true;
+        added();
+        await waitUntil(async () => (await stateOf(browser)).status === "Connected");
+        await server.run(asking, { unattended: true });
+    } finally {
+        granted = true;
+        await cleanup(browser);
+    }
+});
+
+test("a press on the notification opens the popup, or the page of the add-on where no popup can open", async () => {
+    const opened = [];
+    let popup = async () => opened.push("popup");
+    let clicked;
+    const { browser } = await connectedBrowser(({ chrome }) => {
+        chrome.notifications = { onClicked: { addListener: listener => { clicked = listener; } } };
+        chrome.action = { openPopup: () => popup() };
+        chrome.runtime.openOptionsPage = async () => opened.push("page");
+        chrome.windows = {
+            getLastFocused: async () => ({ id: 5 }),
+            update: async (id, details) => opened.push([id, details]),
+        };
+    });
+    try {
+        clicked("another-notification");
+        clicked("drover-browser-job-1");
+        await waitUntil(() => opened.length === 2);
+        const shown = [5, { focused: true }];
+        assert.deepEqual(opened, [shown, "popup"], "no popup opens while the window is minimized");
+        for (const none of [async () => { throw new Error("Could not find an active browser window."); }, undefined]) {
+            opened.length = 0;
+            popup = none;
+            clicked("drover-browser-job-1");
+            await waitUntil(() => opened.length === 2);
+            assert.deepEqual(opened, [shown, "page"]);
+        }
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+test("interrupted jobs are forgotten after a day, and ones without a time from now on", async () => {
+    const { browser, server } = await connectedBrowser();
+    try {
+        await browser.popup({ type: "mode", mode: "auto" });
+        const hour = 60 * 60 * 1_000;
+        const old = Array.from({ length: 64 }, (_, index) => ({ id: `old-${index}`, at: Date.now() - 25 * hour }));
+        const recent = { id: "recent", at: Date.now() - 23 * hour };
+        browser.stored.attemptedJobs = [...old.slice(1), recent];
+        assert.equal((await server.run(asking, { id: "job-after-a-day" })).isError, false);
+        await waitUntil(() => browser.stored.attemptedJobs?.length === 1);
+        assert.deepEqual(browser.stored.attemptedJobs, [recent]);
+        assert.equal((await server.run(asking, { id: "recent" })).isError, true, "a job of yesterday still runs only once");
+
+        await browser.popup({ type: "pause" });
+        browser.stored.attemptedJobs = [{ id: "unstamped" }, recent];
+        const before = Date.now();
+        await import(`../../src/Drover.Chromium/service-worker.js?worker=${Date.now()}-restarted`);
+        await waitUntil(() => browser.stored.attemptedJobs[0].at >= before);
+        assert.deepEqual(browser.stored.attemptedJobs.map(item => item.id), ["unstamped", "recent"]);
+        assert.deepEqual(browser.stored.attemptedJobs[1], recent);
     } finally {
         await cleanup(browser);
     }

@@ -287,6 +287,21 @@ try {
     const totals = await run({ action: "click", element: far.ref, read: true });
     assert.equal(totals.done, true);
     assert.match(totals.page.tree, /Totals are ready/u, "the page was read before it had answered");
+    // A page that names itself after signing in shows ordinary words. Its fields keep the stricter rule.
+    await page.evaluate(() => {
+        document.body.innerHTML = '<main id="auth-root"><h1>Welcome back</h1><button id="password-tab">Use a password</button>'
+            + '<input id="auth-code" value="must-not-leak"></main>';
+    });
+    const signIn = JSON.stringify(await run({ action: "read" }));
+    assert.match(signIn, /Welcome back.*Use a password/u);
+    assert.doesNotMatch(signIn, /must-not-leak|auth-code/u);
+    // A tab that is not drawn runs no animation frames.
+    await page.evaluate(() => { document.body.innerHTML = '<div style="height:3000px">Far</div>'; });
+    await popup.evaluate(id => chrome.scripting.executeScript({
+        target: { tabId: id }, func: () => { globalThis.requestAnimationFrame = () => 0; },
+    }), tab);
+    await run({ action: "scroll", direction: "down" });
+    assert.notEqual(await page.evaluate(() => scrollY), 0);
     await popup.evaluate(() => globalThis.release());
     console.log("Chromium touch and scripting checks passed.");
 } finally {

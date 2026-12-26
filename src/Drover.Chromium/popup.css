@@ -24,7 +24,7 @@ h2 { font-size: 15px; margin-bottom: 8px; }
 #status, .help, #server-line, #server-origin { color: var(--text-soft); font-size: 12px; }
 .badge { border-radius: 999px; padding: 4px 9px; background: var(--surface-raised); color: var(--text-soft); font-size: 12px; white-space: nowrap; }
 section { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-form, #connected-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+form, #pair-start, #connected-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 form { margin-top: 14px; }
 label { font-size: 12px; font-weight: 650; margin-bottom: -7px; }
 input, select, button { min-height: 44px; border-radius: 8px; font: inherit; }
