@@ -40,7 +40,7 @@ The sandbox and Claude runner apps below build from `captain-definition-docker-g
 
 ## What you set up
 
-Two apps are enough for the simplest path, three for the stricter one. All are built from this repository or a pinned
+Three apps are enough for the simplest path, four for the stricter one. All are built from this repository or a pinned
 image:
 
 | App | Image | Runs |
@@ -48,6 +48,7 @@ image:
 | Database | The PostgreSQL image `compose.yaml` pins (`pgvector/pgvector`, PostgreSQL 17, by digest) | Always |
 | Initialization (stricter path only) | Built from the `Dockerfile`, command `--initialize-database` | Once at install, and once before each upgrade starts |
 | DroverHand | Built from the `Dockerfile`, no command | Always |
+| Memory service (`drover-mem0`) | Built from `captain-definition-mem0`, see [section 8](#8-the-memory-service) | Always |
 
 There are two ways to apply migrations. Choose one.
 
@@ -95,7 +96,8 @@ image has no setting to trust it, so use `Require` there.
 
 ## 2. Passwords
 
-Make two more long random passwords: one for the migration owner and one for the application. Store all three in the
+Make three more long random passwords: one for the migration owner, one for the application and one for the memory
+service. Store all four in the
 platform's secret settings. DroverHand reads each password either as a value or as a file:
 
 | Password | Value | File |
@@ -103,6 +105,7 @@ platform's secret settings. DroverHand reads each password either as a value or 
 | PostgreSQL superuser | `Database__Password` | `Database__PasswordFile` |
 | Migration owner (`drover_owner`) | `Database__OwnerPassword` | `Database__OwnerPasswordFile` |
 | Application (`drover_app`) | `Database__AppPassword` | `Database__AppPasswordFile` |
+| Memory service (`mem0`) | `Database__Mem0Password` | `Database__Mem0PasswordFile` |
 
 Give each password one way only: setting both forms stops the program, as do a missing file and an empty value.
 Password files and `DROVER_SETUP_CODEFile` must be regular files owned by root or the service user, with no group or other permissions, at most 4096 bytes, and no final symlink.
@@ -120,9 +123,10 @@ Skip this section on the simple path. Run the image once with the command `--ini
 | `Database__Password` | The superuser password |
 | `Database__OwnerPassword` | The owner password |
 | `Database__AppPassword` | The application password |
+| `Database__Mem0Password` | The memory service's password |
 | `Database__SslMode` | Only to require TLS, see above |
 
-It creates the roles, sets their passwords, applies every migration, and exits. It is safe to run again. Run it again
+It creates the roles and the memory service's database, sets their passwords, applies every migration, and exits. It is safe to run again. Run it again
 before each upgrade starts serving, so the new build finds its migrations applied.
 
 ## 4. The serving app
@@ -142,7 +146,7 @@ Run the image with no command and only these variables. This table is the strict
 | `DROVER_PUBLIC_URL` | The HTTPS address people open DroverHand at, such as `https://drover.example.org` |
 | `Drover__Proxy__TrustedAddresses__0` | The platform proxy's network, see below |
 
-Do not give it `Database__Password`, `Database__OwnerPassword` or their file forms. These step around the rules that
+Do not give it `Database__Password`, `Database__OwnerPassword`, `Database__Mem0Password` or their file forms. These step around the rules that
 keep one space's data from another, and the serving app is the process facing the internet. If it is given any of
 them, it logs an error at start naming each one. With `AllowMigrationCredentialInServer` set to `false`, as above, it
 refuses to start instead, so a password that leaks into the app's variables (for example from a "run once" command
@@ -342,20 +346,37 @@ on the runner to pick the release it installs (see self-hosting). The runner ans
 platform's health check. Its way out to the internet is the platform's ordinary network, so block your private
 addresses from it with the host's firewall if that matters (see self-hosting).
 
-## 8. Models for a memory service
+## 8. The memory service
 
-Skip this unless you run a memory service as an app of its own. It reaches the models you chose through a private port of the serving app, so it holds no provider key ([self-hosting](self-hosting.md#memory-models)).
+`drover-mem0` keeps what bots learn about people ([self-hosting](self-hosting.md#the-service-that-ships)). DroverHand runs without it, so an existing install can add it at any time. It holds no provider key: it reaches the models you chose through a private port of the serving app ([Memory models](self-hosting.md#memory-models)).
 
-Make one long random secret (at least 32 characters) and give it to both apps:
+1. Make two long random secrets, each at least 32 characters: the **service key** and the **models key**.
+2. Give the memory service a database. Set `Database__Mem0Password` where the superuser password is: on the initialization app, or on the simple path on the serving app together with `Database__Password`. Deploy once. It creates the login `mem0` and the database `mem0`. After that you may remove both variables from the serving app.
+3. Create the app `drover-mem0` with 1 instance and without persistent data. Set its captain definition path to `./captain-definition-mem0` and connect the repository and branch the serving app uses. Turn on **Do not expose as web-app externally**.
+4. Set these variables:
 
 | App | Variable | Value |
 | --- | --- | --- |
+| `drover-mem0` | `MEMORY_DATABASE_HOST` | The database app's name, such as `srv-captain--drover-db` |
+| `drover-mem0` | `MEMORY_DATABASE_PASSWORD` | The value of `Database__Mem0Password` |
+| `drover-mem0` | `MEMORY_API_KEY` | The service key |
+| `drover-mem0` | `MEMORY_MODELS_URL` | `http://srv-captain--drover:8082/v1` |
+| `drover-mem0` | `MEMORY_MODELS_KEY` | The models key |
 | `drover` (serving app) | `Drover__Memory__Relay__Port` | `8082` |
-| `drover` (serving app) | `Drover__Memory__Relay__Secret` | The secret |
-| The memory service | Its setting for the model address | `http://srv-captain--drover:8082/v1` |
-| The memory service | Its setting for the model key | The same secret |
+| `drover` (serving app) | `Drover__Memory__Relay__Secret` | The models key |
+
+Each secret can be a file instead: add `_FILE` to a name of `drover-mem0`, or `File` to a name of `drover`, and give the path. `MEMORY_DATABASE_PORT`, `MEMORY_DATABASE_NAME` and `MEMORY_DATABASE_USER` are needed only when they differ from `5432`, `mem0` and `mem0`.
 
 The platform publishes the serving app's container port 8080 only. Do not map port 8082 to the host or to a domain. The server does not start when both ports are the same.
+
+**The network is more open than with Docker Compose.** Compose puts the service on a network with no way out. CapRover puts every app on one network that can reach the internet, and every other app there can reach the memory service's port, where only its key protects it. The service has no reason to connect to anything but the database and the serving app. To make sure that it cannot, take the way out from its container on the host, as root:
+
+```sh
+id=$(docker ps --quiet --filter name=srv-captain--drover-mem0)
+nsenter --target "$(docker inspect --format '{{.State.Pid}}' "$id")" --net ip route del default
+```
+
+The apps still reach each other, because their own network needs no default route. A new container has the route again, so run this after each deploy and restart, for example from a timer.
 
 ## Checking it
 

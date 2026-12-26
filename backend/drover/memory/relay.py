@@ -8,6 +8,7 @@ request names. A refusal is a fixed sentence: nothing of a provider's reply is r
 
 import asyncio
 import contextlib
+import hashlib
 import hmac
 import json
 import logging
@@ -280,7 +281,7 @@ class ModelRelay:
             raise _Refused(502, "The model's vectors changed their size.", "size_changed")
         return {
             "object": "list",
-            "model": "memory",
+            "model": _same_vectors(chosen.model, batch.dimensions),
             "data": [
                 {"object": "embedding", "index": index, "embedding": vector}
                 for index, vector in enumerate(batch.vectors)
@@ -302,6 +303,12 @@ async def _complete(chosen: Chosen, asked: ChatRequest) -> Completion:
             asked.max_tokens,
             json_object=asked.json_object and not in_words,
         )
+
+
+def _same_vectors(model: str, dimensions: int) -> str:
+    """One name for each kind of vector, so a memory service knows when to make its own again. It
+    does not say which model that is."""
+    return "memory-" + hashlib.sha256(f"{model}\n{dimensions}".encode()).hexdigest()[:16]
 
 
 def _tokens(inputs: int, outputs: int) -> dict[str, int]:

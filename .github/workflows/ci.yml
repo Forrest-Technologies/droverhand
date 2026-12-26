@@ -205,9 +205,38 @@ jobs:
               print(path, answer)
               assert answer == status, path
           PY
+      - name: The memory service is closed in, and DroverHand answers without it
+        run: |
+          docker compose exec -T mem0 python - <<'PY'
+          import os
+          import socket
+
+          assert os.getuid() != 0
+          socket.create_connection(("db", 5432), 5).close()
+          try:
+              socket.create_connection(("1.1.1.1", 443), 5)
+          except OSError:
+              pass
+          else:
+              raise SystemExit("the memory service reached the internet")
+          PY
+          test -z "$(docker compose port mem0 8000 2>/dev/null | grep -v ':0$')"
+          password=$(docker compose exec -T mem0 cat /run/mem0-database/password)
+          echo "::add-mask::$password"
+          as_mem0() { docker compose exec -T -e PGPASSWORD="$password" db psql -h 127.0.0.1 -U mem0 -d "$1" -tAc 'select 1'; }
+          test "$(as_mem0 mem0)" = 1
+          if as_mem0 postgres; then
+            echo "the memory service can open DroverHand's database"
+            exit 1
+          fi
+          docker compose stop mem0
+          docker compose restart drover
+          docker compose up -d --wait --wait-timeout 120 --no-build --no-deps drover
+          curl --fail --silent --show-error http://localhost:8080/health/ready
+          docker compose up -d --wait --wait-timeout 120 --no-build mem0
       - name: PostgreSQL allows the connections every process can hold
         run: |
-          test "$(docker compose exec -T db psql -U postgres -tAc 'show max_connections')" -ge 85
+          test "$(docker compose exec -T db psql -U postgres -tAc 'show max_connections')" -ge 100
       - name: Keys and passwords survive container replacement
         run: |
           read_hashes() { docker compose exec -T drover sh -c 'cat /var/lib/drover/keys/tickets /var/lib/drover/keys/vault /var/lib/drover/keys/egress | sha256sum'; }

@@ -1,0 +1,55 @@
+[project]
+name = "drover-memory-server"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "mem0ai==2.2.1",
+    # The same versions as ../uv.lock, whose wheels checks/licenses.py has reviewed.
+    "asyncpg==0.32.0",
+    "pydantic==2.14.4",
+    "starlette==1.11.0",
+    "uvicorn==0.58.0",
+]
+
+[dependency-groups]
+dev = ["mypy>=1.18,<2", "pytest>=9,<10", "pytest-asyncio>=1.2,<2", "ruff>=0.14,<1"]
+
+[tool.uv]
+package = false
+# Mem0 declares these for its cloud client, its telemetry and stores this server does not use. They
+# bring MPL and LGPL parts, so they are never installed; memory_server/absent.py stands in for the
+# ones that Mem0 names at import.
+override-dependencies = [
+    "httpx ; python_version < '3'",
+    "openai ; python_version < '3'",
+    "posthog ; python_version < '3'",
+    "protobuf ; python_version < '3'",
+    "qdrant-client ; python_version < '3'",
+    "sqlalchemy ; python_version < '3'",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--strict-markers --strict-config"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.mypy]
+strict = true
+files = ["memory_server", "tests"]
+
+[[tool.mypy.overrides]]
+# These ship no types, and Mem0's own code is not checked by us.
+module = ["mem0.*", "asyncpg.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "ASYNC", "S", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]

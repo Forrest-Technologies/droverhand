@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import secrets
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -245,6 +246,9 @@ async def test_a_chat_and_an_embedding_request_reach_the_chosen_connection_and_t
     assert chat.json()["usage"]["total_tokens"] == 1200
     assert [item["index"] for item in embedding.json()["data"]] == [0, 1]
     assert embedding.json()["data"][0]["embedding"] == [0.5, 0.5, 0.5]
+    # A memory service learns that the model changed, and not which one it is.
+    assert re.fullmatch("memory-[0-9a-f]{16}", embedding.json()["model"])
+    assert chat.json()["model"] == "memory"
     (chat_path, chat_key, sent), (embed_path, embed_key, embedded), _ = provider.calls
     assert (chat_path, embed_path) == ("/v1/chat/completions", "/v1/embeddings")
     assert chat_key == embed_key == f"Bearer {world.key}"
