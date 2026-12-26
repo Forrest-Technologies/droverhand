@@ -266,6 +266,8 @@ class ConnectorBroker:
         self._output_total_entries = 0
         # The answer's row is gone once a run has read it, so this is kept here, oldest first.
         self._frames: OrderedDict[UUID, _AwaitedFrame] = OrderedDict()
+        # The claim each computer sent last, while that one is open.
+        self._newest_claims: dict[UUID, object] = {}
 
     def _scope(self, space_id: UUID, user_id: UUID) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(space_id, user_id))
@@ -404,24 +406,37 @@ class ConnectorBroker:
     ) -> ConnectorJobAssignment | None:
         """The next job for this computer, or none after ``wait_seconds``.
 
-        A caller that ``disconnected`` says has gone takes no job.
+        A caller that ``disconnected`` says has gone takes no job. Neither does one that has asked
+        again since: a computer has one claim open, and a proxy or a lost network can hide that
+        it gave the earlier one up. That one still waits out its time. Answered at once, two
+        programs with the same pairing would keep replacing each other.
         """
         deadline = asyncio.get_running_loop().time() + max(wait_seconds, 0)
-        async with self._wakes.listen(identity.connector_id, remote=wait_seconds > 0) as wake:
-            while True:
-                wake.clear()
-                if disconnected is not None and await disconnected():
-                    return None
-                claimed = await self._try_claim(identity)
-                if claimed is not None:
+        connector_id = identity.connector_id
+        turn = object()
+        self._newest_claims[connector_id] = turn
+        try:
+            async with self._wakes.listen(connector_id, remote=wait_seconds > 0) as wake:
+                while True:
+                    wake.clear()
                     if disconnected is not None and await disconnected():
-                        await self._unclaim(identity, claimed)
                         return None
-                    return claimed
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining <= 0:
-                    return None
-                await _woken(wake, remaining)
+                    if self._newest_claims.get(connector_id) is turn:
+                        claimed = await self._try_claim(identity)
+                        if claimed is not None:
+                            if self._newest_claims.get(connector_id) is not turn or (
+                                disconnected is not None and await disconnected()
+                            ):
+                                await self._unclaim(identity, claimed)
+                                return None
+                            return claimed
+                    remaining = deadline - asyncio.get_running_loop().time()
+                    if remaining <= 0:
+                        return None
+                    await _woken(wake, remaining)
+        finally:
+            if self._newest_claims.get(connector_id) is turn:
+                del self._newest_claims[connector_id]
 
     async def _unclaim(self, identity: ConnectorIdentity, job: ConnectorJobAssignment) -> None:
         """Queue again a job whose assignment was never sent, so nothing can have acted on it."""
