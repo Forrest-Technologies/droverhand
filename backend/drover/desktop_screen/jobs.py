@@ -135,7 +135,7 @@ from drover.desktop_screen.notifications import shape_notifications
 from drover.desktop_screen.overlay import Overlay
 from drover.desktop_screen.picture_format import PNG_MEDIA_TYPE, media_type
 from drover.desktop_screen.screen import Screen
-from drover.desktop_screen.tree_text import ScreenTreeText
+from drover.desktop_screen.tree_text import NOT_OF_THE_WINDOW, ScreenTreeText
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,6 +153,14 @@ FRAME_WAIT_SECONDS = 0.15
 FRAME_EVERY_SECONDS = 1.0
 FRAME_LIMIT_SECONDS = 10.0
 MARKS_WATCH_SECONDS = 1.0
+# How long a window that the bot's step brings to the front may take to come, and how long one that
+# is there already may take to be in front.
+COMING_SECONDS = 30.0
+FRONT_SECONDS = 3.0
+PARTLY_TYPED_SENTENCE = (
+    "Only the first part of that text was typed, and it is in the window. Look at the window before "
+    "you type the rest, so that nothing is typed twice."
+)
 
 
 _FRAMED_KINDS = frozenset(
@@ -334,6 +342,15 @@ class _QueueEnd:
     note: str | None = None
     reason: str | None = None
     names: list[str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Coming:
+    """A window of this app comes to the front because of what the bot did, but not one of these."""
+
+    app: str
+    others: frozenset[str]
+    since: float
 
 
 @dataclass(slots=True)
@@ -824,11 +841,18 @@ class ScreenJobs:
         self._pauses = 0
         self._job_pauses = 0
         self._taken_back_unsaid = False
-        self._brought_forward: str | None = None
+        # The windows that are in front because of the bot, the newest last, and the one to come.
+        self._own: list[str] = []
+        self._coming: _Coming | None = None
+        self._there: frozenset[str] = frozenset()
+        # When the running job was asked for, and until when it may go on with a queue.
+        self._job_began = 0.0
+        self._queue_ends = math.inf
         self._acting: _Acting | None = None
         self._idle_task: asyncio.Task[None] | None = None
         self._closing = False
         self._disposed = False
+        self._size: ScreenSize | None = None
         self.take_over = False
         self.choices = ScreenChoices()
 
@@ -870,8 +894,13 @@ class ScreenJobs:
                 self._callbacks.remove(callback)
 
     async def offered(self) -> ConnectorScreenItem:
-        size = await self._screen.size()
-        return ConnectorScreenItem(size.width, size.height, self._limits.platform)
+        try:
+            self._size = await self._screen.size()
+        except (DriverFailedError, TimeoutError):
+            # Without an answer here the computer would lose its folders and commands too.
+            if self._size is None:
+                raise
+        return ConnectorScreenItem(self._size.width, self._size.height, self._limits.platform)
 
     def pause(self) -> None:
         with self._lock:
@@ -914,10 +943,10 @@ class ScreenJobs:
         if acting is not None:
             self._signal_event(acting.stop, acting.loop)
 
-    async def ended(self) -> None:
-        """Waits after dispose until the running job has let go of the screen, but not for long."""
+    async def ended(self, limit: float = RELEASE_LIMIT_SECONDS) -> None:
+        """Waits until the running job has let go of the screen, but not for long."""
         with suppress(TimeoutError):
-            async with asyncio.timeout(RELEASE_LIMIT_SECONDS), self._turn:
+            async with asyncio.timeout(limit), self._turn:
                 return
 
     async def do(
@@ -929,6 +958,7 @@ class ScreenJobs:
         unattended: bool = False,
     ) -> LocalJobOutcome:
         self._loop = asyncio.get_running_loop()
+        began = time.monotonic()
         if unattended and is_screen_job(kind):
             return _error(msg.ROUTINE_SENTENCE)
         action = kind not in _READ_KINDS
@@ -959,6 +989,7 @@ class ScreenJobs:
                 if self._closing:
                     return _error(msg.NO_SCREEN_SENTENCE)
                 self._job_pauses = pauses
+                self._job_began, self._queue_ends = began, math.inf
                 result = await self._run(kind, raw, asking, bot, caller, action)
                 if self._closing:
                     return _error(msg.NO_SCREEN_SENTENCE)
@@ -1083,7 +1114,8 @@ class ScreenJobs:
         self._listed_windows.clear()
         self._pictures.clear()
         self._typed.clear()
-        self._brought_forward = None
+        self._own.clear()
+        self._coming = None
         self._in_use = None
         self._holder_bot = msg.UNNAMED_BOT
         self._feedback.rest()
@@ -1129,13 +1161,12 @@ class ScreenJobs:
         if self._stopped_by_the_person():
             return True
         if stop is not None:
-            focused = await self._await_stop(self._screen.focused, stop)
+            windows = await self._await_stop(self._screen.windows, stop)
         else:
-            focused = await self._screen.focused()
+            windows = await self._screen.windows()
         with self._lock:
-            if focused != self._brought_forward:
-                self._brought_forward = None
-            took = not self._paused and focused == window and self._brought_forward is None
+            focused = self._follow_locked(windows)
+            took = not self._paused and focused == window and not self._is_own_locked(window)
             if took:
                 self._paused = True
                 self._pauses += 1
@@ -1144,6 +1175,43 @@ class ScreenJobs:
             self._feedback.clear()
             self._announce()
         return self._interrupted()
+
+    def _is_own_locked(self, window: str | None) -> bool:
+        """Whether the bot, and not the person, brought this window to the front."""
+        return self._own[-1:] == [window]
+
+    def _make_own_locked(self, window: str) -> None:
+        self._own = [*(own for own in self._own if own != window), window]
+
+    def _follow_locked(self, windows: Sequence[ScreenWindow]) -> str | None:
+        """The window in front, after finding out who brought it there."""
+        focused = next((window.id for window in windows if window.in_front), None)
+        self._there = frozenset(window.id for window in windows)
+        # A dialog that closed gives the front back to the window that it came from.
+        self._own = [window for window in self._own if window in self._there]
+        coming = self._coming
+        if coming is not None:
+            came = [
+                window.id
+                for window in windows
+                if window.id not in coming.others
+                and ScreenLimits.identity(window.app_id) == coming.app
+            ]
+            waited = time.monotonic() - coming.since
+            went_away = bool(self._own) and focused is not None and not self._is_own_locked(focused)
+            if focused in came and waited <= COMING_SECONDS:
+                self._make_own_locked(focused)
+                self._coming = None
+            elif went_away or waited > (FRONT_SECONDS if came else COMING_SECONDS):
+                # From now on it is the person who brings it to the front.
+                self._coming = None
+        if not self._is_own_locked(focused):
+            self._own.clear()
+        return focused
+
+    def _comes_next_locked(self, app_id: str | None, others: frozenset[str]) -> None:
+        app = ScreenLimits.identity(app_id)
+        self._coming = None if app is None else _Coming(app, others, time.monotonic())
 
     # -- running a job ------------------------------------------------------------
 
@@ -1274,6 +1342,7 @@ class ScreenJobs:
     async def _windows(self) -> LocalJobOutcome:
         windows = await self._screen.windows()
         with self._lock:
+            self._follow_locked(windows)
             self._listed_windows.clear()
             for window in windows:
                 if window is not None and _is_id(window.id):
@@ -1350,7 +1419,7 @@ class ScreenJobs:
         return "\n".join(
             line
             for line in (self._cut(tree) or "").split("\n")
-            if find.casefold() in line.casefold() and line != msg.TREE_CUT_LINE
+            if find.casefold() in line.casefold() and line not in NOT_OF_THE_WINDOW
         )
 
     def _look(self, job: _LookJob) -> _Checked:
@@ -1448,6 +1517,10 @@ class ScreenJobs:
             )
 
     async def _capture(self, window: str | None, ask: ScreenPictureAsk) -> ScreenCapture:
+        if window is not None:
+            with self._lock:
+                # The driver goes by its newest picture, also when the bot never gets that one.
+                self._pictures.pop(window, None)
         async with self._out_of(window):
             return await self._screen.capture(window, ask)
 
@@ -1672,7 +1745,6 @@ class ScreenJobs:
                 window,
                 [lambda foreground: self._screen.click(window, target, button, twice, foreground)],
                 deed=feedback.click(target, button, twice),
-                app=listed,
             )
 
         return _Checked(work=work, app=listed)
@@ -1760,7 +1832,7 @@ class ScreenJobs:
                 [choose] if chooses else steps,
                 deed=feedback.set_value(element) if chooses else feedback.type_into(element),
                 lands_where_may_not=lambda: self._field_refusal(window, element),
-                app=listed,
+                partly=None if chooses else PARTLY_TYPED_SENTENCE,
             )
 
         return _Checked(work=work, app=listed)
@@ -1849,7 +1921,6 @@ class ScreenJobs:
                 steps,
                 deed=feedback.press(keys),
                 lands_where_may_not=lands,
-                app=needs_yes,
             )
 
         return _Checked(work=work, app=needs_yes)
@@ -1891,7 +1962,6 @@ class ScreenJobs:
                     )
                 ],
                 deed=feedback.scroll(direction, target),
-                app=listed,
             )
 
         return _Checked(work=work, app=listed)
@@ -1915,9 +1985,16 @@ class ScreenJobs:
             if self._stopped_by_the_person():
                 return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
             await self._point_at_the_screen(feedback.open_app(self._name_of(app)))
+            others: frozenset[str] | None = None
+            with suppress(DriverFailedError, TimeoutError):
+                before = await self._screen.focused()
+                others = frozenset() if before is None else frozenset({before})
             if self._stopped_by_the_person():
                 return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
             if await self._screen.open(app, link) is ScreenAct.DONE:
+                if others is not None:
+                    with self._lock:
+                        self._comes_next_locked(app.app_id, others)
                 return _ok(
                     {
                         "done": True,
@@ -1996,13 +2073,14 @@ class ScreenJobs:
         return _Checked(work=lambda: self._run_queue(job), app=self._listed(job.window))
 
     async def _run_queue(self, job: _QueueJob) -> LocalJobOutcome:
-        started = time.monotonic()
+        # The wait for the person's answer and for the job before this one is a part of this time.
+        self._queue_ends = self._job_began + self._max_queue_time
         ran = 0
         window = job.window or ""
         for step in job.steps:
             if self._closing:
                 raise _ClosedError()
-            if time.monotonic() - started >= self._max_queue_time:
+            if self._queue_time_left() <= 0:
                 return await self._ended(
                     job, ran, _QueueEnd(QUEUE_TIMEOUT, msg.QUEUE_TIME_SENTENCE)
                 )
@@ -2012,7 +2090,7 @@ class ScreenJobs:
                     ran,
                     _QueueEnd(QUEUE_REFUSED, msg.LOCKED_QUEUE_SENTENCE, REFUSAL_NEEDS_PERSON),
                 )
-            ended = await self._step(window, step, ran + 1, started)
+            ended = await self._step(window, step, ran + 1)
             if ended is not None:
                 came = await self._ended(job, ran, ended)
                 return came if ended.names is None else self._with_names(came, ended.names)
@@ -2024,12 +2102,11 @@ class ScreenJobs:
         window: str,
         step: _QueueStepSpec,
         number: int,
-        started: float,
     ) -> _QueueEnd | None:
         try:
             found: dict[str, str] = {}
             if _watches(step):
-                watched = await self._watch(window, step, number, started, found)
+                watched = await self._watch(window, step, number, found)
                 if watched is not None:
                     return watched
             inner = self._inner(window, step, found)
@@ -2052,6 +2129,9 @@ class ScreenJobs:
             self._logger.warning("A step of a screen queue failed (%s).", type(error).__name__)
             return _QueueEnd(QUEUE_REFUSED, msg.FAILED_SENTENCE)
 
+    def _queue_time_left(self) -> float:
+        return self._queue_ends - time.monotonic()
+
     async def _locked_safe(self) -> bool:
         try:
             return await self._screen.locked()
@@ -2066,14 +2146,13 @@ class ScreenJobs:
         window: str,
         step: _QueueStepSpec,
         number: int,
-        started: float,
         found: dict[str, str],
     ) -> _QueueEnd | None:
         wait = max(0, min(step.wait_ms or 0, MAX_QUEUE_WAIT_MS))
         began = time.monotonic()
         names = _named_by_text(step)
         while True:
-            if await self._taken_back(window, None):
+            if self._stopped_by_the_person():
                 return _QueueEnd(QUEUE_REFUSED, msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
             with self._lock:
                 self._pictures.pop(window, None)
@@ -2082,23 +2161,26 @@ class ScreenJobs:
                 step.gone is None or not tree.shows(step.gone)
             )
             found.clear()
+            unclear: str | None = None
             for name in names if shown_now else []:
                 element, many = tree.element(name)
                 if many:
-                    return _QueueEnd(
-                        QUEUE_AMBIGUOUS,
-                        f'Step {number}: more than one element of the window fits "{name}".',
-                    )
+                    unclear = name
                 if element is None:
                     shown_now = False
                     break
                 found[name] = element
             if shown_now:
+                # The step itself finds out first whether the person is in the window.
                 return None
-            if (
-                time.monotonic() - began >= wait / 1000.0
-                or time.monotonic() - started >= self._max_queue_time
-            ):
+            if await self._taken_back(window, None):
+                return _QueueEnd(QUEUE_REFUSED, msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+            if unclear is not None:
+                return _QueueEnd(
+                    QUEUE_AMBIGUOUS,
+                    f'Step {number}: more than one element of the window fits "{unclear}".',
+                )
+            if time.monotonic() - began >= wait / 1000.0 or self._queue_time_left() <= 0:
                 return _QueueEnd(
                     QUEUE_TIMEOUT,
                     f"Step {number} waited {wait} ms and the window did not show what it "
@@ -2175,7 +2257,7 @@ class ScreenJobs:
 
         async def wait_step(foreground: bool) -> ScreenAct:
             del foreground
-            await self._sleep(milliseconds / 1000.0)
+            await self._sleep(min(milliseconds / 1000.0, self._queue_time_left()))
             return ScreenAct.DONE
 
         async def work() -> LocalJobOutcome:
@@ -2222,7 +2304,6 @@ class ScreenJobs:
                 window,
                 [lambda foreground: self._screen.touch(window, fingers, foreground)],
                 deed=feedback.drag(fingers[0].points[0].target, len(fingers[0].points) > 1),
-                app=listed,
             )
 
         return _Checked(work=work, app=listed)
@@ -2328,15 +2409,24 @@ class ScreenJobs:
         *,
         deed: feedback.Deed | None = None,
         lands_where_may_not: Callable[[], Awaitable[str | None]] | None = None,
-        app: ScreenWindow | None = None,
+        partly: str | None = None,
     ) -> LocalJobOutcome:
-        del app
+        """Does the steps one after the other. Partly is what to say when only some were done."""
+        app = self._listed(window)
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         acting = _Acting(stop, loop)
         with self._lock:
             self._acting = acting
-        finished = False
+        finished = landed = False
+
+        def unfinished(sentence: str) -> str:
+            if partly is None or not landed:
+                return sentence
+            if sentence == msg.SECURE_FIELD_SENTENCE:
+                # A tab in the text can have moved to a password field.
+                return f"{partly} {sentence}"
+            return partly
 
         async def may_not() -> LocalJobOutcome | None:
             if self._closing:
@@ -2346,7 +2436,7 @@ class ScreenJobs:
             if lands_where_may_not is not None:
                 field = await self._await_stop(lands_where_may_not, stop)
                 if field is not None:
-                    return _not_done(field, REFUSAL_NEEDS_PERSON)
+                    return _not_done(unfinished(field), REFUSAL_NEEDS_PERSON)
             if self._closing:
                 raise _ClosedError()
             return None
@@ -2354,6 +2444,8 @@ class ScreenJobs:
         try:
             foreground = False
             for step in steps:
+                if landed and self._queue_time_left() <= 0:
+                    return _not_done(unfinished(msg.QUEUE_TIME_SENTENCE))
                 refused = await may_not()
                 if refused is not None:
                     return refused
@@ -2362,7 +2454,7 @@ class ScreenJobs:
                 came = await self._await_stop(partial(step, foreground), stop)
                 if came is ScreenAct.NOT_IN_BACKGROUND and not foreground:
                     if not self.take_over:
-                        return _not_done(msg.background_sentence(self._app_of(window)))
+                        return _not_done(unfinished(msg.background_sentence(self._app_of(window))))
                     # The window can have changed during the first attempt.
                     refused = await may_not()
                     if refused is not None:
@@ -2376,14 +2468,19 @@ class ScreenJobs:
                             focused = await self._await_stop(self._screen.focused, stop)
                         if focused == window:
                             with self._lock:
-                                self._brought_forward = window
+                                self._make_own_locked(window)
                         raise
                     foreground = came is ScreenAct.DONE
                     if foreground:
                         with self._lock:
-                            self._brought_forward = window
+                            self._make_own_locked(window)
                 if came is not ScreenAct.DONE:
                     return _error(msg.FAILED_SENTENCE)
+                landed = True
+                with self._lock:
+                    if self._is_own_locked(window):
+                        # What the bot does in front can open a dialog, which is in front then.
+                        self._comes_next_locked(None if app is None else app.app_id, self._there)
             finished = True
             return _ok(_action_result(True))
         except _ScreenStopped:
@@ -2391,8 +2488,14 @@ class ScreenJobs:
                 raise _ClosedError() from None
             self._stopped_by_the_person()
             return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
-        except ConnectorRefusedError:
-            raise
+        except ConnectorRefusedError as refusal:
+            said = str(refusal)
+            if isinstance(refusal, TextLeftError) and said != msg.SECURE_FIELD_SENTENCE:
+                # It says what is in the field.
+                raise
+            if unfinished(said) == said:
+                raise
+            raise ConnectorRefusedError(unfinished(said)) from None
         except asyncio.CancelledError:
             task = asyncio.current_task()
             if task is not None and task.cancelling() > 0:

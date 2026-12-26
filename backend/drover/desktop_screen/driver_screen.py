@@ -14,7 +14,6 @@ import inspect
 import logging
 import re
 import threading
-import unicodedata
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -67,6 +66,7 @@ from drover.desktop_screen.picture_format import (
     png_size,
 )
 from drover.desktop_screen.screen import ScreenBase
+from drover.desktop_screen.tree_text import TEXTS_HEADER, TREE_HEADER
 
 LIST_WINDOWS_TOOL = "list_windows"
 WINDOW_STATE_TOOL = "get_window_state"
@@ -87,8 +87,6 @@ CLIPBOARD_UNAVAILABLE_SENTENCE = msg.CLIPBOARD_UNAVAILABLE_SENTENCE
 NOT_DONE_SENTENCE = msg.DRIVER_NOT_DONE_SENTENCE
 STALE_ELEMENT_SENTENCE = msg.STALE_ELEMENT_SENTENCE
 UNKNOWN_KEY_SENTENCE = msg.DRIVER_UNKNOWN_KEY_SENTENCE
-TREE_HEADER = "Name an element by the number in its brackets: [12] is element 12."
-TEXTS_HEADER = f"{TREE_HEADER} Text to click has a name such as {PLACE}3."
 OPEN_REFUSED_SENTENCE = msg.DRIVER_OPEN_REFUSED_SENTENCE
 BACKGROUND_CODE = "background_unavailable"
 STALE_ELEMENT_CODE = "stale_element"
@@ -217,6 +215,8 @@ _LEFT_OUT = "(left out: this computer cannot tell that the screen shows these wo
 MASKS = frozenset("*\u2022\u25cf\u2731\u273a\u2b24")
 _PASSWORD = re.compile(r"pass(?:word|phrase|code)", re.IGNORECASE)
 _PIN = re.compile(r"\bpin\b", re.IGNORECASE)
+# Every control character but a new line and a tab.
+_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -513,17 +513,21 @@ class CuaDriverScreen(ScreenBase):
 
     async def windows(self) -> list[ScreenWindow]:
         listed = await self._list()
+        front = _front(listed)
         return [
-            ScreenWindow(item.id, item.app, item.title, self._system.app_of(item.pid))
+            ScreenWindow(
+                item.id,
+                item.app,
+                item.title,
+                self._system.app_of(item.pid),
+                in_front=item is front,
+            )
             for item in listed
         ]
 
     async def focused(self) -> str | None:
-        listed = [item for item in await self._list() if item.front is not None]
-        if not listed:
-            return None
-        front = max(listed, key=lambda item: item.front if item.front is not None else 0)
-        return front.id
+        front = _front(await self._list())
+        return None if front is None else front.id
 
     async def capture(
         self, window: str | None, ask: ScreenPictureAsk | None = None
@@ -537,9 +541,9 @@ class CuaDriverScreen(ScreenBase):
                 {"max_image_dimension": side},
                 LOOK_LIMIT_SECONDS,
             )
-            return self._pictured(None, display, None, wanted)
+            return await self._pictured(None, display, None, wanted)
         answer, tree = await self._window_state(window, side)
-        return self._pictured(window, answer, tree, wanted)
+        return await self._pictured(window, answer, tree, wanted)
 
     def overlook(self, process: Callable[[], int | None]) -> None:
         self._overlooked = process
@@ -706,6 +710,9 @@ class CuaDriverScreen(ScreenBase):
             if kind is not None and kind[0] in _MAC_KEYBOARD_ROLES:
                 return ScreenField.OPEN
         limits = {} if look is None else look.limits
+        if element is None and (self._on_mac or self._on_windows):
+            # Any field can have the keyboard, so a read that leaves some out does not do.
+            limits = WHOLE_READ
         # Before each piece of a long text only its element counts, and most are near the start.
         near = index is not None and look is not None and self._on_mac and index not in look.far
         read = await self._read_fields(target, {} if near else limits)
@@ -1271,6 +1278,12 @@ class CuaDriverScreen(ScreenBase):
     async def release(self) -> None:
         return None
 
+    def when_ended(self, tell: Callable[[], None]) -> None:
+        if self._driver.ended:
+            tell()
+        else:
+            self._driver.when_ended = tell
+
     def close(self) -> None:
         if not self._closed:
             self._closed = True
@@ -1448,7 +1461,7 @@ class CuaDriverScreen(ScreenBase):
                 seen[index] = replace(seen[index], field=ScreenField.UNKNOWN, gtk4=None)
         return seen
 
-    def _pictured(
+    async def _pictured(
         self,
         window: str | None,
         answer: DriverAnswer,
@@ -1457,30 +1470,36 @@ class CuaDriverScreen(ScreenBase):
     ) -> ScreenCapture:
         if answer.is_error or not answer.picture:
             raise DriverFailedError("The screen driver gave no picture.")
-        picture = answer.picture
-        width, height = png_size(picture)
-        if 1 <= min(width, height) and max(width, height) <= ask.side:
-            png = ScreenCapture(picture, width, height, tree)
-        else:
-            made = (
-                self._system.as_png(picture, ask.side) if self._system.as_png is not None else None
+        width, height = png_size(answer.picture)
+        fits = 1 <= min(width, height) and max(width, height) <= ask.side
+        sent = await self._as_jpeg(answer.picture, ask)
+        if sent is None or (fits and (sent.width, sent.height) != (width, height)):
+            sent = (
+                ScreenCapture(answer.picture, width, height)
+                if fits
+                else await self._as_png(answer.picture, ask.side)
             )
-            if made is None:
-                raise DriverFailedError("The screen driver's picture could not be read.")
-            png = ScreenCapture(made.picture, made.width, made.height, tree, made.media_type)
-        sent = png
-        if ask.quality is not None and self._system.as_jpeg is not None:
-            jpeg = self._system.as_jpeg(picture, ask.side, ask.quality)
-            if (
-                jpeg is not None
-                and media_type(jpeg.picture) == JPEG_MEDIA_TYPE
-                and (jpeg.width, jpeg.height) == (png.width, png.height)
-            ):
-                sent = ScreenCapture(jpeg.picture, jpeg.width, jpeg.height, tree, JPEG_MEDIA_TYPE)
         if window is not None:
             with self._gate:
                 self._scales[window] = width / sent.width if width > sent.width else 1.0
-        return sent
+        return replace(sent, tree=tree)
+
+    # A large picture takes a tenth of a second and more, so a thread of its own makes it.
+    async def _as_jpeg(self, picture: bytes, ask: ScreenPictureAsk) -> ScreenCapture | None:
+        encode = self._system.as_jpeg
+        if ask.quality is None or encode is None:
+            return None
+        made = await asyncio.to_thread(encode, picture, ask.side, ask.quality)
+        if made is None or media_type(made.picture) != JPEG_MEDIA_TYPE or made.width < 1:
+            return None
+        return replace(made, media_type=JPEG_MEDIA_TYPE)
+
+    async def _as_png(self, picture: bytes, side: int) -> ScreenCapture:
+        encode = self._system.as_png
+        made = None if encode is None else await asyncio.to_thread(encode, picture, side)
+        if made is None:
+            raise DriverFailedError("The screen driver's picture could not be read.")
+        return made
 
     def _target(self, window: str) -> _WindowTarget:
         pid_s, dot, id_s = window.partition(".")
@@ -1634,6 +1653,12 @@ class CuaDriverScreen(ScreenBase):
         if look is not None and index is not None:
             return f"{look.snapshot}:{index}"
         raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
+
+
+def _front(listed: list[_Listed]) -> _Listed | None:
+    """The window in front, which has the highest number."""
+    numbered = [(item.front, item) for item in listed if item.front is not None]
+    return max(numbered, key=lambda pair: pair[0])[1] if numbered else None
 
 
 def _is_signed_int(text: str) -> bool:
@@ -2001,18 +2026,8 @@ def _refuse_with_items(answer: DriverAnswer, sentence: str) -> None:
 
 
 def _bounded(text: str | None, most: int) -> str:
-    if not text:
-        return ""
-    kept: list[str] = []
-    units = 0
-    for character in text:
-        if units >= most:
-            break
-        if unicodedata.category(character) == "Cc" and character not in "\n\t":
-            continue
-        width = len(character.encode("utf-16-le")) // 2
-        if units + width > most:
-            break
-        kept.append(character)
-        units += width
-    return "".join(kept)
+    """The text without control characters, cut to a number of UTF-16 units."""
+    kept = _CONTROLS.sub("", text or "")
+    if kept.isascii():
+        return kept[:most]
+    return kept.encode("utf-16-le", "surrogatepass")[: 2 * most].decode("utf-16-le", "ignore")

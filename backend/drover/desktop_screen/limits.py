@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import pairwise
 from typing import Final
 
 from drover.desktop_screen.constants import KEY_NAMES, MAX_SCREEN_ID_CHARACTERS
@@ -303,23 +304,35 @@ _INTERPRETERS: Final = (
 )
 _RAW_DISKS: Final = r"/dev/(?:sd|hd|vd|xvd|nvme|mmcblk|r?disk|dm-|md[0-9]|mapper/)|\S*physicaldrive"
 
-_LINE_SHAPES: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(
-        rf"\b(?:{_DOWNLOADERS})(?:\.exe)?\b.*\|[\s;]*"
-        rf"(?:(?:sudo|doas|env|command|exec|nohup|time|busybox)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
-        rf"(?:\S*/)?(?:{_INTERPRETERS})(?:\.exe)?\b"
+# How a shape begins, and how it ends anywhere later. As one expression, a long text would take
+# seconds.
+_LINE_SHAPES: Final[tuple[tuple[re.Pattern[str], re.Pattern[str]], ...]] = (
+    (
+        re.compile(rf"\b(?:{_DOWNLOADERS})(?:\.exe)?\b"),
+        re.compile(
+            r"\|[\s;]*"
+            r"(?:(?:sudo|doas|env|command|exec|nohup|time|busybox)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
+            rf"(?:\S*/)?(?:{_INTERPRETERS})(?:\.exe)?\b"
+        ),
     ),
-    re.compile(
-        rf"(?:\b(?:{_INTERPRETERS}|eval|source|exec)\b|(?:^|\s)\.\s).*"
-        rf"(?:\$\(|<\()\s*(?:sudo\s+)?(?:\S*/)?(?:{_DOWNLOADERS})\b"
+    (
+        re.compile(rf"\b(?:{_INTERPRETERS}|eval|source|exec)\b|(?:^|\s)\.\s"),
+        re.compile(rf"(?:\$\(|<\()\s*(?:sudo\s+)?(?:\S*/)?(?:{_DOWNLOADERS})\b"),
     ),
-    re.compile(rf"\b(?:iex|invoke-expression)\b.*\b(?:{_DOWNLOADERS}|net\.webclient)\b"),
-    re.compile(rf"(?:\bof=|>\s*)(?:{_RAW_DISKS})"),
-    re.compile(r"\bselect (?:disk|volume|partition) \S+.*\bclean\b"),
+    (
+        re.compile(r"\b(?:iex|invoke-expression)\b"),
+        re.compile(rf"\b(?:{_DOWNLOADERS}|net\.webclient)\b"),
+    ),
+    (
+        re.compile(r"\bselect (?:disk|volume|partition) \S+"),
+        re.compile(r"\bclean\b"),
+    ),
 )
+_TO_A_RAW_DISK = re.compile(rf"(?:\bof=|>\s*)(?:{_RAW_DISKS})")
 
 _FORK_BOMBS: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(r"(?:function)?[\w:.]+(?:\(\))?\{;*[\w:.]+\|[\w:.]+&;*\}"),
+    # It begins only where a word does. From every letter on, a long text would take seconds.
+    re.compile(r"(?<![\w:.])[\w:.]+(?:\(\))?\{;*[\w:.]+\|[\w:.]+&;*\}"),
     re.compile(r"%0\|%0"),
     re.compile(r"forkwhilefork"),
     re.compile(r"while(?:true|1|\(true\)|\(1\)):?\{?;*(?:os\.)?fork\(\)"),
@@ -338,6 +351,15 @@ _DRIVE = re.compile(r"^[a-z]:")
 _DELETERS: Final[frozenset[str]] = frozenset(
     {"rm", "rmdir", "rd", "del", "erase", "ri", "remove-item", "srm", "rimraf", "shred", "-delete"}
 )
+# Commands of Windows that are also words, such as "del" in Spanish.
+_DELETERS_AND_WORDS: Final[frozenset[str]] = frozenset({"del", "erase", "rd", "ri"})
+_BARE_ROOT = re.compile(r"/|~|[a-z]:")
+_SWITCH = re.compile(r"/[a-z?](?::\S*)?|/[a-z]{2,}:\S*|-[a-z]\S*")
+# A pipe hands things on to the next command, and so does "find" to the command that it runs.
+_HANDS_ON = re.compile(r"[|]| -(?:exec|ok)(?:dir)?(?= )")
+# What stands for each thing that a pipe brings, in PowerShell.
+_PIPED_IN = ("$_", "$psitem")
+_LONE_BACKSLASH = re.compile(r"(?<!\S)\\(?!\S)")
 _MOVERS: Final[frozenset[str]] = frozenset({"cd", "chdir", "pushd", "sl", "set-location"})
 _EVERYTHING_HERE: Final[frozenset[str]] = frozenset({"*", ".", "./", "./*", ".*", "*.*"})
 _FORMATTERS: Final[frozenset[str]] = frozenset(
@@ -478,9 +500,9 @@ class ScreenLimits:
     @staticmethod
     def refuses_text(text: str) -> bool:
         folded = _fold(text)
-        return _has_refused_shape(folded.replace("\\", "")) or _has_refused_shape(
-            folded.replace("\\", "/")
-        )
+        # A backslash alone is the root of a disk. A slash alone can also be between two words.
+        rooted = _LONE_BACKSLASH.sub("/.", folded).replace("\\", "/")
+        return _has_refused_shape(folded.replace("\\", "")) or _has_refused_shape(rooted)
 
     def _matches(self, joined: str, pieces: list[str], part: str) -> bool:
         if part not in joined:
@@ -558,20 +580,23 @@ def _fold(text: str) -> str:
 def _has_refused_shape(folded: str) -> bool:
     line = _SPACES.sub(" ", folded).strip()
     packed = _SPACES.sub("", folded)
-    if any(shape.search(line) for shape in _LINE_SHAPES) or any(
-        shape.search(packed) for shape in _FORK_BOMBS
+    if (
+        any(_has_both(line, *shape) for shape in _LINE_SHAPES)
+        or _TO_A_RAW_DISK.search(line)
+        or any(shape.search(packed) for shape in _FORK_BOMBS)
     ):
         return True
     at_root_or_home = False
     for command in re.split(r"[;&()]", line):
         if not command:
             continue
-        tokens = [token for token in re.split(r"[ |]", command) if token]
+        parts = [re.findall(r"[^ {}]+", part) for part in _HANDS_ON.split(command)]
+        tokens = [token for part in parts for token in part]
         if not tokens:
             continue
         programs = [_program(token) for token in tokens]
-        if _formats_a_disk(tokens, programs) or _deletes_a_root_or_home(
-            tokens, programs, at_root_or_home
+        if _formats_a_disk(parts, tokens, programs) or _deletes_a_root_or_home(
+            parts, tokens, programs, at_root_or_home
         ):
             return True
         for index, program in enumerate(programs):
@@ -581,6 +606,11 @@ def _has_refused_shape(folded: str) -> bool:
     return False
 
 
+def _has_both(line: str, begins: re.Pattern[str], ends: re.Pattern[str]) -> bool:
+    begun = begins.search(line)
+    return begun is not None and ends.search(line, begun.end()) is not None
+
+
 def _program(token: str) -> str:
     name = token[token.rfind("/") + 1 :]
     if name.endswith((".exe", ".com")):
@@ -588,14 +618,54 @@ def _program(token: str) -> str:
     return name
 
 
-def _deletes_a_root_or_home(tokens: list[str], programs: list[str], at_root_or_home: bool) -> bool:
-    return any(program in _DELETERS for program in programs) and (
-        any(_is_root_or_home(token) for token in tokens)
-        or (at_root_or_home and any(token in _EVERYTHING_HERE for token in tokens))
-    )
+def _deletes_a_root_or_home(
+    parts: list[list[str]], tokens: list[str], programs: list[str], at_root_or_home: bool
+) -> bool:
+    deleters = _DELETERS.intersection(programs)
+    if not deleters:
+        return False
+    if at_root_or_home and any(token in _EVERYTHING_HERE for token in tokens):
+        return True
+    roots = [token for token in tokens if _is_root_or_home(token)]
+    if deleters <= _DELETERS_AND_WORDS and all(map(_BARE_ROOT.fullmatch, roots)):
+        return _deletes_a_bare_root(parts)
+    return bool(roots)
 
 
-def _formats_a_disk(tokens: list[str], programs: list[str]) -> bool:
+def _deletes_a_bare_root(parts: list[list[str]]) -> bool:
+    """Whether a slash, a tilde or a drive is what a command deletes, and not a sign in a text."""
+    piped = False
+    for part in parts:
+        for given, switched in _given(part, _DELETERS_AND_WORDS):
+            roots = [_is_root_or_home(word) for word in given]
+            if (any(roots) if switched else bool(roots) and all(roots)) or (
+                piped and (switched or not given)
+            ):
+                return True
+        piped = piped or any(map(_is_root_or_home, part))
+    return False
+
+
+def _given(words: list[str], names: frozenset[str]) -> Iterator[tuple[list[str], bool]]:
+    """What each command of Windows with one of the names is given, and whether it has a switch."""
+    starts = [index + 1 for index, word in enumerate(words) if _program(word) in names]
+    for start, following in pairwise([*starts, len(words) + 1]):
+        given: list[str] = []
+        switched = False
+        for word in words[start : following - 1]:
+            if "<" in word or ">" in word:
+                # What the command says goes there.
+                break
+            if _SWITCH.fullmatch(word):
+                switched = True
+            elif _is_root_or_home(word) or (
+                any(map(str.isalnum, word)) and not word.startswith(_PIPED_IN)
+            ):
+                given.append(word)
+        yield given, switched
+
+
+def _formats_a_disk(parts: list[list[str]], tokens: list[str], programs: list[str]) -> bool:
     if any(
         program in _FORMATTERS or program.startswith(("mkfs", "newfs")) for program in programs
     ) or (programs and programs[0] == "diskpart"):
@@ -603,10 +673,13 @@ def _formats_a_disk(tokens: list[str], programs: list[str]) -> bool:
     for tool, destructive in _FORMATTERS_WITH.items():
         if tool in programs and any(token in destructive for token in tokens):
             return True
-    if "format" in programs:
-        index = programs.index("format")
-        for token in tokens[index + 1 :]:
-            if token.startswith("fs=") or (_DRIVE.match(token) and len(token) <= 3):
+    for part in parts:
+        for given, switched in _given(part, frozenset({"format"})):
+            drives = [bool(_DRIVE.match(word)) and len(word) <= 3 for word in given]
+            # In a text more words follow, as in "the date format is a: day".
+            if (any(drives) if switched else bool(drives) and all(drives)) or any(
+                word.startswith("fs=") for word in given
+            ):
                 return True
     return False
 

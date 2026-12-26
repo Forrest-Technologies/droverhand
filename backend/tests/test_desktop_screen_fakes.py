@@ -14,7 +14,7 @@ from drover.desktop_screen.checks import (
     ScreenFix,
     ScreenReport,
 )
-from drover.desktop_screen.errors import ConnectorRefusedError
+from drover.desktop_screen.errors import ConnectorRefusedError, DriverFailedError
 from drover.desktop_screen.models import (
     ScreenAct,
     ScreenAppAnswer,
@@ -95,6 +95,8 @@ class FakeScreen(ScreenBase):
         self.calls: list[Call] = []
         self.disposed = False
         self.size_calls = 0
+        self.ended = False
+        self._tell_end: Callable[[], None] | None = None
 
     @property
     def actions(self) -> list[Call]:
@@ -117,6 +119,8 @@ class FakeScreen(ScreenBase):
 
     async def size(self) -> ScreenSize:
         self.size_calls += 1
+        if self.ended:
+            raise DriverFailedError("The sample driver ended.")
         return ScreenSize(2560, 1440)
 
     async def locked(self) -> bool:
@@ -125,7 +129,7 @@ class FakeScreen(ScreenBase):
 
     async def windows(self) -> Sequence[ScreenWindow]:
         self.calls.append(Call("windows"))
-        return list(self.on_screen)
+        return [replace(window, in_front=window.id == self.has_focus) for window in self.on_screen]
 
     async def focused(self) -> str | None:
         self.calls.append(Call("focused"))
@@ -259,6 +263,15 @@ class FakeScreen(ScreenBase):
     async def release(self) -> None:
         self.calls.append(Call("release"))
 
+    def when_ended(self, tell: Callable[[], None]) -> None:
+        self._tell_end = tell
+
+    def end(self) -> None:
+        """The driver ends although nobody asked it to."""
+        self.ended = True
+        if self._tell_end is not None:
+            self._tell_end()
+
     def close(self) -> None:
         self.disposed = True
 
@@ -332,6 +345,7 @@ class FakeSource:
             )
         )
         self.requests = 0
+        self.checks = 0
         self.fixes: list[ScreenFix] = []
         self.held: list[bool] = []
         self.started: list[FakeScreen] = []
@@ -347,6 +361,7 @@ class FakeSource:
         return bool(self.stop_key is not None and self.stop_key.works)
 
     async def check(self) -> ScreenReport:
+        self.checks += 1
         return self.report
 
     async def request(self) -> None:

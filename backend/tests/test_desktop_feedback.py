@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import io
 import json
 import sys
@@ -357,6 +358,14 @@ async def ends() -> AsyncIterator[None]:
     async with asyncio.timeout(5):
         if others := asyncio.all_tasks() - {asyncio.current_task()}:
             await asyncio.wait(others)
+        # On Windows the pipes of an ended program close a moment later. Left open, they fail
+        # whichever later test happens to collect the garbage.
+        pipes = [
+            each
+            for each in gc.get_objects()
+            if isinstance(each, asyncio.SubprocessTransport) and not each.is_closing()
+        ]
+        await _until(lambda: all(each.is_closing() for each in pipes))
 
 
 @pytest.mark.usefixtures("ends")

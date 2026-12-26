@@ -65,6 +65,7 @@ class ScreenWindow:
     title: str | None
     app_id: str | None
     is_home: bool = False
+    in_front: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

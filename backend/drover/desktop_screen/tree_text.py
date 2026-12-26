@@ -8,7 +8,13 @@ from __future__ import annotations
 import re
 from typing import Final
 
+from drover.desktop_screen.mac_window import PLACE
 from drover.desktop_screen.sentences import TREE_CUT_LINE
+
+TREE_HEADER: Final = "Name an element by the number in its brackets: [12] is element 12."
+TEXTS_HEADER: Final = f"{TREE_HEADER} Text to click has a name such as {PLACE}3."
+NOT_OF_THE_WINDOW: Final = frozenset({TREE_HEADER, TEXTS_HEADER, TREE_CUT_LINE})
+"""Lines for the bot that the window itself does not show."""
 
 _DESKTOP_ID: Final = re.compile(r"^(?:-\s*)?\[(t?[0-9]{1,6})\]")
 _PHONE_ID: Final = re.compile(r"\[(e[0-9]{1,6})\](?:\s+at\s+[0-9]{1,5},[0-9]{1,5})?$")
@@ -27,7 +33,7 @@ class ScreenTreeText:
         lines: list[tuple[str, str | None]] = []
         for raw in (tree or "").split("\n"):
             line = raw.strip()
-            if not line or line == TREE_CUT_LINE:
+            if not line or line in NOT_OF_THE_WINDOW:
                 continue
             desktop = _DESKTOP_ID.search(line)
             if desktop is not None:

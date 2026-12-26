@@ -6,10 +6,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from test_desktop_screen_fakes import (
+    Call,
     FakeScreen,
     FakeSource,
     FakeStopKey,
@@ -40,11 +43,13 @@ from drover.desktop_screen.driver_pin import DriverPin
 from drover.desktop_screen.driver_screen import default_screen_system
 from drover.desktop_screen.driver_source import DriverScreenSource
 from drover.desktop_screen.driver_store import DriverStore
-from drover.desktop_screen.errors import ScreenStartError
+from drover.desktop_screen.errors import DriverFailedError, ScreenStartError
 from drover.desktop_screen.host import (
+    DRIVER_ENDED_SENTENCE,
     SETTINGS_KEY,
     DesktopScreenHost,
     MemorySettingsStore,
+    taken_permission_sentence,
 )
 from drover.desktop_screen.models import (
     ScreenAppAnswer,
@@ -55,6 +60,7 @@ from drover.desktop_screen.models import (
 from drover.desktop_screen.sentences import (
     DRIVER_START_FAILED_SENTENCE,
     DRIVER_WRONG_FILE_SENTENCE,
+    FAILED_SENTENCE,
     NO_SCREEN_SENTENCE,
     TAKEN_BACK_SENTENCE,
 )
@@ -90,9 +96,8 @@ def _host(
         storage,
         tmp_path / "allowed-apps.json",
         logger=logging.getLogger("test-host"),
-        system="windows",
         watch_every=0.005,
-        **kwargs,
+        **{"system": "windows", **kwargs},
     )
     _OPEN_HOSTS.append(host)
     return host
@@ -931,3 +936,188 @@ async def test_connector_tracks_opt_in_and_rejects_other_pairings(tmp_path: Path
     await host.set_allowed(False)
     assert await bridge.offered() is None
     assert (await bridge.execute("screen_windows", request, caller)).is_error
+
+
+async def test_a_driver_that_ends_is_started_again_once(tmp_path: Path) -> None:
+    source = FakeSource()
+    host = _host(source, MemorySettingsStore(), tmp_path)
+    reconnected: list[int] = []
+
+    async def reconnect() -> None:
+        reconnected.append(1)
+
+    host.reconnect = reconnect
+    await host.open(USER_A)
+    await host.set_allowed(True)
+    assert reconnected == [1]
+    first, before = source.started[0], host.jobs
+    assert before is not None
+    # The driver ends while a click is on its way. Nobody knows whether the click landed.
+    held, on_its_way = asyncio.Event(), asyncio.Event()
+
+    async def breaks(call: Call) -> None:
+        if call.name == "click":
+            on_its_way.set()
+            await held.wait()
+            raise DriverFailedError("The sample driver ended.")
+
+    first.on_action = breaks
+    await before.do("screen_windows", _windows_job(), CALLER)
+    click = asyncio.create_task(before.do("screen_click", _click_job(), CALLER))
+    await _wait_until(lambda: host.state.asking)
+    host.answer(host.state.asking[0].id, ScreenAppAnswer.ALLOW_ONCE)
+    await on_its_way.wait()
+    first.end()
+    await _wait_until(lambda: len(source.started) == 2 and host.jobs is not before)
+    second, after = source.started[1], host.jobs
+    assert after is not None and host.state.problem is None
+    held.set()
+    assert (await click).result == {"error": FAILED_SENTENCE}
+    await _wait_until(lambda: first.disposed)
+    assert second.actions == [] and not second.disposed
+    # The connection stays as it is, with the job that still had to answer.
+    assert reconnected == [1]
+
+    # What the bot knew and was allowed before is gone.
+    unlisted = await after.do("screen_click", _click_job(), CALLER)
+    assert not _done(unlisted) and not host.state.asking and second.actions == []
+    await after.do("screen_windows", _windows_job(), CALLER)
+    again = asyncio.create_task(after.do("screen_click", _click_job(), CALLER))
+    await _wait_until(lambda: host.state.asking)
+    host.answer(host.state.asking[0].id, ScreenAppAnswer.ALLOW_ONCE)
+    assert _done(await again)
+
+    second.end()
+    await _wait_until(lambda: host.jobs is None)
+    assert host.state.problem == DRIVER_ENDED_SENTENCE and len(source.started) == 2
+    await host.fix(ScreenFix.TRY_AGAIN)
+    assert host.jobs is not None and host.state.problem is None
+    source.started[2].end()
+    await _wait_until(lambda: len(source.started) == 4 and host.jobs is not None)
+    assert host.state.problem is None
+
+
+async def test_a_paused_screen_stays_paused_with_a_new_driver(tmp_path: Path) -> None:
+    source = FakeSource()
+    host = _host(source, MemorySettingsStore(), tmp_path)
+    await host.open(USER_A)
+    await host.set_allowed(True)
+    before = host.jobs
+    host.pause()
+    source.started[0].end()
+    await _wait_until(lambda: host.jobs is not before)
+    assert host.jobs is not None and host.jobs.paused and host.state.paused
+
+
+async def test_a_driver_that_cannot_be_started_again_is_a_problem(tmp_path: Path) -> None:
+    source = FakeSource()
+    host = _host(source, MemorySettingsStore(), tmp_path)
+    await host.open(USER_A)
+    await host.set_allowed(True)
+    source.fails_to_start = True
+    source.started[0].end()
+    await _wait_until(lambda: host.jobs is None)
+    assert host.state.problem == DRIVER_START_FAILED_SENTENCE and source.started[0].disposed
+
+    # One that starts and gives no size does not work either.
+    source.fails_to_start = False
+    source.next_screen = FakeScreen()
+    source.next_screen.ended = True
+    await host.fix(ScreenFix.TRY_AGAIN)
+    assert host.jobs is None and source.next_screen.disposed
+    assert host.state.problem == DRIVER_START_FAILED_SENTENCE
+
+
+async def test_a_driver_that_does_not_answer_keeps_the_computer_connected(tmp_path: Path) -> None:
+    source = FakeSource()
+    host = _host(source, MemorySettingsStore(), tmp_path)
+    await host.open(USER_A)
+    await host.set_allowed(True)
+    bridge = DesktopConnector(host, CALLER.connector)
+    offered = await bridge.offered()
+    source.started[0].ended = True
+    assert offered is not None and await bridge.offered() == offered
+
+
+@pytest.mark.parametrize(
+    ("kind", "finding", "named"),
+    [
+        (
+            ScreenCheckKind.MAC_SCREEN_RECORDING,
+            ScreenFinding.SCREEN_RECORDING_MISSING,
+            "Screen Recording",
+        ),
+        (
+            ScreenCheckKind.MAC_ACCESSIBILITY,
+            ScreenFinding.ACCESSIBILITY_MISSING,
+            "Accessibility",
+        ),
+    ],
+)
+async def test_a_permission_that_the_person_took_back_ends_the_sharing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: ScreenCheckKind,
+    finding: ScreenFinding,
+    named: str,
+) -> None:
+    now = [1_000.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr("drover.desktop_screen.host.time", clock)
+    source = FakeSource()
+    source.report = ScreenReport((ScreenCheck(kind, ScreenFinding.PASSED),))
+    host = _host(source, MemorySettingsStore(), tmp_path, system="macos")
+    await host.open(USER_A)
+    await host.set_allowed(True)
+    bridge = DesktopConnector(host, CALLER.connector)
+    caller = ConnectorCaller(CALLER.connector, "Laptop", "Owner")
+
+    async def checks_after(seconds: float, *, failed: bool) -> int:
+        now[0] += seconds
+        source.checks = 0
+        if failed:
+            host.look_at_permissions(after_a_failure=True)
+        else:
+            await bridge.execute("screen_windows", _windows_job(), caller)
+        await asyncio.sleep(0.02)
+        return source.checks
+
+    assert await checks_after(0, failed=False) == 1
+    assert await checks_after(29, failed=False) == 0
+    assert await checks_after(2, failed=False) == 1
+    assert await checks_after(4, failed=True) == 0
+    source.report = ScreenReport((ScreenCheck(kind, finding),))
+    assert await checks_after(2, failed=True) >= 2
+    await _wait_until(lambda: host.jobs is None)
+    assert host.state.problem == taken_permission_sentence(named) and named in host.state.problem
+    assert source.started[0].disposed and await bridge.offered() is None
+
+    # It is shared again when the person gives the permission and starts it.
+    source.report = ScreenReport((ScreenCheck(kind, ScreenFinding.PASSED),))
+    await host.set_allowed(True)
+    assert host.jobs is not None and host.state.problem is None
+
+
+@pytest.mark.parametrize(("system", "checks"), [("macos", 1), ("windows", 0), ("linux", 0)])
+async def test_a_job_that_failed_looks_at_the_permissions_soon_and_only_on_a_mac(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, checks: int
+) -> None:
+    now = [1_000.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr("drover.desktop_screen.host.time", clock)
+    source = FakeSource()
+    host = _host(source, MemorySettingsStore(), tmp_path, system=system)
+    await host.open(USER_A)
+    await host.set_allowed(True)
+    bridge = DesktopConnector(host, CALLER.connector)
+    caller = ConnectorCaller(CALLER.connector, "Laptop", "Owner")
+    seen: list[int] = []
+    broken = AsyncMock(side_effect=DriverFailedError("The sample driver gave no answer."))
+    for answers in (source.started[0].windows, broken):
+        monkeypatch.setattr(source.started[0], "windows", answers)
+        source.checks = 0
+        await bridge.execute("screen_windows", _windows_job(), caller)
+        await asyncio.sleep(0.02)
+        seen.append(source.checks)
+        now[0] += 6
+    assert seen == [checks, checks]

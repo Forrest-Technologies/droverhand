@@ -16,7 +16,7 @@ import logging
 import math
 import os
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
@@ -172,6 +172,8 @@ class DriverProcess:
         self._ended = False
         self._disposed = False
         self._cleanup_task: asyncio.Task[None] | None = None
+        # Hears that the driver ended although nobody asked it to.
+        self.when_ended: Callable[[], None] | None = None
         self._reading_task = asyncio.create_task(self._read_loop())
 
     @property
@@ -417,6 +419,8 @@ class DriverProcess:
         finally:
             self._end()
             self._fail_waiting()
+            if self.when_ended is not None and not self._disposed:
+                self.when_ended()
 
     def _take(self, line: bytes) -> None:
         if not line.strip(b" \r"):

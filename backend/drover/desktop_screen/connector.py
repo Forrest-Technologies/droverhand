@@ -6,6 +6,7 @@ from drover.connector_cli.models import JobOutcome
 from drover.connector_cli.screens import NO_SCREEN_SENTENCE, ScreenCaller
 from drover.desktop_screen.host import DesktopScreenHost
 from drover.desktop_screen.models import ScreenCaller as DesktopCaller
+from drover.desktop_screen.sentences import FAILED_SENTENCE
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,4 +31,6 @@ class DesktopConnector:
             return JobOutcome({"error": NO_SCREEN_SENTENCE}, True)
         person = DesktopCaller(caller.connector_id, caller.connector_name, caller.account_name)
         outcome = await jobs.do(kind, request, person)
+        said = (outcome.result.get("error"), outcome.result.get("note"))
+        self.host.look_at_permissions(after_a_failure=FAILED_SENTENCE in said)
         return JobOutcome(outcome.result, outcome.is_error, outcome.picture, outcome.frame)

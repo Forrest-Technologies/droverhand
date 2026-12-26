@@ -12,10 +12,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import threading
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
@@ -29,6 +32,7 @@ from drover.desktop_screen.checks import (
     ScreenFix,
     ScreenFreedom,
     ScreenReadiness,
+    ScreenReport,
     ScreenSelfTest,
     ScreenState,
     allowed_screen_apps,
@@ -37,7 +41,7 @@ from drover.desktop_screen.checks import (
 from drover.desktop_screen.constants import WHOLE_SCREEN_ID
 from drover.desktop_screen.driver_source import ScreenSource
 from drover.desktop_screen.errors import ScreenStartError
-from drover.desktop_screen.jobs import ScreenJobs
+from drover.desktop_screen.jobs import ANSWER_WAIT_SECONDS, MAX_QUEUE_TIME_SECONDS, ScreenJobs
 from drover.desktop_screen.limits import ScreenChoices, ScreenLimits
 from drover.desktop_screen.models import (
     ScreenAppAnswer,
@@ -50,6 +54,17 @@ from drover.desktop_screen.sentences import DRIVER_START_FAILED_SENTENCE
 
 _LOGGER = logging.getLogger(__name__)
 SETTINGS_KEY = "drover.connector.screen"
+# How often a screen that is used is checked for a permission that was taken back.
+PERMISSIONS_EVERY_SECONDS = 30.0
+PERMISSIONS_AFTER_A_FAILURE_SECONDS = 5.0
+DRIVER_ENDED_SENTENCE = (
+    "The screen component stopped working again, so this screen is not shared anymore. Start "
+    "sharing again. If that does not help, restart this computer."
+)
+_TAKEN_PERMISSIONS = {
+    ScreenFinding.ACCESSIBILITY_MISSING: "Accessibility",
+    ScreenFinding.SCREEN_RECORDING_MISSING: "Screen Recording",
+}
 _BLOCKED_WHEN_OFF = frozenset(
     {
         ScreenReadiness.NOT_IN_THIS_BUILD,
@@ -91,6 +106,14 @@ class _Waiting:
     request: ScreenAppRequest
     question: ScreenAppQuestion
     answer: asyncio.Future[ScreenAppAnswer]
+
+
+def taken_permission_sentence(permission: str) -> str:
+    return (
+        f"macOS no longer gives DroverHand the {permission} permission, so this screen is not "
+        "shared anymore. In System Settings, open Privacy & Security and turn on DroverHand under "
+        f"{permission}. Then start sharing again."
+    )
 
 
 ChangedCallback = Callable[[], None]
@@ -141,6 +164,11 @@ class DesktopScreenHost:
         self._jobs: ScreenJobs | None = None
         self._problem: str | None = None
         self._starting = False
+        # Whether the driver ended by itself since the person turned the screen on.
+        self._ended_once = False
+        self._recovering: asyncio.Task[None] | None = None
+        self._permissions_task: asyncio.Task[None] | None = None
+        self._permissions_at = -math.inf
         self.reconnect: ReconnectCallback | None = None
 
     # -- public state and events -------------------------------------------------
@@ -218,6 +246,7 @@ class DesktopScreenHost:
         if fix is ScreenFix.TRY_AGAIN:
             with self._lock:
                 self._problem = None
+                self._ended_once = False
             await self._apply()
             return
         if fix is ScreenFix.RESTART:
@@ -256,6 +285,7 @@ class DesktopScreenHost:
             self._report = ready
             allowed = allowed and ready.readiness not in _BLOCKED_WHEN_OFF
             self._problem = None
+            self._ended_once = False
             changed = replace(self._kept, allowed=allowed)
             self._kept = changed
         await self._keep(changed)
@@ -330,6 +360,10 @@ class DesktopScreenHost:
             self._jobs = None
             self._screen = None
             self._self_test = ScreenSelfTest.NOT_RUN
+            tasks = (self._recovering, self._permissions_task)
+        for task in tasks:
+            if task is not None and not task.get_loop().is_closed():
+                task.cancel()
         if ending is not None:
             ending.remove_changed(self._tell)
             ending.dispose()
@@ -357,12 +391,20 @@ class DesktopScreenHost:
         self._announce()
 
     async def _start(self) -> None:
+        """Starts a driver. It takes the place of the one before, if there is one."""
         with self._lock:
             self._starting = True
         self._announce()
+        started: Screen | None = None
         try:
             started = await self._source.start(self.pause)
-        except Exception as error:  # noqa: BLE001 - start boundary hides vendor text
+            made = self._new_jobs(started)
+            await made.offered()
+        except BaseException as error:
+            if started is not None:
+                await started.aclose()
+            if not isinstance(error, Exception):
+                raise
             self._logger.warning(
                 "This computer's screen could not be started (%s).", type(error).__name__
             )
@@ -376,8 +418,23 @@ class DesktopScreenHost:
         finally:
             with self._lock:
                 self._starting = False
-        made = ScreenJobs(
-            started,
+        with self._lock:
+            if self._jobs is not None and self._jobs.paused:
+                made.pause()
+            made.add_changed(self._tell)
+            made.take_over = self._kept.take_over
+            made.choices = self._choices(self._kept)
+            replaces = self._jobs is not None
+            self._screen = started
+            self._jobs = made
+            self._problem = None
+        started.when_ended(partial(self._driver_ended, started))
+        if not replaces:
+            await self._reconnected()
+
+    def _new_jobs(self, screen: Screen) -> ScreenJobs:
+        return ScreenJobs(
+            screen,
             limits=ScreenLimits.for_platform(self._system),
             allowed=self._always,
             ask=self._ask,
@@ -388,14 +445,76 @@ class DesktopScreenHost:
             logger=self._logger,
             overlay=None if self._overlay is None else self._overlay(),
         )
-        made.add_changed(self._tell)
+
+    def _driver_ended(self, screen: Screen) -> None:
         with self._lock:
-            made.take_over = self._kept.take_over
-            made.choices = self._choices(self._kept)
-            self._screen = started
-            self._jobs = made
-            self._problem = None
-        await self._reconnected()
+            if self._screen is screen:
+                self._recovering = asyncio.get_running_loop().create_task(self._recover(screen))
+
+    async def _recover(self, screen: Screen) -> None:
+        """Starts the driver again after it ended by itself, but only once."""
+        self._logger.warning("The screen driver ended by itself.")
+        async with self._changing:
+            with self._lock:
+                if self._screen is not screen:
+                    return
+                before = self._jobs
+                again, self._ended_once = self._ended_once, True
+                if again:
+                    self._problem = DRIVER_ENDED_SENTENCE
+            if not again:
+                await self._start()
+            if self._problem is not None:
+                await self._stop()
+                before = None
+        self._announce()
+        if before is None:
+            return
+        # The windows, elements and approvals of before belong to the jobs of before.
+        before.remove_changed(self._tell)
+        self._drop_asking()
+        try:
+            # A job that runs says itself how far it came, which a disposed one does not.
+            await before.ended(MAX_QUEUE_TIME_SECONDS + ANSWER_WAIT_SECONDS)
+        finally:
+            before.dispose()
+            await screen.aclose()
+        # The end of a driver lets go of the stop key.
+        self._tell()
+
+    def look_at_permissions(self, *, after_a_failure: bool) -> None:
+        """macOS lets a person take a permission back at any time and tells nobody."""
+        if self._system != "macos":
+            return
+        waited = time.monotonic() - self._permissions_at
+        if waited < (
+            PERMISSIONS_AFTER_A_FAILURE_SECONDS if after_a_failure else PERMISSIONS_EVERY_SECONDS
+        ) or (self._permissions_task is not None and not self._permissions_task.done()):
+            return
+        self._permissions_at = time.monotonic()
+        self._permissions_task = asyncio.create_task(self._find_taken_permission())
+
+    async def _find_taken_permission(self) -> None:
+        try:
+            ready = await self._source.check()
+            if self._taken_permission(ready) is not None:
+                # An answer that did not come in time looks the same, so it is asked twice.
+                ready = await self._source.check()
+        except OSError as error:
+            self._logger.info("The permissions could not be read (%s).", type(error).__name__)
+            return
+        taken = self._taken_permission(ready)
+        with self._lock:
+            if taken is None or self._jobs is None:
+                return
+            self._report = ready
+            self._problem = taken_permission_sentence(taken)
+        await self._apply()
+
+    @staticmethod
+    def _taken_permission(ready: ScreenReport) -> str | None:
+        names = (_TAKEN_PERMISSIONS.get(check.finding) for check in ready.checks)
+        return next(filter(None, names), None)
 
     async def _stop(self) -> None:
         with self._lock:
@@ -421,10 +540,10 @@ class DesktopScreenHost:
     def _checks_locked(self) -> tuple[ScreenCheck, ...]:
         if not self._report.offered:
             return ()
-        if self._jobs is not None:
-            finding = ScreenFinding.PASSED
-        elif self._starting:
+        if self._starting:
             finding = ScreenFinding.CHECKING
+        elif self._jobs is not None:
+            finding = ScreenFinding.PASSED
         elif self._problem is not None:
             finding = ScreenFinding.DRIVER_FAILED
         else:
