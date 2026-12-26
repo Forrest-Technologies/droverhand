@@ -50,6 +50,19 @@ class _Peer:
     ) -> JobResult:
         return JobResult(self.reply, False, False)
 
+    async def ask(
+        self,
+        space: UUID,
+        user: UUID,
+        connector: UUID,
+        call: UUID,
+        kind: str,
+        request: object,
+        **options: object,
+    ) -> JobResult:
+        await self.queue(space, user, connector, call, kind, request, **options)
+        return JobResult(self.reply, False, False)
+
 
 @pytest.mark.parametrize("platform", ["android", "windows", "browser"])
 @pytest.mark.parametrize("reply", _WIRE["responses"])

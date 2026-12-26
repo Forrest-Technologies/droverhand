@@ -24,6 +24,7 @@ from drover.accounts.credentials import Identity, Tickets
 from drover.agents import ToolOutcome
 from drover.connectors import ConnectorBroker, ScreenPreviews, connector_routes
 from drover.connectors.auth import ACCESS_SECONDS, ConnectorAuthentication
+from drover.connectors.broker import MAX_ACTIVE_JOBS, JobResult
 from drover.connectors.contracts import (
     ConnectorBotsRequest,
     ConnectorFolder,
@@ -1290,13 +1291,13 @@ async def test_a_command_taken_late_has_its_whole_time(
 
     async with asyncio.timeout(10):
         await look()
-        now = 1100.0
+        now = 1029.0
         assert await broker.claim(paired.identity, wait_seconds=0) is not None
         await look()
-        now = 1459.0
+        now = 1388.0
         await look()
         await look()
-        now = 1461.0
+        now = 1390.0
         assert await waiting is None
 
 
@@ -1409,3 +1410,222 @@ async def test_a_job_claimed_as_the_poll_dropped_is_queued_again(
     assert row is not None and tuple(row) == ("queued", None, None)
     again = await broker.claim(paired.identity, wait_seconds=0)
     assert again is not None and again.id == job
+
+
+async def test_a_computer_that_takes_no_job_is_given_up_on_after_thirty_seconds(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now, asked = 1000.0, 0
+
+    def clock() -> float:
+        nonlocal asked
+        asked += 1
+        return now
+
+    monkeypatch.setattr("drover.connectors.broker.monotonic", clock)
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+
+    async def queue() -> UUID:
+        connector = paired.identity.connector_id
+        return await broker.queue(
+            seed.space, seed.owner, connector, seed.call, "run", {}, bot_id=seed.bot
+        )
+
+    def wait(job: UUID) -> asyncio.Task[JobResult | None]:
+        return asyncio.create_task(
+            broker.wait_result(seed.space, seed.owner, job, timeout_seconds=120)
+        )
+
+    async def look(job: UUID) -> None:
+        before = asked
+        while asked == before:
+            app_pool.job_wakes.wake(job)
+            await asyncio.sleep(0.01)
+
+    async with asyncio.timeout(10):
+        # A computer that does one job at a time is waited for while it is busy with another.
+        busy = await queue()
+        held = await broker.claim(paired.identity, wait_seconds=0)
+        assert held is not None and held.id == busy
+        job = await queue()
+        waiting = wait(job)
+        await look(job)
+        now += 60
+        await look(job)
+        await look(job)
+        assert not waiting.done()
+        await broker.result(
+            paired.identity, busy, ConnectorJobResultRequest(claimId=held.claimId, result={})
+        )
+        now += 29
+        await look(job)
+        await look(job)
+        assert not waiting.done()
+        # Nothing holds it up any more, and it still leaves the job alone.
+        now += 2
+        await look(job)
+        assert await waiting is None
+        # One that took the job and went away is not waited for either.
+        gone = await queue()
+        waiting = wait(gone)
+        await look(gone)
+        assert await broker.claim(paired.identity, wait_seconds=0) is not None
+        await look(gone)
+        await look(gone)
+        assert not waiting.done()
+        await _lapse(database, gone)
+        await look(gone)
+        assert await waiting is None
+    # An answer that is there already is never thrown away with the job.
+    assert await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id<>$1", busy) == 0
+
+
+async def test_an_answer_does_not_hold_its_job_while_it_waits_for_the_computers_row(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    connector = paired.identity.connector_id
+    job = await broker.queue(
+        seed.space, seed.owner, connector, seed.call, "run", {}, bot_id=seed.bot
+    )
+    held = await broker.claim(paired.identity, wait_seconds=0)
+    assert held is not None
+    await database.execute(
+        "UPDATE connectors SET last_seen_at=now()-interval '30 seconds' WHERE id=$1", connector
+    )
+    # A heartbeat, a state change and a claim lock the computer first and then its jobs.
+    async with database.transaction():
+        await database.execute("SELECT 1 FROM connectors WHERE id=$1 FOR UPDATE", connector)
+        answer = asyncio.create_task(
+            broker.result(
+                paired.identity, job, ConnectorJobResultRequest(claimId=held.claimId, result={})
+            )
+        )
+        for _ in range(500):
+            if await database.fetchval(
+                """SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING(pid)
+                    WHERE NOT l.granted AND a.datname=current_database()"""
+            ):
+                break
+            await asyncio.sleep(0.01)
+        await database.execute("SELECT 1 FROM connector_jobs WHERE id=$1 FOR UPDATE NOWAIT", job)
+    await asyncio.wait_for(answer, 5)
+    done = await broker.wait_result(seed.space, seed.owner, job, timeout_seconds=1)
+    assert done is not None and not done.is_error
+
+
+@pytest.mark.parametrize("way", ["stopped sharing", "removed", "another bot", "no folder"])
+async def test_a_call_ends_as_soon_as_its_computer_may_no_longer_do_it(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, way: str
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    connector = paired.identity.connector_id
+    service = Connectors(app_pool, DEFAULT)
+    browser = way == "stopped sharing"
+    if browser:
+        await database.execute("UPDATE connectors SET platform='browser' WHERE id=$1", connector)
+    kind = "browser" if browser else "run"
+    # The change comes from another process, so only the database can tell the waiting one.
+    broker = ConnectorBroker(DatabasePool(app_pool.raw_pool), ScreenPreviews())
+    waiting = asyncio.create_task(
+        broker.ask(
+            seed.space,
+            seed.owner,
+            connector,
+            seed.call,
+            kind,
+            {"action": "read", "tab": 7} if browser else {"command": "make"},
+            bot_id=seed.bot,
+            timeout_seconds=60,
+        )
+    )
+    for _ in range(500):
+        if await database.fetchval("SELECT count(*) FROM connector_jobs"):
+            break
+        await asyncio.sleep(0.01)
+    if way == "removed":
+        assert await service.remove(seed.space, seed.owner, connector)
+    elif way == "another bot":
+        await service.set_bots(
+            seed.space, seed.owner, connector, ConnectorBotsRequest(onlyChosenBots=True, botIds=[])
+        )
+    else:
+        await service.update_state(
+            paired.identity,
+            ConnectorStateRequest(
+                folders=[], agents=[], version="1.0", allowRoutines=False, allowShared=False
+            ),
+        )
+    # The poll that stands in for a lost wake comes after five seconds.
+    assert await asyncio.wait_for(waiting, 2) is None
+
+
+async def test_a_job_is_queued_only_for_a_chosen_bot_and_a_computer_with_room(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    connector = paired.identity.connector_id
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+
+    async def queue(bot: UUID | None) -> UUID:
+        return await broker.queue(
+            seed.space, seed.owner, connector, seed.call, "run", {}, bot_id=bot
+        )
+
+    await Connectors(app_pool, DEFAULT).set_bots(
+        seed.space,
+        seed.owner,
+        connector,
+        ConnectorBotsRequest(onlyChosenBots=True, botIds=[seed.bot]),
+    )
+    for stranger in (None, uuid4()):
+        with pytest.raises(Problem) as refused:
+            await queue(stranger)
+        assert refused.value.status == 403
+    for _ in range(MAX_ACTIVE_JOBS):
+        await queue(seed.bot)
+    with pytest.raises(Problem) as full:
+        await queue(seed.bot)
+    assert full.value.status == 409 and "busy" in full.value.title
+    assert await database.fetchval("SELECT count(*) FROM connector_jobs") == MAX_ACTIVE_JOBS
+
+
+async def test_only_a_handoff_waits_for_a_person_at_the_browser(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed, tool="local.browser")
+    await database.execute(
+        "UPDATE connectors SET platform='browser' WHERE id=$1", paired.identity.connector_id
+    )
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    asked: list[dict[str, Any]] = []
+
+    async def ask(*_: object, **limits: Any) -> JobResult:
+        asked.append(limits)
+        return JobResult({}, False, False)
+
+    monkeypatch.setattr(broker, "ask", ask)
+    for arguments in ({"action": "handoff", "find": "Password"}, {"action": "read"}):
+        await ConnectorExecution(app_pool, broker).execute(
+            ConnectorCall(
+                seed.space,
+                seed.owner,
+                seed.owner,
+                seed.run,
+                seed.thread,
+                seed.bot,
+                seed.call,
+                "local.browser",
+                {**arguments, "tab": 7},
+            )
+        )
+    handoff, read = (item["running_seconds"] for item in asked)
+    # The add-on ends the handoff itself after five minutes, and says how it went.
+    assert handoff > 300 and read == 0

@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import cast
 from uuid import UUID
@@ -151,7 +151,8 @@ class Grant:
     # The framework must be able to hold a call if its arguments match an Ask rule
     # or if a planning pass later needs approval. Neither changes the underlying grant.
     later: bool = False
-    timed_screen: bool = False
+    # Follows what the run has read, not what the bot was granted, so it makes no other grant.
+    timed_screen: bool = field(default=False, compare=False)
     auto_notes: bool = False
 
     @property
@@ -575,7 +576,8 @@ class Governor:
                     and row["effect"] == "ask"
                     and row["reviewed"]
                     and not tool.alwaysAsks
-                    and not run["tainted"]
+                    # Which computer's screen it was is compared where the computer is known.
+                    and (not run["tainted"] or run["tainted_by_screen"] is not None)
                     and not run["requires_call_approval"]
                     and run["trigger"] == "message"
                     and not c.root
@@ -1130,13 +1132,14 @@ class Governor:
                 "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread
             )
             grant = (await self.grants(work)).get(event.tool_name)
-            details = None
+            details, timed = None, False
             if grant and not grant.remote_name and consent.scope_of(grant.tool.name):
                 arguments = json.loads(event.arguments)
                 target = await consent.resolve(work, c.run, grant.tool.name, arguments)
                 if not target or target.routine or arguments.get("computer") != target.name:
                     raise ValueError("The requested computer changed before approval")
                 details = target.details()
+                timed = grant.timed_screen and target.only_its_screen and not event.rule
             elif not grant or (grant.effect != "ask" and not (grant.later and event.rule)):
                 raise ValueError("Grant changed during approval")
             if await work.connection.fetchval(
@@ -1192,11 +1195,7 @@ class Governor:
                     "callId": event.call_id,
                     "details": details,
                     **({"aboutYou": about} if about is not None else {}),
-                    **(
-                        {"canApproveFor15Minutes": True}
-                        if grant.timed_screen and not event.rule and details
-                        else {}
-                    ),
+                    **({"canApproveFor15Minutes": True} if timed else {}),
                 },
             )
             await work.commit()
@@ -1246,7 +1245,7 @@ class Governor:
             ):
                 return await self._unauthorized(work, request, refused)
             local = not grant.remote_name and consent.scope_of(grant.tool.name) is not None
-            timed = False
+            timed, screen = False, None
             if local:
                 target = await consent.resolve(
                     work,
@@ -1264,6 +1263,8 @@ class Governor:
                     or request.arguments.get("computer") != target.name
                 ):
                     return await self._unauthorized(work, request, refused)
+                if grant.tool.name in consent.OWN_SCREEN:
+                    screen = target.id
             args = json.dumps(dict(request.arguments), allow_nan=False)
             row = await db.fetchrow(
                 """SELECT *,arguments=$3::jsonb AS same_args FROM tool_calls
@@ -1443,7 +1444,13 @@ class Governor:
                     finally:
                         await answer.cleanup()
                 return await self._external(
-                    grant, request, row["id"], answer, remote.taints, shown=remote.shows_screen
+                    grant,
+                    request,
+                    row["id"],
+                    answer,
+                    remote.taints,
+                    shown=remote.shows_screen,
+                    screen=screen,
                 )
             pending_note = None
             if grant.tool.name == "time.now":
@@ -1788,93 +1795,114 @@ class Governor:
         child: Claim | None = None,
         child_status: str | None = None,
         shown: bool = False,
+        screen: UUID | None = None,
     ) -> ToolOutcome:
         # `taints` says the result holds content an untrusted party wrote. An error flag does not
         # change that: a server chooses its own flag, and the text beside it still reaches the
         # model. The mark is dropped only where this method swaps the result for its own sentence.
+        # `screen` is the computer whose own screen the result is, and nothing else.
         c = self.claim
-        async with c.begin(self.pool) as work:
-            if (await self.grants(work)).get(request.tool_name) != grant:
-                result = ToolOutcome({"error": "Authorization changed during the call."}, True)
-                taints = False
-            rules = await RuleRuntime(self.policy).load(work, c.bot)
         subject = RuleSubject(
             "after_tool",
             grant.tool.name,
             cast("ToolKind", grant.tool.sensitivity.lower()),
             result.result,
         )
+        judged: RuleSet | None = None
         scores = None
-        if not result.is_error and self.service and rules.judgments_due(subject):
-            scores = await judgments(self.service, rules, subject, tool_call=call)
-        async with c.begin(self.pool) as work:
-            db = work.connection
-            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread)
-            grants = await self.grants(work)
-            current = grants.get(request.tool_name)
-            live = await RuleRuntime(self.policy).load(work, c.bot)
-            if not await db.fetchval(
-                """SELECT true FROM tool_calls WHERE id=$1 AND run_id=$2
-                    AND status='running' FOR UPDATE""",
-                call,
-                c.run,
-            ):
-                return ToolOutcome({"error": "The call is no longer active."}, True)
-            decision: RuleDecision | None = None
-            if (
-                current != grant
-                or live.rules != rules.rules
-                or (
-                    grant.tool.name == bot_lookup.NAME
-                    and await self._no_reader(work, request) is not None
-                )
-            ):
-                result = ToolOutcome({"error": "Authorization changed during the call."}, True)
-                taints = False
-            else:
-                if shown and not self._shows_screen(grant, grants, live, request.call_id):
-                    # The right to read was taken back while the computer worked.
-                    result = without_screen(result)
-                decision = await tool_rule(
-                    work, c, live, grant.tool, result.result, after=True, scores=scores
-                )
-                if decision:
-                    result = await self._rule_on_result(work, call, decision, result)
-                    taints = taints and decision.effect == "redact"
-                elif pending and not result.is_error:
-                    attached = await pending.attach(work)
-                    if not attached:
-                        result = ToolOutcome({"error": "This file could not be attached."}, True)
-                        taints = False
-                    elif isinstance(attached, dict):
-                        held: dict[str, JsonValue] = (
-                            dict(result.result) if isinstance(result.result, dict) else {}
+        # A judged rule asks a model, and no transaction stays open across that: everything is
+        # read again after it, and rules changed meanwhile keep the result back.
+        while True:
+            if judged is not None and self.service:
+                scores = await judgments(self.service, judged, subject, tool_call=call)
+            async with c.begin(self.pool) as work:
+                db = work.connection
+                await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread)
+                grants = await self.grants(work)
+                current = grants.get(request.tool_name)
+                live = await RuleRuntime(self.policy).load(work, c.bot)
+                if not await db.fetchval(
+                    """SELECT true FROM tool_calls WHERE id=$1 AND run_id=$2
+                        AND status='running' FOR UPDATE""",
+                    call,
+                    c.run,
+                ):
+                    return ToolOutcome({"error": "The call is no longer active."}, True)
+                if (
+                    judged is None
+                    and current == grant
+                    and not result.is_error
+                    and self.service
+                    and live.judgments_due(subject)
+                ):
+                    judged = live
+                    continue
+                decision: RuleDecision | None = None
+                if (
+                    current != grant
+                    or judged is not None
+                    and live.rules != judged.rules
+                    or (
+                        grant.tool.name == bot_lookup.NAME
+                        and await self._no_reader(work, request) is not None
+                    )
+                ):
+                    result = ToolOutcome({"error": "Authorization changed during the call."}, True)
+                    taints = False
+                else:
+                    if shown and not self._shows_screen(grant, grants, live, request.call_id):
+                        # The right to read was taken back while the computer worked.
+                        result = without_screen(result)
+                    decision = await tool_rule(
+                        work, c, live, grant.tool, result.result, after=True, scores=scores
+                    )
+                    if decision:
+                        result = await self._rule_on_result(work, call, decision, result)
+                        taints = taints and decision.effect == "redact"
+                    elif pending and not result.is_error:
+                        attached = await pending.attach(work)
+                        if not attached:
+                            result = ToolOutcome(
+                                {"error": "This file could not be attached."}, True
+                            )
+                            taints = False
+                        elif isinstance(attached, dict):
+                            held: dict[str, JsonValue] = (
+                                dict(result.result) if isinstance(result.result, dict) else {}
+                            )
+                            for key, value in attached.items():
+                                if isinstance(value, str | int | float | bool) or value is None:
+                                    held[key] = value
+                            result = ToolOutcome(held, result.is_error)
+                    if taints:
+                        await db.execute(
+                            """UPDATE runs SET tainted=true,tainted_by_screen=CASE WHEN NOT tainted
+                                 THEN (SELECT id FROM connectors
+                                        WHERE id=$2 AND platform<>'browser') END
+                                WHERE id=$1 AND ($2::uuid IS NULL
+                                                 OR tainted_by_screen IS DISTINCT FROM $2)""",
+                            c.run,
+                            screen,
                         )
-                        for key, value in attached.items():
-                            if isinstance(value, str | int | float | bool) or value is None:
-                                held[key] = value
-                        result = ToolOutcome(held, result.is_error)
-                if taints:
-                    await db.execute("UPDATE runs SET tainted=true WHERE id=$1", c.run)
-                    c.calls.read_outside = True
-            if child:
-                await append(
-                    work,
-                    c,
-                    "delegation.completed",
-                    {
-                        "toolCallId": call,
-                        "childRunId": child.run,
-                        "childBotId": child.bot,
-                        "outcome": child_status,
-                        "summary": preview(bot_lookup.answer_of(result.result), self.secrets),
-                        "handoffMessageId": await find_note(work, child.run),
-                    },
-                )
-            done = await self._complete(work, call, request, result)
-            if decision and decision.effect == "stop":
-                raise self._end(decision)
-            return done
+                        c.calls.read_outside = True
+                if child:
+                    await append(
+                        work,
+                        c,
+                        "delegation.completed",
+                        {
+                            "toolCallId": call,
+                            "childRunId": child.run,
+                            "childBotId": child.bot,
+                            "outcome": child_status,
+                            "summary": preview(bot_lookup.answer_of(result.result), self.secrets),
+                            "handoffMessageId": await find_note(work, child.run),
+                        },
+                    )
+                done = await self._complete(work, call, request, result)
+                if decision and decision.effect == "stop":
+                    raise self._end(decision)
+                return done
 
     async def _rule_on_result(
         self, work: TenantWork, call: UUID, outcome: RuleDecision, result: ToolOutcome

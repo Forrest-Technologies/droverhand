@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -33,6 +34,17 @@ _SCREEN = frozenset(
         "local.browser",
     }
 )
+# Tools whose answer holds nothing but what the screen of the named computer shows or did. The
+# clipboard and the notifications hold what other apps and other people put there.
+OWN_SCREEN = _SCREEN - {
+    "local.browser",
+    "local.clipboard_read",
+    "local.clipboard_write",
+    "local.notifications",
+}
+# How often a computer's taken row is tried again, and how long after.
+_HOLD_TRIES = 20
+_HOLD_SECONDS = 0.025
 
 
 def scope_of(name: str) -> str | None:
@@ -54,6 +66,8 @@ class Computer:
     bot_name: str
     agent: bool
     recent_screen_action: bool = False
+    # Whether this computer's own screen is all that has tainted the run, if anything has.
+    only_its_screen: bool = False
 
     def details(self) -> list[dict[str, str]]:
         details = []
@@ -119,7 +133,9 @@ async def resolve_connection(
                         AND e.data->>'screenActionComputer'=c.id::text
                         AND tc.tool_id=$4 AND t.name=$3 AND tc.decided_by_user_id=r.principal_user_id
                         AND tc.arguments->>'computer'=c.name
+                        AND (NOT r.tainted OR r.tainted_by_screen=c.id)
                     ) ELSE false END recent_screen_action,
+                  NOT r.tainted OR coalesce(r.tainted_by_screen=c.id,false) only_its_screen,
                   CASE WHEN c.platform='browser' AND $3='local.browser' THEN true
                        ELSE EXISTS(SELECT 1 FROM connector_thread_approvals a
                          WHERE a.connector_id=c.id AND a.thread_id=h.id AND a.bot_id=root.bot_id
@@ -175,7 +191,31 @@ async def resolve_connection(
         row["bot_name"],
         row["agent"],
         row["recent_screen_action"],
+        row["only_its_screen"],
     )
+
+
+async def _hold(work: TenantWork, target: Computer) -> bool:
+    """Lock the computer's row, if it is still the one the person was asked about.
+
+    The computer's own requests lock that row for a moment, often while it is in use, so a taken
+    lock is tried again. It is never waited for: this transaction holds the call, and one that
+    claims a job takes the two in the other order.
+    """
+    same = """SELECT true FROM connectors WHERE id=$1 AND paired_at IS NOT NULL
+        AND name=$2 AND ($3='folder' OR screen IS NOT NULL OR platform='browser')"""
+    for _ in range(_HOLD_TRIES):
+        held = await work.connection.fetchrow(
+            f"""WITH held AS ({same} FOR UPDATE SKIP LOCKED)
+                SELECT EXISTS(SELECT 1 FROM held) mine, EXISTS({same}) there""",  # noqa: S608 - fixed text.
+            target.id,
+            target.name,
+            target.scope,
+        )
+        if held is None or held["mine"] or not held["there"]:
+            return held is not None and held["mine"]
+        await asyncio.sleep(_HOLD_SECONDS)
+    return False
 
 
 async def record(
@@ -189,14 +229,7 @@ async def record(
     target = await resolve(work, call["run_id"], call["tool_name"], arguments)
     if not target or target.routine or root["principal_user_id"] != user:
         return None
-    if not await db.fetchval(
-        """SELECT true FROM connectors WHERE id=$1 AND paired_at IS NOT NULL
-          AND name=$2 AND ($3='folder' OR screen IS NOT NULL OR platform='browser')
-          FOR UPDATE SKIP LOCKED""",
-        target.id,
-        target.name,
-        target.scope,
-    ):
+    if not await _hold(work, target):
         return None
     if approved:
         if not await db.fetchval(
