@@ -5061,15 +5061,21 @@
         "type": "object"
       },
       "FinishToolSignInRequest": {
-        "description": "Input only: the one-time ticket a browser carried into a native app after a tool server's sign-in page. It is\nthis server's own word for the waiting sign-in and holds nothing the tool server sent.",
+        "description": "Input only, exactly one of the two: the one-time ticket a browser carried into a native app after a tool\nserver's sign-in page, or, when the sign-in's step was paste, the address the person's browser ended on.",
         "properties": {
+          "address": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "ticket": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
-        "required": [
-          "ticket"
-        ],
         "type": "object"
       },
       "ForgetNoteRequest": {
@@ -14018,7 +14024,7 @@
         "type": "object"
       },
       "ToolSignInStart": {
-        "description": "What asking to sign in to a tool server came to. string ToolSignInStart.Step is redirect (open\nstring? ToolSignInStart.AuthorizationUrl in the person's browser; the tool server sends them back to Drover when they are\ndone), connected (nothing to do), or failed (string? ToolSignInStart.Problem says why). The address is the tool server's:\nopen it in a new browser tab or the system browser, never inside the app.",
+        "description": "What asking to sign in to a tool server came to. string ToolSignInStart.Step is redirect (open\nstring? ToolSignInStart.AuthorizationUrl in the person's browser; the tool server sends them back to Drover when they are\ndone), paste (open it the same way; the browser ends on a page that cannot open, whose address the person\npastes back), connected (nothing to do), or failed (string? ToolSignInStart.Problem says why). The address is the tool server's:\nopen it in a new browser tab or the system browser, never inside the app.",
         "properties": {
           "authorizationUrl": {
             "type": [
@@ -29005,7 +29011,7 @@
             "description": "OK"
           }
         },
-        "summary": "Ends a sign-in to a tool server whose browser came back into a native app. The ticket works once.",
+        "summary": "Ends a sign-in to a tool server with the ticket a browser brought into a native app, or the address a person pasted. Either works once.",
         "tags": [
           "ToolConnectionEndpoints"
         ]

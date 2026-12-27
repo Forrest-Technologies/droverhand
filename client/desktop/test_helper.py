@@ -334,6 +334,11 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
                 assert responsible(commands[1]) not in (app.process.pid, responsible(os.getpid()))
             app.send("stop")
             state = await app.phase("ready")
+            # A killed process keeps its number until the system collects it, a moment later.
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(5):
+                    while any(map(is_running, commands)):
+                        await asyncio.sleep(0.05)
             assert not any(map(is_running, commands)), "A command outlived the session"
             assert not state["folders"] and state["person"]
             if driver:
