@@ -290,7 +290,7 @@ A memory service that you run beside DroverHand needs a chat model and an embedd
 
 1. Sign in with the account you made at first setup. On a server that is older than this feature, it is the oldest account.
 2. In a space you own or administer, add a connection with an API key, if there is none.
-3. Open **Settings**, then **Memory models**, and choose a chat model and an embedding model. No one else sees this row.
+3. Open **Settings**, then **Memory models**, and choose a chat model and an embedding model. No one else sees this row. The embedding model needs an OpenAI connection or a compatible endpoint.
 
 **What leaves your server.** Text of private conversations from every space on this server goes to the provider of the models you choose. Choose a provider you trust with that, or a model on your own computer ([local model servers](#local-model-servers)).
 

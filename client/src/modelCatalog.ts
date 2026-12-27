@@ -29,6 +29,10 @@ export const abilityLabels = {
     imageGeneration: 'Image generation',
     embeddings: 'Makes embeddings',
 }
+/** The kinds the server has an embedding adapter for. It refuses the others. */
+export function makesEmbeddings(kind: string) {
+    return kind === 'openai' || kind === 'openai_compatible'
+}
 export const embeddingsHelp =
     'Turns on search by meaning. The text of this space’s messages, notes and knowledge pages is sent to this connection.'
 export const priceLabels = {

@@ -24,7 +24,7 @@ from drover.providers.transport import (
     SecureTransport,
 )
 
-_OPENAI = "https://api.openai.com/v1"
+OPENAI_ADDRESS = "https://api.openai.com/v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +44,8 @@ class ProviderConfig:
         return self.kind == "openai" or (
             self.kind == "openai_compatible"
             and bool(self.api_key)
-            and (self.base_url or "").rstrip("/").lower() in (_OPENAI, "https://api.openai.com")
+            and (self.base_url or "").rstrip("/").lower()
+            in (OPENAI_ADDRESS, "https://api.openai.com")
         )
 
 
@@ -83,7 +84,7 @@ class ProviderClientFactory:
         if not config.api_key:
             raise ValueError("Provider key is required.")
         address = {
-            "openai": _OPENAI,
+            "openai": OPENAI_ADDRESS,
             "venice": "https://api.venice.ai/api/v1",
             "anthropic": "https://api.anthropic.com",
             "gemini": "https://generativelanguage.googleapis.com",
@@ -109,6 +110,7 @@ class ProviderClientFactory:
 
 
 __all__ = [
+    "OPENAI_ADDRESS",
     "AnthropicClient",
     "ConnectionTest",
     "ConversationConnections",

@@ -31,6 +31,10 @@ from drover.memory.model_choice import NOTHING_CHOSEN
 from drover.memory.relay import RelaySettings, serve_relay
 from drover.models.embeddings import EmbeddingOptions
 from drover.policy import DEFAULT, Policy
+from drover.providers import ProviderConfig
+from drover.providers import embeddings as embeddings_module
+from drover.providers.embeddings import NO_EMBEDDER, EmbeddingRequest, EmbeddingResult
+from drover.providers.failures import Retries
 from drover.sandboxes.network_guard import SandboxRange
 from drover.vault import Vault
 
@@ -528,6 +532,56 @@ async def test_a_plan_sign_in_and_a_kind_without_embeddings_cannot_be_chosen(
             await client.put("/api/memory-models/other", json=world.choice("m"))
         ).status_code == 404
     assert not provider.calls
+
+
+async def test_an_openai_connection_makes_the_vectors_of_memory(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its adapter passes the conformance suite. Here it is what the choice and the relay call."""
+    sent: list[tuple[ProviderConfig, tuple[str, ...]]] = []
+
+    async def answer(
+        config: ProviderConfig, request: EmbeddingRequest, retries: Retries
+    ) -> EmbeddingResult:
+        assert not tenant_scope_is_open()
+        sent.append((config, request.inputs))
+        return EmbeddingResult(tuple((0.5, 0.25) for _ in request.inputs), 2, 7)
+
+    monkeypatch.setattr(embeddings_module, "embed_compatible", answer)
+    key = f"openai-{secrets.token_hex(16)}"
+    openai = await add_connection(
+        world.database,
+        world.space,
+        None,
+        kind="openai",
+        key=(world.pool, world.vault, world.owner.user_id, key),
+    )
+    body = {**world.choice("text-embedding-3-small"), "connectionId": str(openai)}
+    async with world.api(world.owner) as client:
+        answered = await client.put("/api/memory-models/embedding", json=body)
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["embedding"]["dimensions"] == 2
+    async with world.relay() as client:
+        vectors = await client.post("/embeddings", json={"input": "one"})
+    assert vectors.json()["data"][0]["embedding"] == [0.5, 0.25]
+    assert [inputs for _, inputs in sent] == [("memory",), ("one",)]
+    assert {(c.base_url, c.api_key, c.allow_private_network) for c, _ in sent} == {
+        ("https://api.openai.com/v1", key, False)
+    }
+
+
+async def test_only_a_kind_that_makes_embeddings_can_have_a_model_marked_so(world: World) -> None:
+    marked = {"model": "a-model", "capabilities": {"embeddings": True}}
+    async with world.api(world.owner) as client:
+        for kind, status in (("openai", 200), ("openai_compatible", 200), ("anthropic", 400)):
+            connection = await add_connection(world.database, world.space, None, kind=kind)
+            answer = await client.put(
+                f"/api/spaces/{world.space}/model-connections/{connection}/model-settings",
+                json=marked,
+            )
+            assert answer.status_code == status, answer.text
+            if status == 400:
+                assert answer.json()["title"] == NO_EMBEDDER
 
 
 async def test_another_embedding_model_or_size_needs_a_confirmation_in_the_request(

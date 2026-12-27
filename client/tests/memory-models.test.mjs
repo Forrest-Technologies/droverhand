@@ -155,7 +155,16 @@ test('a plan sign-in and a connection that is turned off are not offered', () =>
         { ...connection, kind: 'anthropic_signin' },
         { ...connection, kind: 'openai_signin', signInStatus: 'active' },
         { ...connection, status: 'disabled' },
-    ]), [connection])
+    ], 'chat'), [connection])
+})
+
+test('only a connection whose kind makes embeddings is offered for the embedding model', () => {
+    const named = kind => ({ id: kind, name: kind, kind, status: 'ready', hasKey: true })
+    const all = ['anthropic', 'gemini', 'openai', 'openai_compatible', 'openai_signin', 'venice'].map(named)
+    const kinds = use => memoryConnections(all, use).map(item => item.kind)
+    assert.deepEqual(kinds('embedding'), ['openai', 'openai_compatible'])
+    assert.deepEqual(kinds('chat'), ['anthropic', 'gemini', 'openai', 'openai_compatible', 'venice'])
+    assert.match(memoryUseWords.embedding.none, /OpenAI connection or a compatible endpoint/)
 })
 
 test('the page and the chooser both say where private text goes', () => {

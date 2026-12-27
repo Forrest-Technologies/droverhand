@@ -150,7 +150,7 @@ function Chooser({ request, space, use, current, action, saved }: {
     const [connection, pick] = useState(current?.connectionId ?? '')
     const [model, name] = useState(current?.connectionId ? current.model : '')
     const [confirm, ask] = useState('')
-    const offered = connections.data && memoryConnections(connections.data)
+    const offered = connections.data && memoryConnections(connections.data, use)
     const source = offered?.find(item => item.id === connection)
     const catalog = useOptions<ModelInfo[]>(request, 'catalog', source ? { connection: source.id } : null)
     function send(agreed: boolean) {
@@ -167,7 +167,7 @@ function Chooser({ request, space, use, current, action, saved }: {
             <T>{memoryUseWords[use].job}</T>
             <T>{memoryPrivacy}</T>
             {connections.notice}
-            {offered?.length === 0 && <T>{space} has no connection with an API key. Add one in Connections first.</T>}
+            {offered?.length === 0 && <T>{space} {memoryUseWords[use].none}</T>}
             {!!offered?.length && (
                 <Choices title="Model connection" value={connection} disabled={action.busy}
                     items={offered.map(item => ({ value: item.id, label: item.name }))}

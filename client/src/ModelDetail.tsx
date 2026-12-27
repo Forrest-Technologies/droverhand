@@ -9,7 +9,7 @@ import {
     modelVoiceFlagFields,
     type ModelCatalogEntry,
 } from './catalogSettings'
-import { abilityLabels, canReset, priceLabels, voiceLabels } from './modelCatalog'
+import { abilityLabels, canReset, makesEmbeddings, priceLabels, voiceLabels } from './modelCatalog'
 import { useOptions } from './EditorChoices'
 import { Favorite, type useFavorites } from './ModelList'
 import ModelSettingsForm, { type Section } from './ModelSettingsForm'
@@ -177,7 +177,7 @@ export default function ModelDetail({
                         catalog.notice
                     )
                 ) : section && manage ? (
-                    <ModelSettingsForm {...{ section, entry, busy, compatible, save, problem, reload }} />
+                    <ModelSettingsForm {...{ section, entry, busy, compatible, embeds: makesEmbeddings(connection.kind), save, problem, reload }} />
                 ) : (
                     <>
                         <View style={s.row}>
@@ -205,7 +205,7 @@ export default function ModelDetail({
                         <View style={[s.row, { flexWrap: 'wrap', alignItems: 'flex-start' }]}>
                             <View style={[s.panel, column, { backgroundColor: c.panel }]}>
                                 {heading('Capabilities', 'capabilities')}
-                                {modelAbilityOverrideFields.filter(key => key !== 'embeddings' || compatible).map((key) => {
+                                {modelAbilityOverrideFields.filter(key => key !== 'embeddings' || makesEmbeddings(connection.kind)).map((key) => {
                                     const value = entry.capabilities[key]
                                     return (
                                         <Fact
