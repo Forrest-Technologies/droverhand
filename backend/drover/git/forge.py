@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
+from uuid import UUID
 
 Kind = Literal["push", "commit", "open", "closed", "merged", "review", "passed", "failed"]
 
@@ -34,7 +35,16 @@ class Page:
     cursor: int
 
 
+@dataclass(frozen=True)
+class Installation:
+    space: UUID
+    id: UUID
+    name: str
+    repository: str
+
+
 class Forge(Protocol):
+    managed: Installation | None
     kind: str
 
     async def resolve(self, installation: str, name: str) -> str: ...

@@ -11,7 +11,7 @@ type Activity = {
     id: string; sourceId: string; kind: string; key: string; head: string
     confirmed: boolean; card: number | null; followup: number | null
 }
-type Feed = { sources: Source[]; activity: Activity[] }
+type Feed = { installed: { accountId: string; name: string }[]; sources: Source[]; activity: Activity[] }
 type Props = { bots: Bot[]; project: string; request: Request; manage: boolean; close: () => void }
 
 export default function BoardRepositories({ project, request, manage, close, bots }: Props) {
@@ -19,13 +19,15 @@ export default function BoardRepositories({ project, request, manage, close, bot
     const accounts = useOptions<GitOverview>(request, 'gitOverview', manage ? {} : null)
     const shared = accounts.data?.accounts.filter(a => !a.isPersonal && !a.usesPersonalAccess)
     const [accountId, select] = useState('')
+    const installed = feed.data?.installed ?? []
+    const managed = installed.find(item => item.accountId === accountId)
     const [repository, choose] = useState('')
     const [reviewBotId, review] = useState('')
     const eligible = shared?.find(account => account.id === accountId)?.bots.filter(access =>
         bots.some(bot => bot.id === access.botId) &&
         (!access.repositories.length || access.repositories.includes(repository.toLowerCase()))) ?? []
     const [finishMerge, finish] = useState(false)
-    const list = useOptions<GitRepository[]>(request, 'gitRepositories', accountId ? { accountId } : null)
+    const list = useOptions<GitRepository[]>(request, 'gitRepositories', accountId && !managed && !!feed.data ? { accountId } : null)
     const [remove, confirm] = useState<Source>()
     const [error, report] = useState('')
     const [busy, wait] = useState(false)
@@ -36,6 +38,7 @@ export default function BoardRepositories({ project, request, manage, close, bot
         try {
             await request(action, { project, ...args })
             confirm(undefined)
+            select('')
             choose('')
             finish(false)
             review('')
@@ -64,15 +67,27 @@ export default function BoardRepositories({ project, request, manage, close, bot
                 </View>)}
                 {manage && <>
                     {accounts.notice}
-                    {shared && !shared.length && <T>Connect a shared app in Git accounts to add a repository.</T>}
+                    {shared && !shared.length && !installed.length && <T>Connect a shared app in Git accounts to add a repository.</T>}
+                    {!!installed.length && <Choices title="Server repositories" disabled={busy} value={accountId}
+                        items={installed.map(item => ({ label: item.name, value: item.accountId }))}
+                        choose={id => {
+                            const item = installed.find(entry => entry.accountId === id)
+                            if (!item) return
+                            report('')
+                            select(id)
+                            choose(item.name.split('/').pop() ?? '')
+                            finish(false)
+                            review('')
+                        }} />}
                     {!!shared?.length && <Choices title="Shared account" disabled={busy} value={accountId}
                         items={shared.map(a => ({ label: a.login, value: a.id, detail: a.hostName }))}
-                        choose={id => { select(id); choose(''); finish(false); review('') }} />}
+                        choose={id => { select(id); choose(''); finish(false); review(''); report('') }} />}
                     {list.notice}
                     {list.data && !list.data.length && <T>This installation has no repositories.</T>}
                     {!!list.data?.length && <Choices title="Repository" disabled={busy} value={repository} choose={id => { choose(id); review('') }}
                         items={list.data.map(r => ({ label: r.name, value: r.name }))} />}
                     {!!repository && <>
+                        {!!managed && <T>This installation shares activity only. It grants no Git access to bots.</T>}
                         <T>Every space member will see repository activity and card links.</T>
                         <Choices title="After a confirmed merge" disabled={busy} value={finishMerge ? 'finish' : 'keep'}
                             items={[{ label: 'Keep in review', value: 'keep' }, { label: 'Finish the card', value: 'finish' }]}

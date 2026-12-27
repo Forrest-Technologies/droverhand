@@ -15,6 +15,7 @@ from drover.boards import Board, Input, repositories_allowed
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.git.forge import Change, Forge
 from drover.git.github_forge import GitHubForge
+from drover.git.gitlab_forge import GitLabForge
 from drover.git.hosts import GitHostError
 from drover.git.reviews import consenting_member, consider
 from drover.http import Problem
@@ -49,26 +50,55 @@ class Activity(BaseModel):
     followup: int | None
 
 
+class InstalledRepository(BaseModel):
+    accountId: UUID
+    name: str
+
+
 class Repositories(BaseModel):
+    installed: list[InstalledRepository]
     sources: list[Source]
     activity: list[Activity]
 
 
 def adapters() -> dict[str, Forge]:
-    return {"github": GitHubForge()}
+    hosts: dict[str, Forge] = {"github": GitHubForge()}
+    if configured := GitLabForge.configured():
+        hosts[configured.kind] = configured
+    return hosts
 
 
-async def _load(work: TenantWork, source: UUID, policy: Policy) -> asyncpg.Record | None:
+async def _load(
+    work: TenantWork, source: UUID, policy: Policy, hosts: Mapping[str, Forge]
+) -> asyncpg.Record | None:
     row = await work.connection.fetchrow(
         """SELECT b.*,s.settings FROM board_sources b
         JOIN projects p ON p.id=b.project_id AND p.board_enabled
         JOIN spaces s ON s.id=b.space_id
-        JOIN git_accounts a ON a.id=b.account_id AND a.host=b.host AND a.external_id=b.installation
-        AND a.token_secret_id IS NULL AND NOT a.token_is_personal
-        WHERE b.id=$1 FOR SHARE OF a FOR UPDATE OF p,b""",
+        WHERE b.id=$1 AND (b.account_id IS NULL OR EXISTS (
+            SELECT FROM git_accounts a WHERE a.id=b.account_id AND a.host=b.host AND a.external_id=b.installation
+            AND a.token_secret_id IS NULL AND NOT a.token_is_personal FOR SHARE))
+        FOR UPDATE OF p,b""",
         source,
     )
-    return row if row and repositories_allowed(policy, row["settings"]) else None
+    if (
+        not row
+        or not repositories_allowed(policy, row["settings"])
+        or not (host := hosts.get(row["host"]))
+    ):
+        return None
+    if host.managed:
+        configured = host.managed
+        if row["account_id"] or (
+            row["space_id"],
+            row["installation"],
+            row["repository"],
+            row["name"],
+        ) != (configured.space, str(configured.id), configured.repository, configured.name):
+            return None
+    elif row["account_id"] is None:
+        return None
+    return row
 
 
 async def _react(
@@ -133,7 +163,7 @@ async def _react(
         stage = "review"
     elif event["kind"] == "merged" and source["finish_merge"] and card["stage"] == "review":
         stage = "done"
-        summary = f"Merged pull request {event['object_key']} in {source['name']}."
+        summary = f"Merged pull request {event['object_key']} in {source['host']}/{source['name']}."
     else:
         return
     await board_runs.revoke(work, project, number)
@@ -287,7 +317,7 @@ class Feeds:
         for target in await self.targets():
             scope = await self.scope(target)
             async with scope.begin() as work:
-                source = await _load(work, target["source_id"], self.policy)
+                source = await _load(work, target["source_id"], self.policy, self.hosts)
             if not source or not (adapter := self.hosts.get(source["host"])):
                 continue
             try:
@@ -297,7 +327,7 @@ class Feeds:
             except _INVALID:
                 continue
             async with scope.begin() as work:
-                fresh = await _load(work, target["source_id"], self.policy)
+                fresh = await _load(work, target["source_id"], self.policy, self.hosts)
                 if (
                     fresh
                     and fresh["cursor"] == source["cursor"]
@@ -318,7 +348,7 @@ class Feeds:
         for target in await self.targets(host, event.installation, event.repository):
             scope = await self.scope(target)
             async with scope.begin() as work:
-                source = await _load(work, target["source_id"], self.policy)
+                source = await _load(work, target["source_id"], self.policy, self.hosts)
                 if (
                     source
                     and source["name"].lower() == event.name.lower()
@@ -360,13 +390,13 @@ def routes(
 
     @router.get(root)
     async def read(request: Request, space_id: UUID, project_id: UUID) -> Repositories:
-        identity, _ = await auth.require_member(request, space_id)
+        identity, role = await auth.require_member(request, space_id)
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)
         ).begin() as work:
             await lock(work, space_id, identity.user_id, project_id, False)
             sources = await work.connection.fetch(
-                """SELECT id,name,review_bot AS "reviewBotId",finish_merge AS "finishMerge" FROM board_sources
+                """SELECT id,host||'/'||name AS name,review_bot AS "reviewBotId",finish_merge AS "finishMerge" FROM board_sources
                 WHERE project_id=$1 ORDER BY name,id""",
                 project_id,
             )
@@ -377,6 +407,15 @@ def routes(
                 project_id,
             )
             return Repositories(
+                installed=[
+                    InstalledRepository(
+                        accountId=host.managed.id, name=host.kind + "/" + host.managed.name
+                    )
+                    for host in feeds.hosts.values()
+                    if host.managed
+                    and host.managed.space == space_id
+                    and role in {"owner", "admin"}
+                ],
                 sources=[Source(**dict(r)) for r in sources],
                 activity=[Activity(**dict(r)) for r in events],
             )
@@ -390,11 +429,31 @@ def routes(
         async with scope.begin() as work:
             await lock(work, space_id, identity.user_id, project_id, True)
             account = await work.connection.fetchrow(account_sql, body.accountId)
-        if not account or not (adapter := feeds.hosts.get(account["host"])):
-            raise Problem(404)
-        name = account["login"] + "/" + body.repository.lower()
+        if account:
+            host, installation = account["host"], account["external_id"]
+            name = account["login"] + "/" + body.repository.lower()
+            adapter = feeds.hosts.get(host)
+            if not adapter or adapter.managed:
+                raise Problem(404)
+        else:
+            adapter = next(
+                (
+                    a
+                    for a in feeds.hosts.values()
+                    if a.managed and a.managed.space == space_id and a.managed.id == body.accountId
+                ),
+                None,
+            )
+            if (
+                not adapter
+                or not adapter.managed
+                or body.reviewBotId
+                or body.repository != adapter.managed.name.split("/")[-1]
+            ):
+                raise Problem(404)
+            host, installation, name = adapter.kind, str(adapter.managed.id), adapter.managed.name
         try:
-            repo = await adapter.resolve(account["external_id"], name)
+            repo = await adapter.resolve(installation, name)
         except _INVALID:
             raise Problem(409, "The installation cannot read this repository.") from None
         async with scope.begin() as work:
@@ -429,9 +488,9 @@ def routes(
                 space_id,
                 uuid7(),
                 project_id,
-                body.accountId,
-                account["host"],
-                account["external_id"],
+                body.accountId if account else None,
+                host,
+                installation,
                 repo,
                 name,
                 body.finishMerge,
@@ -443,7 +502,10 @@ def routes(
             await audit(work, project_id, "board.connected", source)
             await work.commit()
             return Source(
-                id=source, name=name, finishMerge=body.finishMerge, reviewBotId=body.reviewBotId
+                id=source,
+                name=host + "/" + name,
+                finishMerge=body.finishMerge,
+                reviewBotId=body.reviewBotId,
             )
 
     @router.delete(root + "/{source_id:uuid}", status_code=204)
@@ -474,7 +536,7 @@ def routes(
             pool.raw_pool, TenantContext(space_id, identity.user_id)
         ).begin() as work:
             await lock(work, space_id, identity.user_id, project_id, False)
-            source = await _load(work, source_id, policy)
+            source = await _load(work, source_id, policy, feeds.hosts)
             if not source or source["project_id"] != project_id:
                 raise Problem(404)
             row = await work.connection.fetchrow(

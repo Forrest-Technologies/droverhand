@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from drover.git.forge import Change, Delivery, Kind, Page, mentioned
+from drover.git.forge import Change, Delivery, Installation, Kind, Page, mentioned
 from drover.git.github import GitHubHost
 from drover.git.hosts import GitHostError
 
@@ -70,6 +70,8 @@ def _list(value: object) -> list[dict[str, Any]]:
 
 
 class GitHubForge(GitHubHost):
+    managed: Installation | None = None
+
     async def resolve(self, installation: str, name: str) -> str:
         token = await self._installation_credential(
             installation,
@@ -103,12 +105,12 @@ class GitHubForge(GitHubHost):
         )
         prefix = "repos/" + name + "/"
 
-        cycle, page_index = divmod(cursor - 1, 1000000)
+        cycle, page_index = divmod(cursor - 1, 10)
 
-        async def page(path: str) -> list[dict[str, Any]]:
+        async def page(path: str, index: int = 0) -> list[dict[str, Any]]:
             value = await self._request(
                 "GET",
-                self._api(prefix + path + f"per_page=20&page={page_index + 1}"),
+                self._api(prefix + path + f"per_page=20&page={index + 1}"),
                 token=token.password,
             )
             rows = value.get("__array__")
@@ -116,9 +118,18 @@ class GitHubForge(GitHubHost):
                 raise ValueError
             return rows
 
-        pulls = await page("pulls?state=all&sort=updated&direction=desc&")
+        path = "pulls?state=all&sort=updated&direction=desc&"
+        pulls = await page(path)
         commits = await page("commits?")
         changes = [_pull(row) for row in pulls] + [_commit(row) for row in commits]
+        if page_index:
+            try:
+                pulls = await page(path, page_index)
+                commits = await page("commits?", page_index)
+            except (GitHostError, ValueError):
+                return Page(tuple(changes), cursor)
+            changes.extend(_pull(row) for row in pulls)
+            changes.extend(_commit(row) for row in commits)
         # Reconcile at most two pull requests per pass. Rotate through each page, including
         # closed requests so a check arriving after merge can still produce a follow-up.
         if pulls:
@@ -164,8 +175,8 @@ class GitHubForge(GitHubHost):
         return Page(
             tuple(changes),
             cursor + 1
-            if 20 in (len(commits), len(pulls)) and page_index < 999999
-            else ((cycle + 1) % 10) * 1000000 + 1,
+            if 20 in (len(commits), len(pulls)) and page_index < 9
+            else ((cycle + 1) % 10) * 10 + 1,
         )
 
     def verify(self, headers: Mapping[str, str], body: bytes) -> Delivery:
@@ -198,6 +209,8 @@ class GitHubForge(GitHubHost):
             changes.append(_pull(payload["pull_request"]))
         elif "check_run" in payload:
             check = payload["check_run"]
+            if not isinstance(check, dict):
+                raise TypeError
             if check.get("conclusion") not in {
                 "failure",
                 "timed_out",
@@ -218,6 +231,8 @@ class GitHubForge(GitHubHost):
             if not isinstance(commits, list) or not commits or len(commits) > 100:
                 raise ValueError
             changes.extend(_commit(item) for item in commits)
+            if not isinstance(payload["ref"], str):
+                raise ValueError
             sha = _sha(payload["after"])
             changes.append(
                 Change(

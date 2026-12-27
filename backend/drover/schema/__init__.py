@@ -83,6 +83,7 @@ _PYTHON = (
     ("20261226130000_BoardWork", True),
     ("20261226140000_BoardRepositories", True),
     ("20261226150000_BoardReviews", True),
+    ("20261226160000_ManagedBoardInstallations", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 
