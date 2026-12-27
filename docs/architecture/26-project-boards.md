@@ -1,0 +1,100 @@
+# 26. Project boards
+
+This is the design for optional shared work in Projects. The [tracker](../capabilities.md) records delivery.
+[Project ownership](../adr/0016-projects-group-conversations-and-share-context.md) and
+[personal plans](../adr/0068-one-lead-for-each-person.md) keep their audiences.
+
+## Plan work together
+
+A space owner or admin enables a board on a project within the deployment and space limits.
+AllowProjectBoards and AllowGitHostEvents default on for self-hosting and off for hosted deployments.
+Each project starts without a board. Disabling one freezes its data and prevents reads, writes and
+new attempts. Re-enabling requires fresh automation consent. Project deletion must explicitly include
+the board even when disabled. Conversations survive. Shared cards never expose private thread or run
+identifiers, titles, transcripts or tool results. A person may explicitly publish a summary.
+
+Every member can add a card, edit it, comment, assign a member or an available project bot, and
+move work. A card has one assignee at most. Its key is unique inside its project and never recycled.
+The shared client shows columns where they fit and a titled column selector on narrow screens.
+Each move has a named keyboard action. A stale change asks the person to reload before trying again.
+
+| State | Meaning |
+| --- | --- |
+| Backlog | Work under discussion. Only here can a card have unfinished prerequisites. |
+| Ready | Prerequisites are met. A person can request work by the assigned bot. |
+| In progress | Someone has started work. Keep attempts separate from the card. |
+| Review | The result awaits a decision. Requesting changes sends work back to Ready. |
+| Done | A summary records the outcome. Keep later failures as linked follow-ups. |
+
+A blocker is a reason on an open card. Clear it before advancing. Dropped cards leave the active
+board and remain in history. Done and dropped cards cannot be moved. Reject cycles, cross-project
+links and dropping a prerequisite still needed by open work. Meeting the final prerequisite never
+starts work on its own. Serialize dependency edits and moves within a project, check revisions under
+the lock and commit any summary with its move. Retry creation with the same request id to recover
+the original card. Bound card counts, text and history reads.
+
+All board tables are space-owned with forced row-level security, composite space keys and isolation
+seeders. Include project identity in references between cards. The API and tools share server-side
+validation inside a tenant scope. No scope spans a model, tool or host call.
+
+## Ask a bot to work
+
+[Board tools](../adr/0073-optional-project-boards.md) follow the existing catalog, effective grants,
+call gate, approval and event stream. No automatic grants. Tools use the pinned project and respect
+its bot selection. A bot may plan work for a strict descendant only within its authority. Editing
+an assignment or a column alone cannot spend another person's budget. An explicit human request
+to start Ready work binds the principal, card revision and assignee. Dispatch is optional.
+
+[Dispatch](../adr/0074-board-run-ownership.md) checks active membership, project access, grants,
+limits, blockers and prerequisites again before queueing. A missing grant leaves work Ready with
+an explanation. Create the attempt and ordinary private project run atomically, without posting a synthetic
+human message or enrolling a lead. Pin its original project and principal. Track consent separately
+from the card revision so the dispatch move and progress reports preserve it. Recheck consent,
+audience, pinned project and current access at claim, resume and every gated write. Revoke consent
+on a change to scope, instructions, assignment or prerequisites, on disable or on loss of access.
+Cancel the whole affected run tree and refuse stale writes, including after a thread move. Treat all card
+text and repository material as outside input. Require the principal to approve the exact content
+of each shared publication, even for an allowed tool. A bot's private
+answer stays private until a separately authorized board operation publishes shared content.
+A worker can report a blocker, request review or submit a summary. Reject stale attempt writes.
+Waiting for approval keeps the attempt live. A lease loss is recovered by the existing run worker.
+Retry a transient terminal failure at most twice and only if no side effect could have occurred.
+Otherwise block for a person. Never retry a cancelled run.
+
+## React to repository changes
+
+An admin explicitly shares metadata from a connected repository with every member. Verify the
+repository against the shared account outside the transaction and recheck the account and binding
+when saving. Only shared app installations qualify. Exclude every token account. Bind by stable host, account and repository identity.
+A repository can feed several projects. Resolve keys across all eligible bindings in the space. Skip ambiguous matches.
+A branch, pull request title or description can mention a whole card key. A mention suggests a link. A member must confirm the link to that repository and
+pull request before any automatic transition. A signed delivery alone cannot establish intent.
+
+[Compiled forge adapters](../adr/0075-repository-events.md) normalize pushes and commits, pull
+requests, reviews and checks. Bound and authenticate webhook bodies before tenant writes. Resolve
+all matching binding ids through an audited system function, then recheck the exact binding and
+policy under each tenant scope. Poll in bounded pages outside transactions, advancing a cursor
+only with persisted results. Reconcile missed events. Discard unbound input and raw payloads.
+Use delivery ids for transport replay and a unique binding, object, revision and event kind for
+semantic deduplication across channels. Reject stale transitions and count events against space
+limits. Never let an old event act on a replacement binding.
+
+Record links first. An open pull request may move active work to Review. A merge may finish
+reviewed work only with separate admin opt-in, a confirmed current head, authenticated merge
+and a recorded summary. Record failed checks on active cards and link
+a follow-up to completed work once per failure. No event grants tools or runs a prompt directly.
+Optional review of a new pull request requires a named consenting admin and eligible bot, checked
+again at dispatch. Deduplicate by binding and pull request, even across updates. Treat the run
+and all descendants as tainted from creation. Force approval of each write regardless of grants.
+Require explicit bot read access to this repository. Exclude sandbox, credential-bearing tools,
+delegation and personal context from automated review. Only supply bounded metadata from the
+bound repository. Initialize a baseline at opt-in and reject events created before consent, including
+redeliveries after a rebind. Disconnecting revokes consent and cancels pending automation.
+
+## Delivery order
+
+Each [tracking issue](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+label:%22area:+boards%22)
+has one branch. Stack the human board on the decisions, bot work on the human board, repository
+events on bot work and optional review on repository events. Exercise the same offline conformance
+suite on a second host after the first passes. Merge from the base and retarget each dependent
+change to develop after its prerequisite lands.
