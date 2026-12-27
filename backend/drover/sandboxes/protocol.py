@@ -36,6 +36,8 @@ class Handle:
     # another process than the one that noted the press, so only the sandbox knows. The call
     # reports the buttons it let go of (see ``LetGo``), and nothing else counts as let go.
     for_bot: bool = False
+    # Recomputed from the owner's current policy when acquiring an existing sandbox.
+    recovery_spec: Spec | None = field(default=None, repr=False, compare=False)
 
 
 Button = Literal["left", "middle", "right"]

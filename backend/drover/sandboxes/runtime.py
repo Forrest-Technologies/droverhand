@@ -1376,6 +1376,8 @@ class SandboxRuntime:
     ) -> tuple[asyncpg.Record, Handle]:
         provider = self._provider_required()
         spec = self._spec(row["id"], row["owner_bot_id"], settings)
+        if spec.network == "off":
+            handle = replace(handle, recovery_spec=spec)
         wanted = {"access": spec.network, "allowedHosts": list(spec.allowed_hosts)}
         current = row["applied_network"]
         if isinstance(current, str):
