@@ -1,18 +1,21 @@
 import React, { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { copyText } from './bridge'
-import { Button, T, s } from './ui'
-import { useTheme } from './theme'
+import { Button, Icon, T, s } from './ui'
+import { layout, useTheme } from './theme'
 
 export default function Copy({
     text,
     code = false,
     disabled = false,
     label,
+    icon = false,
     showOnFailure,
 }: {
     text: string
     label?: string
+    /** Draws only the copy mark. The title stays the button's accessible name. */
+    icon?: boolean
     showOnFailure?: boolean
     code?: boolean
     disabled?: boolean
@@ -33,22 +36,25 @@ export default function Copy({
             show('denied')
         }
     }
+    const copied = state === 'copied' && (
+        <View accessibilityLiveRegion="polite">
+            <T kind="sub" color={c.live}>
+                Copied
+            </T>
+        </View>
+    )
     return (
-        <View style={[s.row, { flexWrap: 'wrap' }]}>
+        <View style={[s.row, { flexWrap: 'wrap' }, icon && { justifyContent: 'flex-end' }]}>
+            {icon && copied}
             <Button
                 title={label ?? (code ? 'Copy code' : 'Copy message')}
                 disabled={disabled || state === 'writing'}
                 press={copy}
             >
-                {label && c.desktop && <T kind="sub">{label}</T>}
+                {icon ? <Icon name="Copy" size={layout.smallIcon} color={c.sub} />
+                    : label && c.desktop && <T kind="sub">{label}</T>}
             </Button>
-            {state === 'copied' && (
-                <View accessibilityLiveRegion="polite">
-                    <T kind="sub" color={c.live}>
-                        Copied
-                    </T>
-                </View>
-            )}
+            {!icon && copied}
             {state === 'denied' && (
                 <View accessibilityRole="alert" style={{ flexShrink: 1 }}>
                     <T kind="sub" color={c.error}>

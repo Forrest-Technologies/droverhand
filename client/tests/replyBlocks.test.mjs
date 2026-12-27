@@ -89,3 +89,21 @@ test('incremental streaming markdown matches full parse across paragraphs, fence
     assert.deepEqual(streamingReplyBlocks(full, cache), replyBlocks(full))
     assert.ok(cache.prefix.length > 0)
 })
+
+test('a JSON block is laid out one value per line, and anything else stays as written', () => {
+    const [json] = replyBlocks('```json\n{"name":"invoice","lines":[1,2]}\n```')
+    assert.equal(content(json), '{\n  "name": "invoice",\n  "lines": [\n    1,\n    2\n  ]\n}')
+    const [broken] = replyBlocks('```json\n{"name":\n```')
+    assert.equal(content(broken), '{"name":')
+    const [script] = replyBlocks('```js\nconst a={b:1}\n```')
+    assert.equal(content(script), 'const a={b:1}')
+    const [big] = replyBlocks('```json title="ids"\n{"id":12345678901234567890}\n```')
+    assert.equal(content(big), '{\n  "id": 12345678901234567890\n}')
+    assert.equal(big.language, 'json title="ids"')
+    const [streaming] = replyBlocks('```json\n{"a":1}\n')
+    assert.equal(content(streaming), '{"a":1}')
+    const laid = '{\n  "a": 1\n}'
+    for (const fenced of ['~~~json\n{"a":1}\n~~~', '```json\n{"a":1}\n`````', '```json\n{"a":1}\n   ```', '```json\n{"a":1}\n```  ',
+        '```json\r\n{"a":1}\r\n```'])
+        assert.equal(content(replyBlocks(fenced)[0]), laid, JSON.stringify(fenced))
+})
