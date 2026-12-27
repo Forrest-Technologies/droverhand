@@ -823,7 +823,7 @@ class Threads:
             prior = None
             if request_key is None:
                 active = await db.fetchrow(
-                    """SELECT id, principal_user_id, cancel_requested_at, last_event_seq,board_review FROM runs WHERE thread_id=$1
+                    """SELECT id, principal_user_id, cancel_requested_at, board_review, last_event_seq FROM runs WHERE thread_id=$1
                        AND parent_run_id IS NULL AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",
                     thread,
                 )
@@ -834,7 +834,7 @@ class Threads:
                               prior.message_id AS send_message_id, prior.run_id AS send_run_id
                        FROM (SELECT $1::uuid AS thread_id) t
                        LEFT JOIN LATERAL (
-                           SELECT id, principal_user_id, cancel_requested_at, last_event_seq,board_review FROM runs
+                           SELECT id, principal_user_id, cancel_requested_at, board_review, last_event_seq FROM runs
                            WHERE thread_id=t.thread_id AND parent_run_id IS NULL
                              AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1
                        ) active ON true
