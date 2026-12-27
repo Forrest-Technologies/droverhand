@@ -147,7 +147,7 @@ async function exercise(page, width, mode) {
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
         JSON.stringify({ path: 'notes/weekend.md', lines: 40 }, null, 2))
 
-    const failed = button('Show details of shell_run')
+    const failed = button('Show details of shell_run, failed')
     assert.match(await failed.innerText(), /Failed/)
     await failed.click()
     await page.getByText('Error', { exact: true }).waitFor()

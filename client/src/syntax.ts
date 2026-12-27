@@ -5,7 +5,9 @@ export type TokenKind = 'plain' | 'keyword' | 'string' | 'number' | 'comment' | 
 export type Token = { text: string; kind: TokenKind }
 
 type Rule = [TokenKind | 'word', string]
-type Grammar = { rules: Rule[]; keywords: Set<string>; flags?: string }
+// A word followed by `key` is a key. Checking after the word, instead of looking ahead inside the
+// pattern, keeps a very long word from being scanned again from every one of its characters.
+type Grammar = { rules: Rule[]; keywords: Set<string>; flags?: string; key?: RegExp }
 
 /** Past this many characters the rest of a block is drawn without color, so a huge block stays fast. */
 export const colorLimit = 20_000
@@ -76,7 +78,7 @@ const shell: Grammar = {
         ['comment', hashComment],
         ['string', doubleQuoted],
         ['string', "'[^']*'"],
-        ['property', '\\$\\{[^}\\n]*\\}|\\$\\w+|\\$[@#?$!*-]'],
+        ['property', '\\$\\{[^}\\n$]{0,200}\\}|\\$\\w+|\\$[@#?$!*-]'],
         ['number', decimal],
         ['word', '[A-Za-z_][\\w-]*'],
     ],
@@ -107,25 +109,25 @@ const sql: Grammar = {
 const yaml: Grammar = {
     rules: [
         ['comment', hashComment],
-        ['property', '[\\w.\\-]+(?=:(?:[ \\t]|$))'],
         ['string', doubleQuoted],
         ['string', singleQuoted],
         ['number', decimal],
-        ['word', word],
+        ['word', '[\\w.\\-]+'],
     ],
     keywords: words('true false null yes no on off'),
-    flags: 'm',
+    key: /^:(?:[ \t\r\n]|$)/,
 }
 
 const markup: Grammar = {
     rules: [
         ['comment', '<!--[\\s\\S]*?(?:-->|$)'],
         ['keyword', '</?[A-Za-z][\\w:.-]*'],
-        ['property', '[A-Za-z_:][\\w:.-]*(?==)'],
         ['string', doubleQuoted],
         ['string', singleQuoted],
+        ['word', '[A-Za-z_:][\\w:.-]*'],
     ],
     keywords: new Set(),
+    key: /^=/,
 }
 
 const css: Grammar = {
@@ -136,10 +138,11 @@ const css: Grammar = {
         ['string', singleQuoted],
         ['keyword', '@[\\w-]+'],
         ['number', '#[\\da-fA-F]{3,8}\\b'],
-        ['property', '[\\w-]+(?=\\s*:[^:])'],
-        ['number', '-?\\d*\\.?\\d+(?:px|em|rem|vh|vw|dvh|ch|fr|deg|ms|s|%)?\\b'],
+        ['number', '-?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:px|em|rem|vh|vw|dvh|ch|fr|deg|ms|s|%)?\\b'],
+        ['word', '[\\w-]+'],
     ],
     keywords: new Set(),
+    key: /^\s*:(?!:)/,
 }
 
 const grammars: Record<string, Grammar> = { curly, json, python, shell, sql, yaml, markup, css }
@@ -210,19 +213,77 @@ function pattern(id: string, grammar: Grammar) {
     return found
 }
 
+/** The text up to `limit`, moved back one place rather than splitting a character in two. */
+export function cutAt(text: string, limit: number) {
+    if (text.length <= limit) return text
+    const code = text.charCodeAt(limit - 1)
+    return text.slice(0, code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit)
+}
+
+/** A fence's language: the first word of its info string, so `ts title="a.ts"` is TypeScript. */
+export function fenceLanguage(info?: string) {
+    return info?.trim().split(/\s+/)[0] || undefined
+}
+
+/**
+ * JSON laid out one value per line, two spaces a level, with every key, string and number kept exactly
+ * as written: only the space between them changes. Text that is not JSON comes back unchanged.
+ */
+export function layOutJson(text: string) {
+    try {
+        JSON.parse(text)
+    } catch {
+        return text
+    }
+    let out = ''
+    let depth = 0
+    let quoted = false
+    const line = () => '\n' + '  '.repeat(depth)
+    for (let at = 0; at < text.length; at++) {
+        const char = text[at]
+        if (quoted) {
+            out += char
+            if (char === '\\') out += text[++at]
+            else if (char === '"') quoted = false
+            continue
+        }
+        if (char === ' ' || char === '\t' || char === '\n' || char === '\r') continue
+        if (char === '"') {
+            quoted = true
+            out += char
+        } else if (char === '{' || char === '[') {
+            let next = at + 1
+            while (/\s/.test(text[next] ?? '')) next++
+            if (text[next] === (char === '{' ? '}' : ']')) {
+                out += char + text[next]
+                at = next
+            } else {
+                depth++
+                out += char + line()
+            }
+        } else if (char === '}' || char === ']') {
+            depth--
+            out += line() + char
+        } else if (char === ',') out += ',' + line()
+        else if (char === ':') out += ': '
+        else out += char
+    }
+    return out
+}
+
 /** The name a person reads for a fence's language, or the language as written when it is not known. */
 export function languageName(language?: string) {
-    const given = language?.trim()
+    const given = fenceLanguage(language)
     if (!given) return
     return languages[given.toLowerCase()]?.name ?? given
 }
 
 /** Splits code into pieces by kind. Joining the pieces gives back the code exactly. */
 export function highlight(code: string, language?: string): Token[] {
-    const id = languages[language?.trim().toLowerCase() ?? '']?.grammar
+    const id = languages[fenceLanguage(language)?.toLowerCase() ?? '']?.grammar
     const grammar = id && grammars[id]
     if (!id || !grammar || !code) return code ? [{ text: code, kind: 'plain' }] : []
-    const colored = code.slice(0, colorLimit)
+    const colored = cutAt(code, colorLimit)
     const tokens: Token[] = []
     const push = (text: string, kind: TokenKind) => {
         const last = tokens.at(-1)
@@ -238,11 +299,11 @@ export function highlight(code: string, language?: string): Token[] {
         }
         if (match.index > from) push(colored.slice(from, match.index), 'plain')
         const rule = grammar.rules[match.slice(1).findIndex((group) => group !== undefined)]
-        const kind = rule[0] === 'word'
-            ? grammar.keywords.has(grammar.flags?.includes('i') ? match[0].toLowerCase() : match[0]) ? 'keyword' : 'plain'
-            : rule[0]
-        push(match[0], kind)
         from = match.index + match[0].length
+        const kind = rule[0] !== 'word' ? rule[0]
+            : grammar.key?.test(colored.slice(from, from + 64)) ? 'property'
+                : grammar.keywords.has(grammar.flags?.includes('i') ? match[0].toLowerCase() : match[0]) ? 'keyword' : 'plain'
+        push(match[0], kind)
     }
     if (from < code.length) push(code.slice(from), 'plain')
     return tokens

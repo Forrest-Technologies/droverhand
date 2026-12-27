@@ -89,11 +89,11 @@ The line's accessible name is `{bot}'s activity, {n} steps. Opens the Activity p
 
 ### Tool call details on a message
 
-**Chat on this device → Chat tool call details** sets how much of each named tool call a message shows. Simple, the default, shows the name alone. Verbose puts a chevron before the name. The chevron opens the call to what the bot sent (`Arguments`) and what came back (`Result`, or `Error` with a `Failed` badge on the line). Each is a code block. Its language is at the top left and an icon-only copy button is at the top right. The button's accessible name is `Copy arguments`, `Copy result` or `Copy error`. A call with no recorded result says so in words. The line's accessible name is `Show details of {call}` or `Hide details of {call}`, and it carries the expanded state.
+**Chat on this device → Chat tool call details** sets how much of each named tool call a message shows. Simple, the default, shows the name alone. Verbose puts a chevron before the name. The chevron opens the call to what the bot sent (`Arguments`) and what came back (`Result`, or `Error` with a `Failed` badge on the line). Each is a code block. Its language is at the top left and an icon-only copy button is at the top right. The button's accessible name is `Copy arguments`, `Copy result` or `Copy error`. A call whose result is not in the loaded conversation says `No result is shown for this call.` The line's accessible name is `Show details of {call}` or `Hide details of {call}`, with `, failed` added for a failed call, and it carries the expanded state.
 
 ### Code blocks
 
-Every code block in a conversation names its language at the top left, in words a person reads (`TypeScript`, `JSON`). Without a language, it says `Code`. An icon-only copy button sits at the top right. JSON is laid out one value per line. Comments, strings, numbers, keys and keywords take the theme's own text colors. While find marks a place in a block, the marks are drawn in place of those colors.
+Every code block in a conversation names its language at the top left, in words a person reads (`TypeScript`, `JSON`), from the first word of the fence's info string. Without a language, it says `Code`. An icon-only copy button sits at the top right. Once its fence closes, JSON is laid out one value per line, two spaces a level. Only the space between values changes: every key, string and number stays exactly as written, so a large id is never rounded. Comments, strings, numbers, keys and keywords take the theme's own text colors. While find marks a place in a block, the marks are drawn in place of those colors.
 
 ## 3. Message times (#598)
 

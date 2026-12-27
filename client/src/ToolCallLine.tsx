@@ -4,26 +4,22 @@ import { CodeBlock } from './CodeBlock'
 import { FoundWords } from './findMarks'
 import { Badge } from './KnowledgePieces'
 import { layout, useTheme } from './theme'
+import { cutAt } from './syntax'
 import { detailLimit, readable, type ToolCall } from './toolCalls'
 import { Button, Icon, s, T } from './ui'
 
 function Detail({ title, text, copyTitle, empty }: { title: string; text?: string; copyTitle: string; empty: string }) {
     const shown = useMemo(() => (text === undefined ? undefined : readable(text)), [text])
-    const long = !!shown && shown.text.length > detailLimit
+    const start = shown && shown.text.length > detailLimit ? cutAt(shown.text, detailLimit) : undefined
     return (
         <View style={{ gap: layout.small }}>
             <T kind="sub">{title}</T>
             {shown ? (
                 <>
-                    <CodeBlock
-                        text={shown.text}
-                        language={shown.language}
-                        copyTitle={copyTitle}
-                        shown={long ? shown.text.slice(0, detailLimit) : undefined}
-                    />
-                    {long && (
+                    <CodeBlock text={shown.text} language={shown.language} copyTitle={copyTitle} shown={start} />
+                    {start !== undefined && (
                         <T kind="sub">
-                            {`Showing the first ${detailLimit.toLocaleString()} of ${shown.text.length.toLocaleString()} characters. Copy takes all of them.`}
+                            {`Showing the first ${start.length.toLocaleString()} of ${shown.text.length.toLocaleString()} characters. Copy takes all of them.`}
                         </T>
                     )}
                 </>
@@ -41,7 +37,7 @@ export function ToolCallLine({ call, part }: { call: ToolCall; part: string }) {
     return (
         <View style={{ gap: layout.gap }}>
             <Button
-                title={(open ? 'Hide details of ' : 'Show details of ') + call.label}
+                title={(open ? 'Hide details of ' : 'Show details of ') + call.label + (call.failed ? ', failed' : '')}
                 expanded={open}
                 press={() => setOpen(!open)}
                 style={[s.row, { alignSelf: 'flex-start', justifyContent: 'flex-start', paddingHorizontal: 0, gap: layout.small }]}
@@ -65,7 +61,7 @@ export function ToolCallLine({ call, part }: { call: ToolCall; part: string }) {
                         title={call.failed ? 'Error' : 'Result'}
                         text={call.result}
                         copyTitle={call.failed ? 'Copy error' : 'Copy result'}
-                        empty="No result was recorded for this call."
+                        empty="No result is shown for this call."
                     />
                 </View>
             )}

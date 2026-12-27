@@ -564,7 +564,7 @@ function SingleMessage({
                     ))}
                     {m.tools.map((t, i) =>
                         calls ? (
-                            <ToolCallLine key={calls[i].id} call={calls[i]} part={toolPart(i)} />
+                            <ToolCallLine key={i + ':' + calls[i].id} call={calls[i]} part={toolPart(i)} />
                         ) : (
                             <FoundWords
                                 kind={t.includes(' ') ? 'sub' : 'mono'}

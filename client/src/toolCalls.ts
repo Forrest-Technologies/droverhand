@@ -1,4 +1,5 @@
 import type { Message } from './client.ts'
+import { layOutJson } from './syntax.ts'
 
 /** One tool call a reply made, with what the bot sent and what came back, both as the server wrote them. */
 export type ToolCall = {
@@ -64,12 +65,12 @@ export function shownCalls(message: Message): ToolCall[] | undefined {
     return calls.every((call, index) => call.label === message.tools[index]) ? calls : undefined
 }
 
-/** JSON is laid out with one value per line. Text that holds one string shows the string itself. */
+/** JSON is laid out with one value per line, every value kept as written. Text that holds one string shows the string. */
 export function readable(text: string): { text: string; language: string } {
     try {
         const value: unknown = JSON.parse(text)
         if (typeof value === 'string') return { text: value, language: 'text' }
-        return { text: JSON.stringify(value, null, 2), language: 'json' }
+        return { text: layOutJson(text), language: 'json' }
     } catch {
         return { text, language: 'text' }
     }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { colorLimit, highlight, languageName } from '../src/syntax.ts'
+import { colorLimit, cutAt, fenceLanguage, highlight, languageName, layOutJson } from '../src/syntax.ts'
 
 const kinds = (code, language) => highlight(code, language).filter(token => token.kind !== 'plain')
     .map(token => [token.kind, token.text])
@@ -58,4 +58,43 @@ test('a fence names its language in words a person reads', () => {
     assert.equal(languageName('fortran'), 'fortran')
     assert.equal(languageName(' '), undefined)
     assert.equal(languageName(), undefined)
+})
+
+test('keys are found after their word in YAML, CSS and markup', () => {
+    assert.deepEqual(kinds('name: drover\nhost:\nok: yes', 'yaml'), [['property', 'name'], ['property', 'host'], ['property', 'ok'], ['keyword', 'yes']])
+    assert.deepEqual(kinds('a { margin-top: 4px }', 'css'), [['property', 'margin-top'], ['number', '4px']])
+    assert.deepEqual(kinds('<a href="/x">', 'html'), [['keyword', '<a'], ['property', 'href'], ['string', '"/x"']])
+})
+
+test('long words and unclosed quotes stay fast in every language', () => {
+    const inputs = ['a'.repeat(colorLimit), 'a-'.repeat(colorLimit / 2), '"' + 'a'.repeat(colorLimit), "'a".repeat(colorLimit / 2),
+        '/*' + ' '.repeat(colorLimit), '1.'.repeat(colorLimit / 2), '$a'.repeat(colorLimit / 2),
+        '1'.repeat(colorLimit) + 'x', '${'.repeat(colorLimit / 2), '.' + '1'.repeat(colorLimit) + 'q']
+    for (const language of Object.keys(samples)) for (const code of inputs) {
+        const started = performance.now()
+        assert.equal(highlight(code, language).map(token => token.text).join(''), code)
+        assert.ok(performance.now() - started < 500, language + ' took too long')
+    }
+})
+
+test('JSON is laid out with every key, string and number kept as written', () => {
+    assert.equal(layOutJson('{"id":12345678901234567890,"2":"b","1":"a","p":1.50,"e":1e3,"d":1,"d":2}'),
+        '{\n  "id": 12345678901234567890,\n  "2": "b",\n  "1": "a",\n  "p": 1.50,\n  "e": 1e3,\n  "d": 1,\n  "d": 2\n}')
+    assert.equal(layOutJson('{"a":[],"b":{ },"s":"x, y: {z}\\" ]"}'), '{\n  "a": [],\n  "b": {},\n  "s": "x, y: {z}\\" ]"\n}')
+    assert.equal(layOutJson('[1,[2,3]]'), '[\n  1,\n  [\n    2,\n    3\n  ]\n]')
+    assert.equal(layOutJson('{"a":'), '{"a":')
+    assert.equal(layOutJson('not json'), 'not json')
+})
+
+test('a fence names its language by the first word of its info string', () => {
+    assert.equal(fenceLanguage('ts title="a.ts"'), 'ts')
+    assert.equal(fenceLanguage('  '), undefined)
+    assert.equal(languageName('json file'), 'JSON')
+    assert.deepEqual(kinds('return 1', 'ts title="a.ts"'), [['keyword', 'return'], ['number', '1']])
+})
+
+test('a cut never splits a character in two', () => {
+    assert.equal(cutAt('ab\u{1F600}', 3), 'ab')
+    assert.equal(cutAt('abc', 3), 'abc')
+    assert.equal(cutAt('abcd', 3), 'abc')
 })

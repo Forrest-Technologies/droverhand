@@ -65,9 +65,30 @@ test('calls that no longer match their lines show the plain names', () => {
     assert.equal(shownCalls({ ...reply, toolCalls: undefined }), undefined)
 })
 
+test('a withheld tool row gives no result, and a repeated call id keeps each line', () => {
+    const call = randomUUID()
+    const [reply] = history([
+        message('assistant', [asked(call, 'files.read', {}), asked(call, 'files.read', {})]),
+        message('tool', [answered(call, { text: 'hidden' })], { withheld: true }),
+    ])
+    assert.deepEqual(shownCalls(reply).map(item => [item.id, item.result]), [[call, undefined], [call, undefined]])
+})
+
+test('a call drawn as a chat note keeps no details, and the rest still line up', () => {
+    const [note, read] = [randomUUID(), randomUUID()]
+    const [reply] = projectHistory({ ...thread, isYours: true }, { messages: [
+        message('assistant', [asked(note, 'memory_save', { text: 'Likes tea' }), asked(read, 'files.read', {})]),
+        message('tool', [answered(note, { aboutYou: { action: 'save', text: 'Likes tea' } }), answered(read, { ok: true })]),
+    ] }, person).messages
+    assert.equal(reply.chatNotes.length, 1)
+    assert.deepEqual(reply.tools, ['files.read'])
+    assert.deepEqual(shownCalls(reply).map(item => [item.id, item.result]), [[read, '{"ok":true}']])
+})
+
 test('details read as laid-out JSON, and text that holds one string shows the string', () => {
     assert.deepEqual(readable('{"a":[1,{"b":null}]}'), { text: '{\n  "a": [\n    1,\n    {\n      "b": null\n    }\n  ]\n}', language: 'json' })
     assert.deepEqual(readable('"line one\\nline two"'), { text: 'line one\nline two', language: 'text' })
     assert.deepEqual(readable('not json'), { text: 'not json', language: 'text' })
     assert.deepEqual(readable('42'), { text: '42', language: 'json' })
+    assert.deepEqual(readable('{"id":12345678901234567890}'), { text: '{\n  "id": 12345678901234567890\n}', language: 'json' })
 })
