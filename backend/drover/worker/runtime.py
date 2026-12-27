@@ -607,6 +607,16 @@ class Runtime:
         governor.browser_vision = model_reads_images and row["screen_reader"] is None
         tools, approvals = await governor.prepare()
         offered = {tool.name for tool in tools if not tool.defined_by_server}
+        if "phone_call" in offered and offered.intersection({"phone_status", "phone_transcript"}):
+            read = "phone_status" if "phone_status" in offered else "phone_transcript"
+            guidance = (
+                f"After Bland accepts a call, use {read} once with the returned call_id "
+                "before ending this turn. It waits for the outcome. Report the result to the "
+                "user without waiting for another message. Never redial to check a call. "
+                "If the read is refused or times out, explain that the outcome is unknown."
+            )
+            at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+            messages.insert(at, CanonicalMessage("system", [TextPart(guidance)]))
         if CARD_MODEL_NAME in offered:
             # RunExecutor: a run that can show a card is told how (ConversationCards.RunGuidance).
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))

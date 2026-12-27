@@ -21,7 +21,7 @@ from test_voice import _CountingCellularBridge, _CountingPhoneProvider
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import DEFAULT
 from drover.vault import Vault
-from drover.voice.protocols import PhoneProvider
+from drover.voice.protocols import PhoneCallDetails, PhoneProvider
 from drover.voice.relay import CellularRelayServer
 from drover.voice.tools import (
     PhoneToolContext,
@@ -173,3 +173,100 @@ async def test_only_a_ready_sim_competes_with_a_ready_phone_connection(
     assert bridge.checked == (provider is None)
     assert bland.placed == int(expected == "bland")
     assert bridge.placed == int(expected == "cellular")
+    if expected == "bland":
+        assert "phone_status" in str(result.value["note"])
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["status", "transcript", "revoked", "expired", "busy", "retry", "offline", "mismatch"],
+)
+async def test_one_authorized_read_follows_the_placed_call_without_redial(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    scenario: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = await _running_phone_call(database, False)
+    tool = "phone.transcript" if scenario == "transcript" else "phone.status"
+    await database.execute("UPDATE tools SET name=$1 WHERE name='phone.status'", tool)
+    await database.execute(
+        "UPDATE tool_calls SET tool_name=$1 WHERE id=$2", tool, context.tool_call
+    )
+    vault = Vault([secrets.token_bytes(32)])
+    scope = TenantScope(app_pool.raw_pool, TenantContext(context.space, context.user))
+    async with scope.begin() as work:
+        secret = await vault.store(
+            work, context.space, context.user, "phone_caller_key", secrets.token_hex()
+        )
+        await work.connection.execute(
+            """INSERT INTO phone_connections(id,space_id,kind,key_secret_id,status)
+               VALUES($1,$2,'bland',$3,'ready')""",
+            uuid4(),
+            context.space,
+            secret,
+        )
+        await work.connection.execute(
+            """INSERT INTO phone_calls(id,space_id,audience_user_id,bot_id,thread_id,run_id,
+               principal_user_id,provider_kind,provider_call_id,phone_number,task_summary,status,created_at)
+               VALUES($1,$2,$3,$4,$5,$6,$3,'bland','outbound','+14155550123','Hours','queued',
+                 now()-CASE WHEN $7 THEN interval '1 hour' ELSE interval '0 seconds' END)""",
+            uuid4(),
+            context.space,
+            context.user,
+            context.bot,
+            context.thread,
+            context.run,
+            scenario == "expired",
+        )
+        await work.commit()
+
+    class Provider(_CountingPhoneProvider):
+        reads = 0
+
+        async def get_call(self, key: str, call_id: str) -> PhoneCallDetails:
+            assert call_id == "outbound"
+            self.reads += 1
+            assert self.reads <= 3
+            if scenario == "offline" or (scenario == "retry" and self.reads == 1):
+                raise TimeoutError
+            if scenario == "busy":
+                return PhoneCallDetails(call_id, "no_answer", False, None, None, None, ())
+            if scenario == "mismatch":
+                return PhoneCallDetails("other", "completed", True, None, None, None, ())
+            if self.reads == 1:
+                return PhoneCallDetails(call_id, "in_progress", False, None, None, None, ())
+            return PhoneCallDetails(call_id, "completed", True, 7, "voicemail", "No answer", ())
+
+    async def pause(delay: float) -> None:
+        assert 0 < delay <= 10
+        if scenario == "revoked":
+            await database.execute(
+                "UPDATE tool_calls SET status='completed' WHERE id=$1", context.tool_call
+            )
+
+    monkeypatch.setattr("drover.voice.tools._pause", pause)
+    provider = Provider()
+    handlers = PhoneToolHandlers(app_pool, vault, DEFAULT, {"bland": cast(PhoneProvider, provider)})
+    async with scope.begin() as work:
+        prepared = await handlers.prepare(work, context, tool, {"call_id": "outbound"})
+    if scenario in {"revoked", "offline", "mismatch"}:
+        with pytest.raises(PhoneToolError):
+            await handlers.invoke(prepared)
+        assert provider.reads == (3 if scenario == "offline" else 1)
+    else:
+        result = await handlers.invoke(prepared)
+        expected = {"busy": "no_answer", "expired": "in_progress"}.get(scenario, "completed")
+        assert result.value["status"] == expected
+        assert (
+            await database.fetchval("SELECT status FROM phone_calls WHERE run_id=$1", context.run)
+            == expected
+        )
+        if expected == "completed":
+            assert provider.reads == 2
+            assert result.value["duration_seconds"] == 7
+            assert result.value["answered_by"] == "voicemail"
+            assert result.taints_run
+        else:
+            assert provider.reads == 1
+    assert provider.placed == 0

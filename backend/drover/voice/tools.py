@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from asyncio import get_running_loop
+from asyncio import sleep as _pause
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 from uuid import UUID
 
@@ -25,6 +27,8 @@ from drover.voice.protocols import (
 from drover.voice.providers import VoiceProviderError
 
 PHONE_TOOL_NAMES = ("phone.call", "phone.guide", "phone.status", "phone.transcript")
+_PENDING = {"queued", "in_progress", "unknown"}
+_FOLLOW_UP_SECONDS = 16 * 60  # 15 minute tool cap plus connection and finalization time.
 _KEY_KIND = "phone_caller_key"
 _E164 = re.compile(r"^\+[1-9][0-9]{7,14}$", re.ASCII)
 _EMERGENCY = ("000", "110", "112", "911", "999")
@@ -96,6 +100,7 @@ class PreparedPhoneTool:
     request: PhoneCallRequest | None = None
     guidance: str | None = None
     check_cellular: bool = False
+    follow_seconds: float = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,7 +172,9 @@ class PhoneToolHandlers:
                 guidance=guidance,
             )
         row = await work.connection.fetchrow(
-            "SELECT * FROM phone_calls WHERE provider_call_id=$1", call_id
+            """SELECT *, extract(epoch FROM clock_timestamp()-created_at) AS age_seconds
+                 FROM phone_calls WHERE provider_call_id=$1""",
+            call_id,
         )
         if row is None:
             raise PhoneToolError("This call was not placed in this space.")
@@ -321,6 +328,9 @@ class PhoneToolHandlers:
             secret,
             call["id"],
             call["provider_call_id"],
+            follow_seconds=max(0.0, _FOLLOW_UP_SECONDS - max(0.0, float(call["age_seconds"])))
+            if kind == "bland" and call["run_id"] == context.run and call["status"] in _PENDING
+            else 0,
         )
 
     async def _verify(self, prepared: PreparedPhoneTool) -> None:
@@ -352,6 +362,14 @@ class PhoneToolHandlers:
                 raise RuntimeError("The prepared phone call has no provider credentials.")
             placed = await prepared.provider.place_call(prepared.key, request)
         recorded = await self._record(prepared, placed)
+        note = None
+        if not recorded:
+            note = "The call was placed, but its record could not be saved. Do not redial."
+        elif prepared.provider_kind == "bland":
+            note = (
+                "Call accepted. A phone_status or phone_transcript read with this call_id "
+                "in this run waits for the outcome. Do not redial."
+            )
         return PhoneToolResult(
             {
                 "call_id": placed.call_id,
@@ -363,9 +381,7 @@ class PhoneToolHandlers:
                 "first_sentence": request.first_sentence,
                 "voice": request.voice,
                 "max_duration_minutes": request.max_duration_minutes,
-                "note": None
-                if recorded
-                else "The call was placed, but its record could not be saved.",
+                "note": note,
             }
         )
 
@@ -381,6 +397,47 @@ class PhoneToolHandlers:
             }
         )
 
+    async def _provider_details(self, prepared: PreparedPhoneTool) -> PhoneCallDetails:
+        provider, key, call_id = prepared.provider, prepared.key, prepared.provider_call_id
+        if provider is None or key is None or call_id is None:
+            raise RuntimeError("The prepared phone call read has no provider credentials.")
+        # Only a read authorized in the placing run waits. Later queries are snapshots.
+        deadline = get_running_loop().time() + prepared.follow_seconds
+        delay = 2.0
+        failures = 0
+        latest: PhoneCallDetails | None = None
+        while True:
+            try:
+                details = await provider.get_call(key, call_id)
+            except (VoiceProviderError, OSError) as error:
+                failures += 1
+                if (
+                    failures >= 3
+                    or get_running_loop().time() >= deadline
+                    or isinstance(error, VoiceProviderError)
+                    and error.status in {400, 401, 403}
+                ):
+                    raise PhoneToolError(
+                        "The call was placed, but its result is unavailable. Do not redial."
+                    ) from error
+            else:
+                if details.call_id != call_id:
+                    raise PhoneToolError("The provider returned a different call.")
+                if details.completed and details.status in _PENDING:
+                    details = replace(details, status="completed")
+                if details.status not in _PENDING:
+                    return details
+                latest = details
+                failures = 0
+            remaining = deadline - get_running_loop().time()
+            if remaining <= 0:
+                if latest is None:
+                    raise PhoneToolError("The phone request could not be completed.")
+                return latest
+            await _pause(min(delay, remaining))
+            await self._verify(prepared)
+            delay = min(10.0, delay * 2)
+
     async def _read(self, prepared: PreparedPhoneTool) -> PhoneToolResult:
         if prepared.provider_call_id is None or prepared.stored_call_id is None:
             raise RuntimeError("The prepared phone call read is incomplete.")
@@ -389,17 +446,17 @@ class PhoneToolHandlers:
                 raise PhoneToolError("This phone's cellular call history is no longer available.")
             details = await self._cellular.get_call(prepared.context, prepared.provider_call_id)
         else:
-            if prepared.provider is None or prepared.key is None:
-                raise RuntimeError("The prepared phone call read has no provider credentials.")
-            details = await prepared.provider.get_call(prepared.key, prepared.provider_call_id)
+            details = await self._provider_details(prepared)
         await self._verify(prepared)
         await self._record_status(prepared, details.status)
+        timed_out = prepared.follow_seconds > 0 and details.status in _PENDING
         if prepared.name == "phone.status":
             return PhoneToolResult(
                 {
                     "call_id": details.call_id,
                     "status": details.status,
                     "completed": details.completed,
+                    "follow_up_timed_out": timed_out,
                     "duration_seconds": details.duration_seconds,
                     "answered_by": details.answered_by,
                     "summary": details.summary,
@@ -416,7 +473,10 @@ class PhoneToolHandlers:
                 "call_id": details.call_id,
                 "status": details.status,
                 "completed": details.completed,
+                "duration_seconds": details.duration_seconds,
+                "answered_by": details.answered_by,
                 "summary": details.summary,
+                "follow_up_timed_out": timed_out,
                 "turns": turns,
                 "cut": cut,
                 "note": note,
