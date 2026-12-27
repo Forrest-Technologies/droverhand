@@ -2661,6 +2661,12 @@
       ],
       "operations": [
         "ListProjects",
+        "CommentOnBoardCard",
+        "ConfigureProjectBoard",
+        "CreateBoardCard",
+        "EditBoardCard",
+        "ReadBoardCard",
+        "ReadProjectBoard",
         "CreateProject",
         "GetProject",
         "UpdateProject",
@@ -2671,6 +2677,12 @@
         "projects",
         "project",
         "getProject",
+        "commentOnBoardCard",
+        "configureBoard",
+        "createBoardCard",
+        "editBoardCard",
+        "projectBoard",
+        "readBoardCard",
         "createProject",
         "editProject"
       ],
@@ -2684,6 +2696,7 @@
         "src/Drover.Native/Pages/Projects/ProjectPage.cs"
       ],
       "sources": [
+        "client/src/ProjectBoard.tsx",
         "client/src/ProjectView.tsx"
       ],
       "tests": [
