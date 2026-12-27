@@ -1694,6 +1694,7 @@ export default function Chat({
                     quiet={quiet}
                     measure={measure}
                     timeFormat={prefs.time}
+                    toolCalls={prefs.toolCalls}
                     busy={sending || fileBusy}
                     loading={loading}
                     sending={sending}
@@ -1752,6 +1753,7 @@ export default function Chat({
             quiet,
             measure,
             prefs.time,
+            prefs.toolCalls,
             loading,
             sending,
             fileBusy,

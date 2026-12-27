@@ -31,6 +31,8 @@ import { SpeechButton } from './SpeechBar'
 import { cardLayout, layout, useTheme } from './theme'
 import { dayHeading } from './timestamp'
 import { TimestampLabel } from './TimestampLabel'
+import { ToolCallLine } from './ToolCallLine'
+import { shownCalls } from './toolCalls'
 import type { ChatPreferences } from './typing'
 import { Button, Face, Icon, s, T } from './ui'
 import type { Dreams } from './useDreams'
@@ -115,6 +117,7 @@ export type ChatMessageItemProps = {
     quiet: boolean
     measure?: number
     timeFormat: ChatPreferences['time']
+    toolCalls: ChatPreferences['toolCalls']
     busy: boolean
     loading: boolean
     sending: boolean
@@ -283,6 +286,7 @@ function SingleMessage({
     quiet,
     measure,
     timeFormat,
+    toolCalls,
     loading,
     sending,
     fileBusy,
@@ -325,6 +329,7 @@ function SingleMessage({
     const readingAloud = playingMessageId === m.id
     const contextual = quiet && !m.pending && !m.edited && !readingAloud && (m.versions?.length ?? 0) < 2
     const delegation = { request, bots, thread: thread.id, open: actions.openWork }
+    const calls = toolCalls === 'Verbose' ? shownCalls(m) : undefined
 
     const buttons = (
         <MessageActions
@@ -557,15 +562,19 @@ function SingleMessage({
                             </View>
                         </Button>
                     ))}
-                    {m.tools.map((t, i) => (
-                        <FoundWords
-                            kind={t.includes(' ') ? 'sub' : 'mono'}
-                            key={i}
-                            one
-                            part={toolPart(i)}
-                            text={t}
-                        />
-                    ))}
+                    {m.tools.map((t, i) =>
+                        calls ? (
+                            <ToolCallLine key={calls[i].id} call={calls[i]} part={toolPart(i)} />
+                        ) : (
+                            <FoundWords
+                                kind={t.includes(' ') ? 'sub' : 'mono'}
+                                key={i}
+                                one
+                                part={toolPart(i)}
+                                text={t}
+                            />
+                        ),
+                    )}
                     {m.pages?.map(item => (
                         <Button
                             key={item.id}

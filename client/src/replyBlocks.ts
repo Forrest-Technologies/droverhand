@@ -6,6 +6,17 @@ const plain = { strong: false, emphasis: false, struck: false, machine: false }
 // A knowledge page: its address in this space, or its file counted from the top of its base.
 const pageLink = /^\/knowledge\/|^(?!\/)[^:#]+\.md(#|$)/i
 
+// A JSON block is laid out one value per line, two spaces a level. Anything that does not
+// parse, including a block still streaming in, stays exactly as written.
+function laidOut(code: string, language?: string) {
+    if (language?.trim().toLowerCase() !== 'json' || code.length > 200_000) return code
+    try {
+        return JSON.stringify(JSON.parse(code), null, 2)
+    } catch {
+        return code
+    }
+}
+
 // Only produce native text. Never evaluate HTML or fetch a model-supplied image.
 function inline(tokens: Token[], style = plain): Span[] {
     return (tokens as MarkedToken[]).flatMap((token): Span[] => {
@@ -89,7 +100,7 @@ function parseBlocks(text: string): ReplyBlock[] {
                 case 'code':
                     block.kind = 'pre'
                     block.language = token.lang
-                    block.spans = [{ text: token.text, style: plain }]
+                    block.spans = [{ text: laidOut(token.text, token.lang), style: plain }]
                     break
                 case 'heading':
                     block.kind = 'h' + token.depth

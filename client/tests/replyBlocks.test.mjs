@@ -89,3 +89,12 @@ test('incremental streaming markdown matches full parse across paragraphs, fence
     assert.deepEqual(streamingReplyBlocks(full, cache), replyBlocks(full))
     assert.ok(cache.prefix.length > 0)
 })
+
+test('a JSON block is laid out one value per line, and anything else stays as written', () => {
+    const [json] = replyBlocks('```json\n{"name":"invoice","lines":[1,2]}\n```')
+    assert.equal(content(json), '{\n  "name": "invoice",\n  "lines": [\n    1,\n    2\n  ]\n}')
+    const [broken] = replyBlocks('```json\n{"name":\n```')
+    assert.equal(content(broken), '{"name":')
+    const [script] = replyBlocks('```js\nconst a={b:1}\n```')
+    assert.equal(content(script), 'const a={b:1}')
+})

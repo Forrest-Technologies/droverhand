@@ -160,6 +160,17 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                                     onValueChange={(next) => select('contextRing', next)}
                                 />
                             </View>
+                            <View style={s.group}>
+                                {group('Chat tool call details', 'toolCalls', {
+                                    Simple: 'Simple',
+                                    Verbose: 'Verbose',
+                                })}
+                                <T kind="sub">
+                                    {value.toolCalls === 'Verbose'
+                                        ? 'Open a tool call to read what the bot sent and what came back.'
+                                        : 'Show the name of each tool call.'}
+                                </T>
+                            </View>
                             {group('Long replies', 'scrolling', {
                                 PauseAtStart: 'Pause at the first line',
                                 FollowLatest: 'Follow the latest words',
