@@ -78,6 +78,7 @@ class CardRow(BaseModel):
 
 
 class BoardView(BaseModel):
+    repositoriesAllowed: bool
     members: list[Person]
     cards: list[CardRow]
 
@@ -127,7 +128,7 @@ class Board:
         return row
 
     async def read(self) -> BoardView:
-        await self.lock(write=False)
+        row = await self.lock(write=False)
         db = self.work.connection
         people = await db.fetch("""SELECT m.id,p.display_name AS name FROM memberships m
           JOIN user_profiles p ON p.user_id=m.user_id WHERE m.space_id=sys.current_space() ORDER BY p.display_name,m.id""")
@@ -137,7 +138,9 @@ class Board:
             self.project,
         )
         return BoardView(
-            members=[Person(**dict(p)) for p in people], cards=[CardRow(**dict(c)) for c in cards]
+            repositoriesAllowed=repositories_allowed(self.policy, row["space_settings"]),
+            members=[Person(**dict(p)) for p in people],
+            cards=[CardRow(**dict(c)) for c in cards],
         )
 
     async def detail(self, number: int, before: UUID | None = None) -> CardView:
@@ -359,6 +362,20 @@ def board_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
             if bool(row["board_enabled"]) != body.enabled:
                 if not body.enabled:
                     await board_runs.revoke(board.work, project_id)
+                    await db.execute(
+                        """UPDATE board_events SET confirmed=false WHERE source_id IN
+                        (SELECT id FROM board_sources WHERE project_id=$1)""",
+                        project_id,
+                    )
+                    await db.execute(
+                        "UPDATE board_sources SET finish_merge=false WHERE project_id=$1",
+                        project_id,
+                    )
+                elif row["board_enabled"] is False:
+                    await db.execute(
+                        "UPDATE board_sources SET bound_at=now(),cursor=1 WHERE project_id=$1",
+                        project_id,
+                    )
                 await db.execute(
                     "UPDATE projects SET board_enabled=$2 WHERE id=$1", project_id, body.enabled
                 )
@@ -410,3 +427,11 @@ def board_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
             return await board.comment(number, body)
 
     return router
+
+
+def repositories_allowed(policy: Policy, settings: str) -> bool:
+    return (
+        boards_allowed(policy, settings)
+        and policy.enabled("AllowGitHostEvents")
+        and json.loads(settings).get("allow_git_host_events", True) is True
+    )

@@ -1,0 +1,13 @@
+{
+  "installation": {"id": 81},
+  "repository": {"id": 52},
+  "pull_request": {
+    "number": 31,
+    "head": {"ref": "work/P-1", "sha": "a3bc49075ff486888d390577a19a44157c395a3a"},
+    "state": "open",
+    "title": "P-1",
+    "body": null,
+    "created_at": "2026-10-14T15:01:12Z",
+    "updated_at": "2026-10-14T15:01:14Z"
+  }
+}

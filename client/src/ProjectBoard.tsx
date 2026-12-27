@@ -1,3 +1,4 @@
+import BoardRepositories from './BoardRepositories'
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, View, useWindowDimensions } from 'react-native'
 import { type Bot, type Request, failure } from './client'
@@ -31,11 +32,12 @@ type Detail = Card & {
     comments: { id: string; author: string; body: string; createdAt: string }[]
     more: boolean
 }
-type Board = { cards: Card[]; members: { id: string; name: string }[] }
+type Board = { repositoriesAllowed: boolean; cards: Card[]; members: { id: string; name: string }[] }
 type Props = { request: Request; project: string; bots: Bot[] }
 const heading = (card: Card) => 'P-' + card.number + ' ' + card.title
 
-export default function ProjectBoard({ request, project, bots }: Props) {
+export default function ProjectBoard({ request, project, bots, manage }: Props & { manage: boolean }) {
+    const [repositories, connect] = useState(false)
     const [board, show] = useState<Board>()
     const [error, report] = useState('')
     const [retry, refresh] = useState(0)
@@ -67,6 +69,7 @@ export default function ProjectBoard({ request, project, bots }: Props) {
             <ScrollView contentContainerStyle={s.inset}>
                 <View style={[s.row, { flexWrap: 'wrap' }]}>
                     <Button title="Add card" primary mark="Plus" press={() => open(0)} />
+                    {board.repositoriesAllowed && <Button title="View repositories" press={() => connect(true)} />}
                     {wide && (history || board.cards.some(card => card.stage === 'dropped')) &&
                         <Button title={history ? 'Show board' : 'Show dropped cards'}
                             press={() => choose(history ? 'backlog' : 'dropped')} />}
@@ -94,6 +97,8 @@ export default function ProjectBoard({ request, project, bots }: Props) {
                         })}
                     </View>}
             </ScrollView>
+            {repositories && <BoardRepositories {...{ request, project, manage }}
+                close={() => { connect(false); refresh(n => n + 1) }} />}
             {selected !== undefined && <CardEditor {...{ request, project, bots, board }} number={selected}
                 close={saved => {
                     open(undefined)

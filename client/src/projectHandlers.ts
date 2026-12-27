@@ -39,6 +39,7 @@ export const projectActions = [
     'projects',
     'project',
     'getProject',
+    'boardRepositories', 'connectBoardRepository', 'removeBoardRepository', 'confirmBoardPull',
     'projectBoard',
     'configureBoard',
     'createBoardCard',
@@ -55,6 +56,7 @@ export const projectJsonActions = [
     'projects',
     'project',
     'getProject',
+    'boardRepositories', 'connectBoardRepository', 'removeBoardRepository', 'confirmBoardPull',
     'projectBoard',
     'configureBoard',
     'createBoardCard',
@@ -73,6 +75,14 @@ export async function handleProjects(http: ScopedHttp, action: string, args: Rec
     if (action === 'getProject') {
         const projectId = projectIdOf(args)
         return readProject(await call(http, 'GET', projectsPath(http, `/${encodeURIComponent(projectId)}`)))
+    }
+    if (action === 'boardRepositories' || action.endsWith('BoardRepository') || action === 'confirmBoardPull') {
+        const path = projectsPath(http, '/' + projectIdOf(args) + '/board/repositories')
+        if (action === 'boardRepositories') return call(http, 'GET', path)
+        if (action === 'connectBoardRepository') return call(http, 'POST', path, args.body)
+        const source = path + '/' + encodeURIComponent(String(args.source))
+        if (action === 'removeBoardRepository') return call(http, 'DELETE', source)
+        return call(http, 'POST', source + '/confirm/' + encodeURIComponent(String(args.event)))
     }
     if (action === 'projectBoard' || action === 'configureBoard' || action.endsWith('BoardCard')) {
         const path = projectsPath(http, '/' + projectIdOf(args) + '/board')

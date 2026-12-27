@@ -334,6 +334,13 @@ class Boundary:
 
             await self.app(scope, upload, respond)
             return
+        if (
+            scope["method"] == "POST"
+            and scope["path"].startswith("/api/forge/")
+            and not self._calls.permit(address)
+        ):
+            await Response(status_code=404)(scope, receive, respond)
+            return
         public_call = (
             scope["method"] == "POST"
             and re.fullmatch(r"/api/calls/[^/]+", scope["path"]) is not None

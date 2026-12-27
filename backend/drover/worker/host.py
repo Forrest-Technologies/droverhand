@@ -9,6 +9,7 @@ from contextlib import AsyncExitStack
 
 from drover.files.cleanup import UploadCleanup
 from drover.files.settings import FileSettings
+from drover.git.board import Feeds, adapters
 from drover.meaning.indexer import MeaningIndexer
 from drover.memory.registry import load_memory
 from drover.memory.retry import ForgetRetry
@@ -157,6 +158,11 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
         if provider is not None:
             sweeper = SandboxSweeper(runtime.pool, runtime.pool, runtime.vault, provider)
             tasks.create_task(periodic(sweeper.sweep, 30), name="sandbox-cleanup")
+        if runtime.policy.enabled("AllowGitHostEvents") and runtime.policy.enabled(
+            "AllowProjectBoards"
+        ):
+            feeds = Feeds(runtime.pool, runtime.policy, adapters())
+            tasks.create_task(periodic(feeds.poll, 30), name="board-repositories")
         schedules = ScheduleDispatcher(runtime.pool, runtime.policy)
 
         async def dispatch() -> None:

@@ -876,6 +876,24 @@
       "setting": "100",
       "isEnforced": true,
       "enforcedBy": "Project board access and card creation"
+    },
+    {
+      "rule": "AllowGitHostEvents",
+      "setting": "false",
+      "isEnforced": true,
+      "enforcedBy": "Repository binding and event ingestion"
+    },
+    {
+      "rule": "MaxBoardRepositories",
+      "setting": "5",
+      "isEnforced": true,
+      "enforcedBy": "Repository binding and event ingestion"
+    },
+    {
+      "rule": "MaxBoardEvents",
+      "setting": "2500",
+      "isEnforced": true,
+      "enforcedBy": "Repository binding and event ingestion"
     }
   ]
 }
