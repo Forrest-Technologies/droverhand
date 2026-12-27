@@ -823,18 +823,18 @@ class Threads:
             prior = None
             if request_key is None:
                 active = await db.fetchrow(
-                    """SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs WHERE thread_id=$1
+                    """SELECT id, principal_user_id, cancel_requested_at, last_event_seq,board_review FROM runs WHERE thread_id=$1
                        AND parent_run_id IS NULL AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",
                     thread,
                 )
             else:
                 state = await db.fetchrow(
                     """SELECT active.id, active.principal_user_id, active.cancel_requested_at,
-                              active.last_event_seq, prior.payload_hash AS send_payload_hash,
+                              active.last_event_seq,active.board_review, prior.payload_hash AS send_payload_hash,
                               prior.message_id AS send_message_id, prior.run_id AS send_run_id
                        FROM (SELECT $1::uuid AS thread_id) t
                        LEFT JOIN LATERAL (
-                           SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs
+                           SELECT id, principal_user_id, cancel_requested_at, last_event_seq,board_review FROM runs
                            WHERE thread_id=t.thread_id AND parent_run_id IS NULL
                              AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1
                        ) active ON true
@@ -851,6 +851,10 @@ class Threads:
                 active = state if state["id"] is not None else None
                 if state["send_message_id"] is not None:
                     prior = state
+            if active and active["board_review"]:
+                raise Problem(
+                    409, "Wait for the repository review to stop before sending a message."
+                )
             if prior is not None:
                 replayed = await self._replay_send(work, thread, prior, payload_hash, active)
             if replayed is None:

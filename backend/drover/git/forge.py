@@ -21,6 +21,7 @@ class Change:
 
 @dataclass(frozen=True)
 class Delivery:
+    name: str
     installation: str
     repository: str
     identity: str

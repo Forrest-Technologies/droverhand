@@ -156,3 +156,19 @@ MaxBoardRepositories and MaxBoardEvents default to 25 and 25,000 for self-hostin
 2,500 for hosted deployments. Space settings can narrow them with `max_board_repositories`
 and `max_board_events`, or disable the feature with `allow_git_host_events`. At capacity a new
 batch rolls back, including its cursor. Disconnect an unused repository to release its history.
+
+## Optional review of new pull requests
+
+When connecting a repository, leave review off or choose a project bot with Git read access.
+The server also checks the bot's effective board.read and board.report grants. The binding
+records the admin's membership and the bot. Only a pull request created after that binding
+can start work. The first eligible open event reserves one card and a private run together.
+A new head or closing the request cancels pending work and does not start a second review.
+Project card limits apply. No account token or Git command is available to the run.
+
+This is metadata triage. The bot sees the repository name, number, head and a possible card
+reference. It cannot read a diff, submitted descriptions or member comments through this path.
+Every proposed report needs the consenting admin's approval. The bot cannot start other work,
+publish to the host or inspect personal context. Disconnect to stop future reviews. Disabling the
+board, removing the admin or revoking required Git or board access withdraws the opt-in.
+Reconnecting requires a fresh choice and establishes a new baseline.

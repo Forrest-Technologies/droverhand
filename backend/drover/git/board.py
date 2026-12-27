@@ -16,6 +16,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.git.forge import Change, Forge
 from drover.git.github_forge import GitHubForge
 from drover.git.hosts import GitHostError
+from drover.git.reviews import consenting_member, consider
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.limits import _lower
@@ -24,12 +25,14 @@ from drover.projects import require_admin
 
 
 class Binding(Input):
+    reviewBotId: UUID | None = None
     accountId: UUID
     repository: str = Field(max_length=100, pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")
     finishMerge: bool = Field(default=False, strict=True)
 
 
 class Source(BaseModel):
+    reviewBotId: UUID | None
     id: UUID
     name: str
     finishMerge: bool
@@ -230,6 +233,8 @@ async def record(
                     return False
             else:
                 count += 1
+            if change.kind in {"open", "closed", "merged"}:
+                await consider(work, source, row, policy)
             if number and change.kind != "open":
                 await _react(work, source, row, policy)
 
@@ -268,9 +273,19 @@ class Feeds:
             await work.commit()
             return rows
 
+    async def scope(self, target: asyncpg.Record) -> TenantScope:
+        space = target["space_id"]
+        async with TenantScope(self.pool.raw_pool, TenantContext(space)).begin() as work:
+            user = await work.connection.fetchval(
+                """SELECT m.user_id FROM board_sources b JOIN memberships m
+                ON m.id=b.review_member AND m.role IN ('owner','admin') WHERE b.id=$1""",
+                target["source_id"],
+            )
+        return TenantScope(self.pool.raw_pool, TenantContext(space, user))
+
     async def poll(self) -> None:
         for target in await self.targets():
-            scope = TenantScope(self.pool.raw_pool, TenantContext(target["space_id"]))
+            scope = await self.scope(target)
             async with scope.begin() as work:
                 source = await _load(work, target["source_id"], self.policy)
             if not source or not (adapter := self.hosts.get(source["host"])):
@@ -301,14 +316,18 @@ class Feeds:
         except _INVALID:
             raise Problem(404) from None
         for target in await self.targets(host, event.installation, event.repository):
-            async with TenantScope(
-                self.pool.raw_pool, TenantContext(target["space_id"])
-            ).begin() as work:
+            scope = await self.scope(target)
+            async with scope.begin() as work:
                 source = await _load(work, target["source_id"], self.policy)
-                if source and (source["host"], source["installation"], source["repository"]) == (
-                    host,
-                    event.installation,
-                    event.repository,
+                if (
+                    source
+                    and source["name"].lower() == event.name.lower()
+                    and (source["host"], source["installation"], source["repository"])
+                    == (
+                        host,
+                        event.installation,
+                        event.repository,
+                    )
                 ):
                     if await record(work, source, self.policy, event.changes, event.identity):
                         await work.commit()
@@ -347,7 +366,7 @@ def routes(
         ).begin() as work:
             await lock(work, space_id, identity.user_id, project_id, False)
             sources = await work.connection.fetch(
-                """SELECT id,name,finish_merge AS "finishMerge" FROM board_sources
+                """SELECT id,name,review_bot AS "reviewBotId",finish_merge AS "finishMerge" FROM board_sources
                 WHERE project_id=$1 ORDER BY name,id""",
                 project_id,
             )
@@ -379,6 +398,9 @@ def routes(
         except _INVALID:
             raise Problem(409, "The installation cannot read this repository.") from None
         async with scope.begin() as work:
+            await work.connection.fetchval(
+                "SELECT id FROM spaces WHERE id=sys.current_space() FOR SHARE"
+            )
             settings = await lock(work, space_id, identity.user_id, project_id, True)
             db = work.connection
             if await db.fetchrow(account_sql, body.accountId) != account:
@@ -391,9 +413,19 @@ def routes(
                 json.loads(settings).get("max_board_repositories"),
             ):
                 raise Problem(409, "This space has reached its repository limit.")
+            member = None
+            if body.reviewBotId:
+                member = await consenting_member(
+                    work, project_id, body.accountId, body.reviewBotId, name
+                )
+                if not member:
+                    raise Problem(
+                        409,
+                        "Choose a project bot with Git read access and permission to read and report on cards.",
+                    )
             source = await db.fetchval(
-                """INSERT INTO board_sources(space_id,id,project_id,account_id,host,installation,repository,name,finish_merge)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id""",
+                """INSERT INTO board_sources(space_id,id,project_id,account_id,host,installation,repository,name,finish_merge,review_member,review_bot)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING id""",
                 space_id,
                 uuid7(),
                 project_id,
@@ -403,12 +435,16 @@ def routes(
                 repo,
                 name,
                 body.finishMerge,
+                member,
+                body.reviewBotId,
             )
             if not source:
                 raise Problem(409, "This repository is already connected.")
             await audit(work, project_id, "board.connected", source)
             await work.commit()
-            return Source(id=source, name=name, finishMerge=body.finishMerge)
+            return Source(
+                id=source, name=name, finishMerge=body.finishMerge, reviewBotId=body.reviewBotId
+            )
 
     @router.delete(root + "/{source_id:uuid}", status_code=204)
     async def remove(

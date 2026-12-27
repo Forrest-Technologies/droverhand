@@ -54,10 +54,23 @@ async def call_board(
             if not await board_runs.current(work, run, policy):
                 return denied
             number = run["board_number"]
+            if run["board_review"] and name == "board.read":
+                metadata = await db.fetchrow(
+                    "SELECT title,body FROM board_cards WHERE project_id=$1 AND number=$2",
+                    board.project,
+                    number,
+                )
+                if not metadata:
+                    return denied
+                return ToolOutcome(
+                    {"number": number, "title": metadata["title"], "body": metadata["body"]}
+                )
             card = await board.detail(number)
             if name == "board.read":
                 return ToolOutcome(cast(JsonValue, card.model_dump(mode="json")))
             if not request.approved or call["decided_by_user_id"] != claim.user:
+                return denied
+            if run["board_review"] and name != "board.report":
                 return denied
             if name == "board.plan":
                 plan = Plan.model_validate(request.arguments)

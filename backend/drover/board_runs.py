@@ -40,7 +40,14 @@ async def permitted(work: TenantWork, bot: UUID) -> bool:
 
 
 async def queue(
-    work: TenantWork, project: UUID, number: int, revision: int, bot: UUID, retry: int = 0
+    work: TenantWork,
+    project: UUID,
+    number: int,
+    revision: int,
+    bot: UUID,
+    retry: int = 0,
+    *,
+    review: bool = False,
 ) -> None:
     """Called with a locked, eligible working card. No message is attributed to the principal."""
     db = work.connection
@@ -55,8 +62,8 @@ async def queue(
     )
     await db.execute(
         """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
-        depth,status,tainted,attempt,last_event_seq,requires_call_approval,board_project_id,board_number,board_revision,board_retry)
-        VALUES($1,sys.current_space(),$2,$3,sys.current_user_id(),'message',$1,0,'queued',true,0,1,true,$4,$5,$6,$7)""",
+        depth,status,tainted,attempt,last_event_seq,requires_call_approval,board_project_id,board_number,board_revision,board_retry,board_review)
+        VALUES($1,sys.current_space(),$2,$3,sys.current_user_id(),'message',$1,0,'queued',true,0,1,true,$4,$5,$6,$7,$8)""",
         run,
         thread,
         bot,
@@ -64,6 +71,7 @@ async def queue(
         number,
         revision,
         retry,
+        review,
     )
     await db.execute(
         """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
@@ -167,6 +175,29 @@ async def current(work: TenantWork, run: asyncpg.Record, policy: Policy) -> bool
         run["principal_user_id"],
         run["board_reported"],
     )
+    if run["board_review"]:
+        if (
+            not settings
+            or not policy.enabled("AllowGitHostEvents")
+            or json.loads(settings).get("allow_git_host_events", True) is not True
+        ):
+            return False
+        if not await work.connection.fetchval(
+            """SELECT true FROM board_events e
+            JOIN board_sources b ON b.id=e.source_id
+            JOIN memberships m ON m.id=b.review_member AND m.user_id=sys.current_user_id() AND m.role IN ('owner','admin')
+            JOIN git_accounts a ON a.id=b.account_id AND a.token_secret_id IS NULL AND NOT a.token_is_personal
+                AND a.host=b.host AND a.external_id=b.installation
+            JOIN git_access g ON g.git_account_id=a.id AND g.bot_id=b.review_bot
+            WHERE b.project_id=$1 AND e.review_number=$2 AND b.review_bot=$3 AND e.opened>=b.bound_at
+              AND g.access IN ('read','write') AND (cardinality(g.repositories)=0 OR lower(split_part(b.name,'/',2))=ANY(g.repositories))
+              AND NOT EXISTS (SELECT FROM board_events newer WHERE newer.source_id=b.id AND newer.object_key=e.object_key
+                  AND newer.kind IN ('open','closed','merged') AND newer.id<>e.id AND newer.happened>=e.happened)""",
+            run["board_project_id"],
+            run["board_number"],
+            run["bot_id"],
+        ):
+            return False
     return bool(
         settings and boards_allowed(policy, settings) and await permitted(work, run["bot_id"])
     )
@@ -184,6 +215,10 @@ async def finish(
         and run["board_retry"] < 2
         and not await db.fetchval("SELECT true FROM tool_calls WHERE run_id=$1", run["id"])
         and await hold_consent(work)
+        and await db.fetchval(
+            "SELECT true FROM projects WHERE id=$1 FOR KEY SHARE SKIP LOCKED",
+            run["board_project_id"],
+        )
         and await current(work, run, policy)
     ):
         await queue(
@@ -193,6 +228,7 @@ async def finish(
             run["board_revision"],
             run["bot_id"],
             run["board_retry"] + 1,
+            review=run["board_review"],
         )
         return
     await stopped(work, run)

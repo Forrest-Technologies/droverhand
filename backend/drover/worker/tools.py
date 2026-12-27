@@ -459,6 +459,8 @@ class Governor:
         )
         for row in rows:
             tool = self.catalog[row["name"]]
+            if board and run["board_review"] and tool.name == "board.plan":
+                continue
             if board != (tool.name in board_runs.NAMES):
                 continue
             if tool.name in ALL_SANDBOX_NAMES and (

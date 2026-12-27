@@ -518,6 +518,13 @@
           "repository": {
             "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
             "type": "string"
+          },
+          "reviewBotId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -558,9 +565,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "reviewBotId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
+          "reviewBotId",
           "id",
           "name",
           "finishMerge"
