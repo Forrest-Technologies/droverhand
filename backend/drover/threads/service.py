@@ -91,7 +91,11 @@ ORDER BY t.last_activity_at DESC,t.id DESC
 # One thread's row ($1 set), with its newest finished run.
 _FIELDS = _thread_query(recent=True)
 # A list of threads ($1 null).
-_LIST = _thread_query(recent=False)
+# Removed bots keep their history by thread id, but cannot answer from the inbox.
+_LIST = _thread_query(
+    recent=False,
+    where=" AND EXISTS (SELECT 1 FROM bots b WHERE b.id=t.bot_id AND b.status<>'removed')",
+)
 # A bot's side chats, 30 to a page and one more to tell whether there are older ones.
 _SIDE_CHATS = _thread_query(
     recent=False,
