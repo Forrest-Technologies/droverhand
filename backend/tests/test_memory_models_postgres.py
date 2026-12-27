@@ -26,6 +26,7 @@ from drover.accounts.credentials import Identity, Tickets
 from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool, tenant_scope_is_open
+from drover.memory import model_choice
 from drover.memory import relay as relay_module
 from drover.memory.model_choice import NOTHING_CHOSEN
 from drover.memory.relay import RelaySettings, serve_relay
@@ -37,6 +38,7 @@ from drover.vault import Vault
 _MIGRATION = Path(relay_module.__file__).parents[1] / (
     "schema/python/20261225160000_MemoryModels.sql"
 )
+_THINKING = _MIGRATION.with_name("20261226110000_MemoryThinking.sql")
 _PRIVATE = "a private sentence nobody else may read"
 _CHAT = {"messages": [{"role": "user", "content": _PRIVATE}]}
 
@@ -50,9 +52,12 @@ class Provider:
     size: int = 3
     status: int = 200
     hold: asyncio.Event | None = None
+    refuses: tuple[str | None, ...] = ()
+    """The reasoning levels it answers 400 to. None is a request that names none."""
+
     arrived: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(0))
 
-    async def answer(self, request: web.Request) -> web.Response:
+    async def answer(self, request: web.Request) -> web.StreamResponse:
         assert not tenant_scope_is_open()
         body = await request.json()
         self.calls.append((request.path, request.headers.get("Authorization"), body))
@@ -67,17 +72,19 @@ class Provider:
                 for index, _ in enumerate(body["input"])
             ]
             return web.json_response({"data": data, "usage": {"prompt_tokens": 7}})
-        return web.json_response(
-            {
-                "choices": [
-                    {
-                        "message": {"role": "assistant", "content": '{"facts":["one"]}'},
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {"prompt_tokens": 1000, "completion_tokens": 200},
-            }
-        )
+        # As a provider that writes a long answer only as a stream.
+        if body.get("reasoning_effort") in self.refuses or not body["stream"]:
+            return web.json_response({"error": {"message": "Not supported."}}, status=400)
+        reply = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await reply.prepare(request)
+        for event in (
+            {"choices": [{"delta": {"role": "assistant", "content": '{"facts":'}}]},
+            {"choices": [{"delta": {"content": '["one"]}'}, "finish_reason": "stop"}]},
+            {"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": 200}},
+        ):
+            await reply.write(f"data: {json.dumps(event)}\n\n".encode())
+        await reply.write(b"data: [DONE]\n\n")
+        return reply
 
 
 @asynccontextmanager
@@ -278,6 +285,7 @@ async def test_a_wrong_or_missing_secret_or_another_path_gets_nothing(
     world: World, provider: Provider
 ) -> None:
     await world.choose()
+    provider.calls.clear()
     async with world.relay() as client:
         for given in (
             "",
@@ -312,6 +320,7 @@ async def test_the_public_port_does_not_serve_the_relay_and_its_secret_opens_not
     world: World, provider: Provider
 ) -> None:
     await world.choose()
+    provider.calls.clear()
     async with world.api(world.owner) as client:
         headers = {"Authorization": f"Bearer {world.secret}"}
         for path in ("/v1/chat/completions", "/v1/embeddings", "/chat/completions", "/embeddings"):
@@ -571,6 +580,73 @@ async def test_another_embedding_model_or_size_needs_a_confirmation_in_the_reque
     assert json.loads(actions[1]["data"])["changes"]["dimensions"] == {"before": 3, "after": 5}
 
 
+@pytest.mark.parametrize(
+    ("refuses", "kept"), [((), "none"), (("none",), "low"), (("none", "low"), None)]
+)
+async def test_a_chat_model_is_kept_with_the_least_thinking_it_accepts(
+    world: World, provider: Provider, refuses: tuple[str, ...], kept: str | None
+) -> None:
+    provider.refuses = refuses
+    await world.choose()
+    tests = [body for _, _, body in provider.calls]
+    async with world.relay() as client:
+        assert (await client.post("/chat/completions", json=_CHAT)).status_code == 200
+
+    assert [body.get("reasoning_effort") for body in tests] == [*refuses, kept]
+    # It is tested as it is used: with all the room of a long answer, and in the JSON form.
+    assert {body["max_tokens"] for body in tests} == {model_choice.MAX_OUTPUT_TOKENS}
+    assert all(body["response_format"] == {"type": "json_object"} for body in tests)
+    assert provider.calls[-1][2].get("reasoning_effort") == kept
+    assert ("reasoning_effort" in provider.calls[-1][2]) is (kept is not None)
+    # The answered test and the call are paid for. A refusal is not.
+    purposes = await world.database.fetch("SELECT purpose FROM usage_records")
+    assert [row["purpose"] for row in purposes] == ["memory", "memory"]
+
+
+@pytest.mark.parametrize(("status", "asked"), [(400, 3), (401, 1)])
+async def test_a_chat_model_that_does_not_answer_is_not_saved(
+    world: World, provider: Provider, status: int, asked: int
+) -> None:
+    await world.choose()
+    provider.calls.clear()
+    provider.status = status
+    async with world.api(world.owner) as client:
+        refused = await client.put("/api/memory-models/chat", json=world.choice("wrong-name"))
+        view = (await client.get("/api/memory-models")).json()["chat"]
+    assert refused.status_code == 400
+    assert "did not answer" in refused.json()["title"]
+    assert "echo" not in refused.text
+    assert len(provider.calls) == asked
+    assert view["model"] == "chat-model"
+
+
+async def test_a_chat_model_that_takes_too_long_is_not_saved(
+    world: World, provider: Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider.hold = asyncio.Event()
+    monkeypatch.setattr(model_choice, "_TEST_SECONDS", 0.2)
+    async with world.api(world.owner) as client:
+        refused = await client.put("/api/memory-models/chat", json=world.choice("slow"))
+        view = (await client.get("/api/memory-models")).json()["chat"]
+    provider.hold.set()
+    assert (refused.status_code, view) == (400, None)
+
+
+async def test_a_choice_from_before_the_test_leaves_the_thinking_to_the_provider(
+    world: World, provider: Provider
+) -> None:
+    await world.choose()
+    database = world.database
+    await database.execute("ALTER TABLE memory_models DROP COLUMN reasoning_effort")
+    for _ in range(2):
+        async with database.transaction():
+            await database.execute("SET LOCAL ROLE drover_owner")
+            await database.execute(_THINKING.read_text(encoding="utf-8"))
+    async with world.relay() as client:
+        assert (await client.post("/chat/completions", json=_CHAT)).status_code == 200
+    assert "reasoning_effort" not in provider.calls[-1][2]
+
+
 async def test_a_deployment_without_a_memory_service_has_no_choice_to_make(world: World) -> None:
     await world.choose()
     policy = Policy.resolve(overrides={"AllowMemoryService": "false"})
@@ -665,6 +741,8 @@ async def test_the_cost_appears_once_in_usage_and_in_the_owning_space_only(
     world: World,
 ) -> None:
     await world.choose()
+    # The test call of the choice is a cost of its own.
+    await world.database.execute("DELETE FROM usage_records")
     async with world.relay() as client:
         assert (await client.post("/chat/completions", json=_CHAT)).status_code == 200
     await add_member(world.database, world.space, world.other.user_id, "member")

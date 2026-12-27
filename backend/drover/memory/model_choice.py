@@ -5,7 +5,9 @@ it costs is recorded there. The relay (drover.memory.relay) has no tenant: one s
 the space of the newest choice, and everything else is read under that space's policies.
 """
 
-from dataclasses import dataclass, field
+import asyncio
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Final, Literal
 from uuid import UUID, uuid4
@@ -15,6 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from drover.accounts.routes import Authentication
+from drover.agents.completion import Completion, Role, complete
 from drover.agents.events import UsageRecorded
 from drover.audit import record
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
@@ -25,8 +28,14 @@ from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.models.embeddings import EmbeddingBatch, EmbeddingService
 from drover.policy import Policy
-from drover.providers import ProviderConfig, ProviderError
+from drover.providers import (
+    ProviderClientFactory,
+    ProviderConfig,
+    ProviderError,
+    openai_api_efforts,
+)
 from drover.providers.embeddings import NO_EMBEDDER
+from drover.providers.failures import ProviderFailure, single_attempt
 from drover.vault import Vault
 
 type Use = Literal["chat", "embedding"]
@@ -34,6 +43,16 @@ USES: Final[tuple[Use, ...]] = ("chat", "embedding")
 NOTHING_CHOSEN: Final = "No memory model is chosen. The server owner can choose one in Settings."
 # One short text, to learn how many numbers the model answers with.
 _PROBE = "memory"
+# The most a chat answer may take. The test call asks for as much, so a model that refuses it is
+# found when it is chosen.
+MAX_OUTPUT_TOKENS: Final = 8000
+_TEST_SECONDS: Final = 60.0
+_TEST: Final[tuple[tuple[Role, str], ...]] = (
+    ("user", 'Answer with this JSON object: {"ok": true}'),
+)
+_JSON_ONLY = "Answer with one JSON object and nothing else."
+# Picking out facts needs no thinking, and thinking is paid for and takes room from the answer.
+_LEAST_THINKING: Final = ("none", "low")
 
 
 class ModelUnavailable(Exception):
@@ -50,6 +69,9 @@ class Chosen:
     kind: str
     model: str
     dimensions: int | None
+    effort: str | None
+    """How much the chat model thinks. None leaves it to the provider."""
+
     config: ProviderConfig = field(repr=False)
     price: Selection
 
@@ -116,12 +138,7 @@ async def load_chosen(pool: DatabasePool, vault: Vault | None, policy: Policy, u
             config = await provider_config(work, space, row, vault, choice["model"], policy)
         except (ProviderError, ValueError):
             raise ModelUnavailable("The connection chosen for memory cannot be used.") from None
-        entry = await db.fetchrow(
-            "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2",
-            row["id"],
-            choice["model"],
-        )
-    price = project(entry)["price"] if entry else None
+        price = await _price(work, row["id"], choice["model"])
     return Chosen(
         space,
         user,
@@ -129,9 +146,35 @@ async def load_chosen(pool: DatabasePool, vault: Vault | None, policy: Policy, u
         row["kind"],
         choice["model"],
         choice["dimensions"],
+        choice["reasoning_effort"],
         config,
-        Selection.create(row["id"], choice["model"], price if isinstance(price, dict) else {}),
+        price,
     )
+
+
+async def _price(work: TenantWork, connection: UUID, model: str) -> Selection:
+    entry = await work.connection.fetchrow(
+        "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2", connection, model
+    )
+    price = project(entry)["price"] if entry else None
+    return Selection.create(connection, model, price if isinstance(price, dict) else {})
+
+
+async def ask(
+    chosen: Chosen, messages: Sequence[tuple[Role, str]], max_tokens: int, *, json_object: bool
+) -> Completion:
+    # This provider has no JSON-only reply without a schema, so it is asked for in words.
+    in_words = json_object and chosen.kind == "anthropic"
+    if in_words:
+        messages = [*messages, ("system", _JSON_ONLY)]
+    async with ProviderClientFactory.create(chosen.config) as client:
+        return await complete(
+            client,
+            messages,
+            max_tokens,
+            json_object=json_object and not in_words,
+            effort=chosen.effort,
+        )
 
 
 async def record_usage(
@@ -273,10 +316,11 @@ def memory_model_routes(
             )
             if row is None:
                 raise Problem(404, "This model connection is no longer available.")
-            await _usable(work, space, row, vault, model, policy)
+            config = await _usable(work, space, row, vault, model, policy)
+            price = await _price(work, connection, model)
         previous = (await _newest(pool)).get(use)
         before = await _row(pool, previous[0], user, use) if previous else None
-        dimensions = None
+        dimensions = effort = None
         if use == "embedding":
             if row["kind"] not in embeddings.embedders:
                 raise Problem(400, NO_EMBEDDER)
@@ -285,7 +329,12 @@ def memory_model_routes(
             dimensions = await _measure(embeddings, pool, space, user, connection, model)
             if before and before["dimensions"] != dimensions and not body.confirm:
                 raise Problem(409, _rebuild(before["model"]))
-        await _store(pool, space, user, use, connection, model, dimensions)
+        else:
+            effort = await _least_thinking(
+                pool,
+                Chosen(space, user, connection, row["kind"], model, None, None, config, price),
+            )
+        await _store(pool, space, user, use, connection, model, dimensions, effort)
         if previous and previous[0] != space:
             # The newest choice is the one in use, so this only takes away what no longer counts.
             async with TenantScope(pool.raw_pool, TenantContext(previous[0], user)).begin() as work:
@@ -348,13 +397,13 @@ async def _usable(
     vault: Vault | None,
     model: str,
     policy: Policy,
-) -> None:
+) -> ProviderConfig:
     if uses_sign_in(row):
         raise Problem(
             400, "A plan sign-in belongs to one person. Choose a connection with an API key."
         )
     try:
-        await provider_config(work, space, row, vault, model, policy)
+        return await provider_config(work, space, row, vault, model, policy)
     except (ProviderError, ValueError):
         raise Problem(400, "This connection cannot be used now. Check it first.") from None
 
@@ -376,6 +425,45 @@ async def _measure(
     return batch.dimensions
 
 
+async def _least_thinking(pool: DatabasePool, chosen: Chosen) -> str | None:
+    """The least thinking the model accepts, from a short call for each level it refuses. A model
+    list does not say it, and some models refuse to answer without any thinking."""
+    config = chosen.config
+    # These models are never asked for a level outside their list: the client sends another instead.
+    listed = openai_api_efforts(chosen.model) if config.openai_api else ()
+    levels: list[str | None] = [
+        level
+        for level in _LEAST_THINKING
+        # Anthropic's models think only when they are asked to.
+        if chosen.kind != "anthropic" and (not listed or level in listed)
+    ]
+    # The client of this provider drops a refused level and asks again, which would hide the refusal.
+    token = single_attempt.set(config.openai_api)
+    try:
+        async with asyncio.timeout(_TEST_SECONDS):
+            for level in [*levels, None]:
+                try:
+                    result = await ask(
+                        replace(chosen, effort=level), _TEST, MAX_OUTPUT_TOKENS, json_object=True
+                    )
+                except ProviderFailure as failure:
+                    if level is None or failure.kind != "rejected":
+                        raise
+                    continue
+                answer = result.answer
+                await record_chat(
+                    pool, chosen, answer.input_tokens, answer.output_tokens, answer.cached_tokens
+                )
+                return level
+    except (ProviderError, TimeoutError):
+        pass
+    finally:
+        single_attempt.reset(token)
+    raise Problem(
+        400, "This model did not answer a short test. Check its name, or try again in a moment."
+    )
+
+
 async def _row(pool: DatabasePool, space: UUID, user: UUID, use: Use) -> asyncpg.Record | None:
     async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
         return await work.connection.fetchrow(
@@ -391,6 +479,7 @@ async def _store(
     connection: UUID,
     model: str,
     dimensions: int | None,
+    effort: str | None,
 ) -> None:
     async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
         db = work.connection
@@ -403,11 +492,12 @@ async def _store(
         try:
             await db.execute(
                 """INSERT INTO memory_models(space_id,use,model_connection_id,model,dimensions,
-                       chosen_by_user_id,chosen_at)
-                   VALUES($1,$2,$3,$4,$5,$6,clock_timestamp())
+                       chosen_by_user_id,reasoning_effort,chosen_at)
+                   VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())
                    ON CONFLICT (space_id,use) DO UPDATE SET
                        model_connection_id=EXCLUDED.model_connection_id,model=EXCLUDED.model,
                        dimensions=EXCLUDED.dimensions,
+                       reasoning_effort=EXCLUDED.reasoning_effort,
                        chosen_by_user_id=EXCLUDED.chosen_by_user_id,chosen_at=EXCLUDED.chosen_at""",
                 space,
                 use,
@@ -415,6 +505,7 @@ async def _store(
                 model,
                 dimensions,
                 user,
+                effort,
             )
         except asyncpg.ForeignKeyViolationError as error:
             raise Problem(404, "This model connection is no longer available.") from error

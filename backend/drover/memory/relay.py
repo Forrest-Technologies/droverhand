@@ -23,19 +23,20 @@ import uvicorn
 from starlette.responses import JSONResponse, Response
 from starlette.types import Receive, Scope, Send
 
-from drover.agents.completion import Completion, Role, complete
+from drover.agents.completion import Role
 from drover.config import secret
 from drover.data import DatabasePool
 from drover.memory.model_choice import (
-    Chosen,
+    MAX_OUTPUT_TOKENS,
     ModelUnavailable,
+    ask,
     load_chosen,
     record_chat,
     record_embedding,
 )
 from drover.models.embeddings import EmbeddingOptions, EmbeddingService
 from drover.policy import Policy
-from drover.providers import ProviderClientFactory, ProviderError
+from drover.providers import ProviderError
 from drover.sandboxes.network_guard import SandboxRange, guard_connections
 from drover.startup import SettingError
 from drover.vault import Vault
@@ -46,7 +47,6 @@ SECRET_SETTING: Final = "Drover__Memory__Relay__Secret"  # noqa: S105 (a setting
 _SHORTEST_SECRET = 32
 
 MAX_BODY_BYTES: Final = 1024 * 1024
-MAX_OUTPUT_TOKENS: Final = 8000
 MAX_MESSAGES: Final = 200
 MAX_INPUTS: Final = 100
 BODY_SECONDS: Final = 15.0
@@ -68,7 +68,6 @@ _CHAT_FIELDS = (
     | {"messages", "max_tokens", "max_completion_tokens", "response_format"}
 )
 _EMBEDDING_FIELDS = _IGNORED | {"input", "encoding_format", "dimensions"}
-_JSON_ONLY = "Answer with one JSON object and nothing else."
 
 
 class _Refused(Exception):
@@ -243,7 +242,9 @@ class ModelRelay:
         with self._chats.take():
             chosen = await load_chosen(self.pool, self.vault, self.policy, "chat")
             async with asyncio.timeout(self.call_seconds):
-                result = await _complete(chosen, asked)
+                result = await ask(
+                    chosen, asked.messages, asked.max_tokens, json_object=asked.json_object
+                )
             answer = result.answer
             await record_chat(
                 self.pool, chosen, answer.input_tokens, answer.output_tokens, answer.cached_tokens
@@ -288,21 +289,6 @@ class ModelRelay:
             ],
             "usage": _tokens(batch.input_tokens or 0, 0),
         }
-
-
-async def _complete(chosen: Chosen, asked: ChatRequest) -> Completion:
-    # This provider has no JSON-only reply without a schema, so it is asked for in words.
-    in_words = asked.json_object and chosen.kind == "anthropic"
-    messages: list[tuple[Role, str]] = [*asked.messages]
-    if in_words:
-        messages.append(("system", _JSON_ONLY))
-    async with ProviderClientFactory.create(chosen.config) as client:
-        return await complete(
-            client,
-            messages,
-            asked.max_tokens,
-            json_object=asked.json_object and not in_words,
-        )
 
 
 def _same_vectors(model: str, dimensions: int) -> str:

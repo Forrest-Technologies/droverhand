@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from drover.memory.model_choice import MAX_OUTPUT_TOKENS
 from drover.memory.relay import (
     MAX_INPUTS,
-    MAX_OUTPUT_TOKENS,
     PORT_SETTING,
     SECRET_SETTING,
     RelaySettings,

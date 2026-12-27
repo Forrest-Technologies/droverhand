@@ -158,9 +158,12 @@ A memory service needs a chat model and an embedding model. It gets no provider 
 - **Vector size.** An answer has the size stored with the choice. A request for another size is refused, and so is a provider's answer that has another one, so a memory service never stores vectors it cannot compare.
 - **Limits.** 1 MB for a body, 200 messages, 100 texts, 8,000 output tokens (2,000 when the request names none), 15 seconds to send the body, 120 seconds for the provider, four chat calls and eight embedding calls at a time. One more is answered 429 with a time to try again.
 - **Nothing chosen**, a connection that is gone or turned off, or a chooser who no longer administers the space: 503 with a fixed sentence. A provider's own words never reach the memory service.
+- **Chat answers are streamed** from the provider, because some refuse to write a long one in one piece. The memory service still gets one whole answer.
 - **No transaction is open during a provider's call.** The choice, the connection and the key are read for each call, so a change counts from the next one.
 
 **The choice** is made on **Settings**, **Memory models** (`/api/memory-models`), by the server owner only. It is one chat and one embedding model, from connections in spaces the server owner owns or administers. The client offers those of the open space. A plan sign-in cannot be chosen: it belongs to one person and works only for that person. The page says that text of private conversations from every space on the server goes to the provider of the chosen models.
+
+A chat model is asked one short question when it is chosen, with the output limit and the JSON form of a real call. It is asked with `reasoning_effort` `none`, then `low`, then without one, until it accepts, and what it accepted goes with every later call. Picking out facts needs no thinking, and thinking costs output tokens and takes room from the answer. Anthropic's models think only when asked, so nothing is sent to them. A model that does not answer is not saved. A choice made before this test sends no setting until the model is saved again.
 
 An embedding model is asked for one vector when it is chosen, to learn its size. When the model or the size differs from the last choice, the server answers 409 and wants `confirm`, because the memory service then builds what it recalls again. The last choice is still known after it was turned off or its connection was removed.
 
