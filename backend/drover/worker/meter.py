@@ -101,7 +101,12 @@ class Meter:
                 self.selected.model,
                 run["root_run_id"],
             )
-            if run["cancel_requested_at"]:
+            from drover import board_runs
+
+            if run["cancel_requested_at"] or (
+                run["board_number"] is not None
+                and not await board_runs.current(work, run, self.policy)
+            ):
                 raise Refused(
                     "cancelled_by_user",
                     "The run was cancelled.",

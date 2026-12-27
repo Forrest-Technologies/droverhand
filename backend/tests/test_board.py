@@ -1,8 +1,10 @@
 """Exercise the board through the same authenticated transport as project members."""
 
 import asyncio
+import json
 import secrets
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from uuid import UUID, uuid4
 
 import httpx
@@ -11,9 +13,16 @@ from cryptography.fernet import Fernet
 
 from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
+from drover.agents import ApprovalRequested, ToolCallRequest
+from drover.agents.events import AgentEvent, RunFinished
 from drover.app import create_app
+from drover.board_runs import current
 from drover.data import DatabasePool, TenantContext, TenantScope
-from drover.policy import Policy
+from drover.policy import DEFAULT, Policy
+from drover.providers.failures import from_status
+from drover.worker.execute import Runner
+from drover.worker.ledger import Claim, claim_next
+from drover.worker.tools import Governor
 
 
 @pytest.fixture
@@ -195,7 +204,10 @@ async def test_board_disable_policy_and_explicit_removal(app_pool: DatabasePool)
         assert (await c.delete(url + "?includeBoard=true")).status_code == 204
 
 
-async def test_assignment_uses_active_project_bots(app_pool: DatabasePool) -> None:
+@pytest.fixture
+async def dispatch(
+    app_pool: DatabasePool,
+) -> AsyncIterator[tuple[httpx.AsyncClient, str, Claim, UUID]]:
     owner = await Accounts(app_pool).create_first(
         "owner@boards.test", "Owner", secrets.token_urlsafe(24)
     )
@@ -248,3 +260,219 @@ async def test_assignment_uses_active_project_bots(app_pool: DatabasePool) -> No
         assert (
             await c.put(board + "/cards/1", json=edit(card, botId=str(allowed)))
         ).raise_for_status().json()["botId"] == str(allowed)
+        url = board + "/cards/1"
+        ready = (
+            (await c.put(url, json=edit((await c.get(url)).json(), stage="ready")))
+            .raise_for_status()
+            .json()
+        )
+        start = edit(ready, startBot=True)
+        assert (await c.put(url, json=start)).status_code == 409
+        async with TenantScope(
+            app_pool.raw_pool, TenantContext(space, owner.user_id)
+        ).begin() as work:
+            await work.connection.execute(
+                """INSERT INTO bot_ancestors(space_id,descendant_bot_id,ancestor_bot_id,distance)
+                VALUES($1,$2,$2,0) ON CONFLICT DO NOTHING""",
+                space,
+                allowed,
+            )
+            await work.connection.execute(
+                """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+                SELECT space_id,$1,id,'allow','current' FROM tools WHERE name IN ('time.now','board.read','board.plan','board.report')""",
+                allowed,
+            )
+            await work.commit()
+        assert (await c.put(url, json=start | {"title": "Changed"})).status_code == 409
+        results = await asyncio.gather(c.put(url, json=start), c.put(url, json=start))
+        assert sorted(r.status_code for r in results) == [200, 409], [r.text for r in results]
+        working = (await c.get(url)).json()
+        assert working["stage"] == "working"
+
+        claim = await claim_next(app_pool)
+        assert claim and claim.board_work and claim.audience == owner.user_id
+
+        yield c, board, claim, other
+
+
+Dispatch = tuple[httpx.AsyncClient, str, Claim, UUID]
+
+
+async def test_revoke_dispatch(app_pool: DatabasePool, dispatch: Dispatch) -> None:
+    c, board, claim, _ = dispatch
+    url = board + "/cards/1"
+    allowed = claim.bot
+    working = (await c.get(url)).json()
+    governor = Governor(app_pool, claim)
+    async with claim.begin(app_pool) as work:
+        run = await claim.lock(work)
+        assert run["tainted"] and run["requires_call_approval"] and not run["trigger_message_id"]
+        assert not await work.connection.fetchval(
+            "SELECT true FROM messages WHERE thread_id=$1", claim.thread
+        )
+        assert str(claim.run) not in str(working) and str(claim.thread) not in str(working)
+        assert await work.connection.fetchval(
+            "SELECT true FROM audit_log WHERE action='board.requested' AND actor_id=$1",
+            claim.user,
+        )
+    await governor.prepare()
+    assert set(governor.offered) == {"board_read", "board_report", "board_plan"}
+    assert governor.offered["board_report"].effect == governor.offered["board_plan"].effect == "ask"
+    report = ToolCallRequest(
+        str(claim.run),
+        "update",
+        str(governor.offered["board_report"].id),
+        "board_report",
+        {"action": "done", "text": "Private"},
+        True,
+    )
+    assert (await governor.invoke(report)).is_error
+    read = ToolCallRequest(
+        str(claim.run), "read", str(governor.offered["board_read"].id), "board_read", {}, False
+    )
+    assert not (await governor.invoke(read)).is_error
+    async with claim.begin(app_pool) as work:
+        await work.connection.execute(
+            "DELETE FROM tool_grants WHERE bot_id=$1 AND tool_id=$2",
+            allowed,
+            governor.offered["board_read"].id,
+        )
+        assert not await governor.grants(work)
+        assert (await claim.lock(work))["cancel_requested_at"]
+    (await c.put(url, json=edit(working, stage="ready"))).raise_for_status()
+    async with claim.begin(app_pool) as work:
+        assert (await claim.lock(work))["cancel_requested_at"]
+        assert not await governor.grants(work)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "retry",
+        "cancel",
+        "approve",
+        "disable",
+        "instructions",
+        "reparent",
+        "space",
+        "plan",
+        "invalid_target",
+    ],
+)
+async def test_board_run_lifecycle(
+    app_pool: DatabasePool, dispatch: Dispatch, scenario: str
+) -> None:
+    c, board, claim, other = dispatch
+    url = board + "/cards/1"
+    allowed, space = claim.bot, claim.space
+    planning = scenario in {"plan", "invalid_target"}
+    tool = "board_plan" if planning else "board_report"
+    args = (
+        {"title": "New card", "body": "Plan"}
+        if planning
+        else {"action": "review", "text": "Ready to inspect"}
+    )
+    if scenario == "invalid_target":
+        args["botId"] = str(other)
+
+    async def execute(attempt: Claim) -> AsyncIterator[AgentEvent]:
+        if scenario == "retry":
+            raise from_status(503)
+        yield ApprovalRequested(
+            "consent",
+            "publish",
+            tool,
+            json.dumps(args),
+        )
+        yield RunFinished("waiting")
+
+    runner = Runner(app_pool, execute)
+    if scenario == "retry":
+        await runner.run(claim)
+        for retry in (1, 2):
+            next_run = await claim_next(app_pool)
+            assert next_run
+            async with next_run.begin(app_pool) as work:
+                assert (await next_run.lock(work))["board_retry"] == retry
+            await runner.run(next_run)
+        assert not await claim_next(app_pool)
+        assert (await c.get(url)).json()["blocked"]
+        return
+    await runner.run(claim)
+    async with claim.begin(app_pool) as work:
+        assert (
+            await work.connection.fetchval("SELECT status FROM runs WHERE id=$1", claim.run)
+            == "waiting"
+        )
+        call = await work.connection.fetchrow("SELECT * FROM tool_calls WHERE run_id=$1", claim.run)
+        assert call
+    if scenario in {"instructions", "reparent", "space"}:
+        async with claim.begin(app_pool) as work:
+            db = work.connection
+            if scenario == "reparent":
+                await db.execute("UPDATE bots SET parent_bot_id=$2 WHERE id=$1", allowed, other)
+            elif scenario == "space":
+                await db.execute(
+                    "UPDATE spaces SET settings=settings||jsonb_build_object('allow_project_boards',false) WHERE id=$1",
+                    space,
+                )
+            else:
+                await db.execute("UPDATE bots SET instructions='Changed' WHERE id=$1", allowed)
+                await db.execute("UPDATE bots SET instructions='' WHERE id=$1", allowed)
+            assert await db.fetchval("SELECT cancel_requested_at FROM runs WHERE id=$1", claim.run)
+            await work.commit()
+        assert (
+            await c.post(
+                f"/api/spaces/{space}/tool-calls/{call['id']}/decision",
+                json={"approved": True},
+            )
+        ).status_code == 409
+        return
+    if scenario == "cancel":
+        (await c.post(f"/api/spaces/{space}/runs/{claim.run}/cancel")).raise_for_status()
+        assert (await c.get(url)).json()["blocked"]
+        assert not await claim_next(app_pool)
+        return
+    if scenario == "disable":
+        (await c.put(board, json={"enabled": False})).raise_for_status()
+        (await c.put(board, json={"enabled": True})).raise_for_status()
+        assert (await c.get(url)).json()["blocked"]
+        assert (
+            await c.post(
+                f"/api/spaces/{space}/tool-calls/{call['id']}/decision",
+                json={"approved": True},
+            )
+        ).status_code == 409
+        return
+    (
+        await c.post(
+            f"/api/spaces/{space}/tool-calls/{call['id']}/decision", json={"approved": True}
+        )
+    ).raise_for_status()
+    resumed = await claim_next(app_pool)
+    assert resumed and resumed.run == claim.run
+    gate = Governor(app_pool, resumed)
+    await gate.prepare()
+    approved = ToolCallRequest(
+        str(claim.run),
+        "publish",
+        str(call["tool_id"]),
+        tool,
+        json.loads(call["arguments"]),
+        True,
+    )
+
+    assert (
+        await gate.invoke(replace(approved, arguments={"action": "done", "text": "Changed"}))
+    ).is_error
+    outcome = await gate.invoke(approved)
+    if planning:
+        assert outcome.is_error == (scenario == "invalid_target")
+        assert len((await c.get(board)).json()["cards"]) == (2 if scenario == "plan" else 1)
+        return
+    assert not outcome.is_error, outcome
+    shared = (await c.get(url)).json()
+    assert shared["stage"] == "review" and shared["comments"][0]["body"] == "Ready to inspect"
+    async with resumed.begin(app_pool) as work:
+        assert await current(work, await resumed.lock(work), DEFAULT)
+        assert not await gate.grants(work)

@@ -115,6 +115,10 @@ async def remove_project(
             return False
         if old["board_enabled"] is not None and not include_board:
             raise Problem(409, "Confirm removal of the project board and its history.")
+        if old["board_enabled"]:
+            from drover.board_runs import revoke
+
+            await revoke(work, project)
         # PostgreSQL stages storage cleanup via trg_files_project_delete in this transaction.
         await db.execute("DELETE FROM files WHERE project_id=$1", project)
         await db.execute("SELECT sys.clear_project_threads($1)", project)
@@ -275,6 +279,10 @@ def project_routes(
                 )
             if not new:
                 raise Problem(409)
+            if old and old["board_enabled"]:
+                from drover.board_runs import revoke
+
+                await revoke(work, project)
             await audit(work, space, user, project, old, new)
             await work.commit()
             return view(new, policy)

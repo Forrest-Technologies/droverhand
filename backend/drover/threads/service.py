@@ -501,7 +501,11 @@ class Threads:
             ):
                 raise Problem(404)
             await db.execute(
-                "UPDATE threads SET project_id=$2 WHERE id=$1 AND owner_user_id=$3",
+                """WITH moved AS (
+                    UPDATE threads SET project_id=$2 WHERE id=$1 AND owner_user_id=$3 RETURNING id
+                ) UPDATE runs SET cancel_requested_at=now() WHERE thread_id IN (SELECT id FROM moved)
+                  AND board_number IS NOT NULL AND board_project_id IS DISTINCT FROM $2
+                  AND status IN ('queued','running','waiting')""",
                 thread,
                 project,
                 self.user,

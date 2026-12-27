@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import asyncpg
 from fastapi.encoders import jsonable_encoder
 
+from drover import board_runs
 from drover.agents.context import ContextUse
 from drover.agents.events import (
     AgentEvent,
@@ -525,6 +526,11 @@ class Runner:
                 claim.run,
             )
             cancelled = row["cancel_requested_at"] is not None
+
+            if row["board_number"] is not None and not await board_runs.current(
+                work, row, self.policy
+            ):
+                cancelled = True
             active = await work.connection.fetchval(
                 "SELECT status='active' FROM bots WHERE id=$1", claim.bot
             )
@@ -1055,6 +1061,14 @@ class Runner:
                 if not claim.root:
                     await place_trigger(work, row)
                     await finish_cancelled(self.pool, work, row, swept)
+            if row["board_number"] is not None:
+                await board_runs.finish(
+                    work,
+                    row,
+                    self.policy,
+                    status,
+                    reason or (str(error["code"]) if error else None),
+                )
             await roll_up_usage(work, claim)
             if status != "waiting" and not claim.root:
                 await queue_next(self.pool, work, claim)

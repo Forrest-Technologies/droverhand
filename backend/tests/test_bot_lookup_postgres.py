@@ -846,6 +846,7 @@ def test_a_lookup_may_use_exactly_these_built_in_tools() -> None:
     assert all(reads[name].risk == "Contained" for name in bot_lookup.READS - {"web.search"})
     # A new read tool is not usable in a lookup until someone decides that it may be.
     assert reads.keys() - bot_lookup.READS == {
+        "board.read",
         ASK,
         "conversation.show",
         "conversation.reply_to",
