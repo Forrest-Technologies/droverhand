@@ -625,19 +625,28 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
 async def test_inbox_leaves_out_removed_bots_but_keeps_their_history(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
-    from test_connectors_postgres import _seed
-
-    from drover.threads.service import Threads
+    from drover.bots.service import Access, Bots
 
     seed = await _seed(database)
     threads = Threads(app_pool, seed.space, seed.owner)
     main = await threads.create(seed.bot, main=True)
-    await database.execute("UPDATE bots SET status='paused' WHERE id=$1", seed.bot)
+    bots = Bots(app_pool)
+    access = Access(seed.space, seed.owner)
+    await bots.set_status(access, seed.bot, "paused")
     assert {row["id"] for row in await threads.list_threads()} == {main["id"], seed.thread}
+    assert (await threads.create(seed.bot, main=True))["id"] == main["id"]
 
-    await database.execute("UPDATE bots SET status='removed' WHERE id=$1", seed.bot)
+    assert await bots.remove(access, seed.bot, None)
     assert await threads.list_threads() == []
+    assert await threads.list_threads(bot=seed.bot) == []
+    with pytest.raises(Problem) as removed:
+        await threads.create(seed.bot, main=True)
+    assert removed.value.status == 404
+    with pytest.raises(Problem) as sides:
+        await threads.side_chats(seed.bot, None, None)
+    assert sides.value.status == 404
     assert (await threads.list_threads(seed.thread))[0]["botId"] == seed.bot
+    assert (await threads.list_threads(UUID(str(main["id"]))))[0]["botId"] == seed.bot
 
 
 async def test_attention_tracks_open_approvals_and_preserves_seen_failure(

@@ -427,7 +427,8 @@ class Threads:
             if bot is None:
                 bot = self.space
             elif not await db.fetchval(
-                "SELECT true FROM bots WHERE id=$1 AND NOT is_chat_host", bot
+                "SELECT true FROM bots WHERE id=$1 AND NOT is_chat_host AND status<>'removed'",
+                bot,
             ):
                 raise Problem(404)
             rows = await db.fetch(_SIDE_CHATS, None, bot, None, before, cursor)
@@ -549,7 +550,8 @@ class Threads:
                 state = "active"
             else:
                 state = await db.fetchval(
-                    "SELECT status FROM bots WHERE id=$1 AND NOT is_chat_host", bot
+                    "SELECT status FROM bots WHERE id=$1 AND NOT is_chat_host AND status<>'removed'",
+                    bot,
                 )
             if not state:
                 raise Problem(404)
