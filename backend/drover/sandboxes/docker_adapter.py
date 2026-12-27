@@ -581,16 +581,24 @@ class DockerSandboxProvider:
     @_changes_the_container
     async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
         del idle_seconds
-        found = await self._verified(handle)
+        try:
+            found = await self._verified(handle)
+        except DockerSandboxGoneError:
+            found = await self._restore_stopped(handle)
         running = _running(found)
         self._displays.forget(handle.provider_id)
         if not running:
-            await self._expect(
-                await self._engine.request(
-                    "POST", f"{_API}/containers/{_segment(handle.provider_id)}/start"
-                ),
-                {204, 304},
-            )
+            path = f"{_API}/containers/{_segment(handle.provider_id)}/start"
+            reply = await self._engine.request("POST", path)
+            # A prune can race the inspection. Retry once, only for a missing container.
+            if (
+                reply.status == 404
+                and handle.recovery_spec is not None
+                and await self._inspect(handle.provider_id) is None
+            ):
+                await self._restore_stopped(handle)
+                reply = await self._engine.request("POST", path)
+            await self._expect(reply, {204, 304})
         return Handle(
             handle.provider_id,
             handle.space_id,
@@ -611,11 +619,37 @@ class DockerSandboxProvider:
         await self._expect(await self._engine.request("POST", f"{container}/start"), {204, 304})
         return handle
 
+    async def _restore_stopped(self, handle: Handle) -> dict[str, Any]:
+        """Recover an offline sandbox without ever rolling back its existing home."""
+        spec = handle.recovery_spec
+        if spec is None or spec.network != "off":
+            raise DockerSandboxGoneError("The sandbox container is missing.")
+        if (
+            spec.space_id != handle.space_id
+            or spec.group_id != handle.group_id
+            or _name(spec.idempotency_key) != handle.provider_id
+        ):
+            raise _handle_mismatch()
+        home = await self._home(handle)
+        if home is None:
+            raise DockerSandboxGoneError("The sandbox no longer exists.")
+        labels = _labels(spec, handle.access_token)
+        if any(home["Labels"].get(key) != value for key, value in labels.items()):
+            raise _handle_mismatch()
+        # Initial provisioning may delete its new volume on failure. This one holds user data.
+        reply = await self._engine.request(
+            "POST",
+            f"{_API}/containers/create?name={handle.provider_id}",
+            self._profile(spec, handle.provider_id, labels, None),
+        )
+        await self._expect(reply, {201})
+        return await self._verified(handle)
+
     async def describe(self, handle: Handle) -> SandboxInfo:
         # A container has no end time of its own: the sweeper pauses it when it goes idle.
         found = await self._inspect(handle.provider_id)
         if found is None:
-            return SandboxInfo("gone")
+            return SandboxInfo("stopped" if await self._home(handle) is not None else "gone")
         _check(found, handle)
         return SandboxInfo("running" if _running(found) else "stopped")
 
@@ -644,7 +678,17 @@ class DockerSandboxProvider:
         del allowed_hosts  # The broker reads the current tenant policy on every connection.
         # SetNetworkPolicy: the handle is checked first (a read), then the setting, so a foreign
         # or gone handle is refused as such whatever it asks for.
-        found = await self._verified(handle)
+        try:
+            found = await self._verified(handle)
+        except DockerSandboxGoneError:
+            if (
+                network == "off"
+                and handle.recovery_spec is not None
+                and await self._home(handle) is not None
+            ):
+                # Resume creates the offline container under the sandbox operation lock.
+                return handle
+            raise
         if network not in self.capabilities.networks:
             raise _not_supported("This Docker adapter cannot provide that network setting.")
         current = _network_mode(found)

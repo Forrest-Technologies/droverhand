@@ -980,6 +980,8 @@ async def test_describe_asks_the_engine_and_wakes_nothing() -> None:
     with pytest.raises(DockerAdapterError):
         await provider.describe(replace(handle, access_token="another"))  # noqa: S106
     gate.container = None
+    assert await provider.describe(handle) == SandboxInfo("stopped")
+    gate.volume = None
     assert await provider.describe(handle) == SandboxInfo("gone")
 
 
@@ -1212,3 +1214,113 @@ async def test_run_gives_up_after_forty_polls(monkeypatch: pytest.MonkeyPatch) -
         async for _ in provider.run(handle, Command("printf", ("ok",), 5)):
             pass
     assert gate.inspected == 40
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+async def test_resume_reuses_a_pruned_offline_home_after_a_server_restart(desktop: bool) -> None:
+    gate = FakeEngineGate()
+    settings = DockerSettings()
+    spec = Spec(uuid4(), uuid4(), uuid4(), "off", (), None, desktop, 2, 512, 300)
+    original = await DockerSandboxProvider(gate, settings).create(spec)
+    volume = gate.volume
+    gate.container = None
+    provider = DockerSandboxProvider(gate, settings)
+    handle = replace(original, recovery_spec=spec)
+    before = len(gate.requests)
+    await provider.set_network_policy(handle, "off", ())
+    assert gate.container is None
+    resumed = await provider.resume(handle, 300)
+    assert resumed == replace(original, was_paused=True)
+    assert gate.volume is volume
+    assert await provider.describe(resumed) == SandboxInfo("running")
+    writes = [(path, body) for method, path, body in gate.requests[before:] if method != "GET"]
+    assert len(writes) == 2
+    path, body = writes[0]
+    assert "/containers/create?" in path and body is not None
+    assert body["Image"] == (settings.desktop_image if desktop else settings.image)
+    host = cast(dict[str, Any], body["HostConfig"])
+    assert host["NetworkMode"] == "none"
+    assert host["Mounts"] == [
+        {"Type": "volume", "Source": handle.provider_id, "Target": "/home/user"}
+    ]
+    assert writes[1][0].endswith("/start")
+
+
+async def test_recovery_refuses_an_unverified_home_or_changed_spec_without_writes() -> None:
+    gate = FakeEngineGate()
+    provider = DockerSandboxProvider(gate, DockerSettings())
+    spec = Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+    handle = replace(await provider.create(spec), recovery_spec=spec)
+    gate.container = None
+    before = len(gate.requests)
+    for invalid in (
+        replace(handle, access_token=uuid4().hex),
+        replace(handle, recovery_spec=replace(spec, group_id=uuid4())),
+        replace(handle, recovery_spec=replace(spec, space_id=uuid4())),
+        replace(handle, recovery_spec=replace(spec, idempotency_key=uuid4())),
+        replace(handle, recovery_spec=replace(spec, network="open")),
+    ):
+        with pytest.raises(DockerAdapterError):
+            await provider.resume(invalid, 300)
+    assert gate.volume is not None
+    gate.volume["Labels"]["drover.key"] = str(uuid4())
+    with pytest.raises(DockerAdapterError):
+        await provider.resume(handle, 300)
+    gate.volume = None
+    with pytest.raises(SandboxGoneError):
+        await provider.resume(handle, 300)
+    assert all(method == "GET" for method, _, _ in gate.requests[before:])
+
+
+@pytest.mark.parametrize("failure", ["create", "start"])
+async def test_recovery_failure_keeps_the_existing_home(failure: str) -> None:
+    class RefuseRecovery(FakeEngineGate):
+        async def request(
+            self, method: str, path: str, body: Mapping[str, object] | None = None
+        ) -> EngineReply:
+            if method == "POST" and ("/" + failure) in path:
+                return EngineReply(500, b"refused")
+            return await super().request(method, path, body)
+
+    settings = DockerSettings()
+    spec = Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+    first = FakeEngineGate()
+    handle = await DockerSandboxProvider(first, settings).create(spec)
+    gate = RefuseRecovery()
+    gate.volume = first.volume
+    with pytest.raises(DockerAdapterError):
+        await DockerSandboxProvider(gate, settings).resume(replace(handle, recovery_spec=spec), 300)
+    assert gate.volume is not None and gate.volume is first.volume
+    assert all(method != "DELETE" for method, _, _ in gate.requests)
+
+
+@pytest.mark.parametrize("prunes", [1, 2])
+async def test_resume_retries_a_prune_during_start_only_once(prunes: int) -> None:
+    class PruneOnStart(FakeEngineGate):
+        starts = 0
+
+        async def request(
+            self, method: str, path: str, body: Mapping[str, object] | None = None
+        ) -> EngineReply:
+            if method == "POST" and path.endswith("/start"):
+                self.starts += 1
+                if self.starts <= prunes:
+                    self.container = None
+                    return EngineReply(404, b"{}")
+            return await super().request(method, path, body)
+
+    spec = Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+    first = FakeEngineGate()
+    handle = await DockerSandboxProvider(first, DockerSettings()).create(spec)
+    await DockerSandboxProvider(first, DockerSettings()).pause(handle)
+    gate = PruneOnStart()
+    gate.volume, gate.container = first.volume, first.container
+    provider = DockerSandboxProvider(gate, DockerSettings())
+    recoverable = replace(handle, recovery_spec=spec)
+    if prunes == 1:
+        assert (await provider.resume(recoverable, 300)).was_paused
+    else:
+        with pytest.raises(DockerAdapterError):
+            await provider.resume(recoverable, 300)
+    assert gate.starts == 2
+    assert gate.volume is not None and gate.volume is first.volume
