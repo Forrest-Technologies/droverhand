@@ -7,6 +7,7 @@ from typing import Literal
 
 from agent_framework import ChatOptions, Content, Message, SupportsChatGetResponse
 
+from drover.agents.runtime import InferenceOptions
 from drover.agents.summary import SummaryAnswer, _nonnegative_int
 
 type Role = Literal["system", "user", "assistant"]
@@ -27,15 +28,19 @@ async def complete(
     max_tokens: int,
     *,
     json_object: bool,
+    effort: str | None = None,
 ) -> Completion:
+    options = InferenceOptions(max_tokens=max_tokens, tools=[])
+    if json_object:
+        options["response_format"] = {"type": "json_object"}
+    if effort:
+        options["reasoning_effort"] = effort
+    # Streamed, because some providers refuse to write a long answer in one piece.
     response = await client.get_response(
         [Message(role=role, contents=[Content.from_text(text)]) for role, text in messages],
-        options={
-            "max_tokens": max_tokens,
-            "tools": [],
-            **({"response_format": {"type": "json_object"}} if json_object else {}),
-        },
-    )
+        stream=True,
+        options=options,
+    ).get_final_response()
     # The framework takes the usage out of the messages and keeps the sum here.
     usage: Mapping[str, object] = {**(response.usage_details or {})}
     return Completion(
