@@ -2667,6 +2667,11 @@
         "EditBoardCard",
         "ReadBoardCard",
         "ReadProjectBoard",
+        "ConfirmBoardPull",
+        "ConnectBoardRepository",
+        "DeliverRepositoryEvents",
+        "ReadBoardRepositories",
+        "RemoveBoardRepository",
         "CreateProject",
         "GetProject",
         "UpdateProject",
@@ -2683,6 +2688,10 @@
         "editBoardCard",
         "projectBoard",
         "readBoardCard",
+        "boardRepositories",
+        "confirmBoardPull",
+        "connectBoardRepository",
+        "removeBoardRepository",
         "createProject",
         "editProject"
       ],
@@ -2697,6 +2706,7 @@
       ],
       "sources": [
         "client/src/ProjectBoard.tsx",
+        "client/src/BoardRepositories.tsx",
         "client/src/ProjectView.tsx"
       ],
       "tests": [
