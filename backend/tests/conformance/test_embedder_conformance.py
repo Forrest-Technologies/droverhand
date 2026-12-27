@@ -11,8 +11,9 @@ pytest.register_assert_rewrite("embedder_suite")
 
 from conformance_http import Exchange, RecordedServer, Sent, exchange, load
 from embedder_suite import CHECKS, INPUTS, EmbedderUnderTest, Rig, Scenario
+from standin_tls import recorded_at
 
-from drover.providers import ProviderConfig
+from drover.providers import ProviderConfig, transport
 from drover.providers.embeddings import EMBEDDERS
 from drover.providers.failures import ProviderFailure
 
@@ -61,7 +62,26 @@ async def compatible(scenario: Scenario) -> AsyncIterator[EmbedderUnderTest]:
         yield subject
 
 
-ADAPTERS: dict[str, Rig] = {"openai_compatible": compatible}
+@asynccontextmanager
+async def openai(scenario: Scenario) -> AsyncIterator[EmbedderUnderTest]:
+    """OpenAI's own address, which serves the same answers. The address of the row is not used."""
+    exchanges = _INLINE.get(scenario) or load("openai-compatible", scenario.value)
+    async with recorded_at(("api.openai.com",), exchanges, transport) as server:
+        yield EmbedderUnderTest(
+            EMBEDDERS["openai"],
+            ProviderConfig(
+                "openai",
+                "text-embedding-3-small",
+                "https://elsewhere.example/v1",
+                f"embedding-test-{secrets.token_hex(16)}",
+                True,
+            ),
+            lambda: server.sent,
+            _dimensions,
+        )
+
+
+ADAPTERS: dict[str, Rig] = {"openai": openai, "openai_compatible": compatible}
 
 
 @pytest.mark.parametrize("check", list(CHECKS))
@@ -89,6 +109,30 @@ async def test_the_compatible_wire() -> None:
     }
     assert result.vectors[0] == (0.25, -0.5, 0.125, 1.0)
     assert result.input_tokens == 21
+
+
+async def test_openai_is_called_at_its_own_address_with_the_key() -> None:
+    async with openai(Scenario.EMBEDDINGS) as subject:
+        result = await subject.ask()
+        (sent,) = subject.sent()
+
+    assert (sent.method, sent.path) == ("POST", "/v1/embeddings")
+    assert sent.headers["Host"] == "api.openai.com"
+    assert sent.headers["Authorization"] == f"Bearer {subject.config.api_key}"
+    assert json.loads(sent.body) == {
+        "model": "text-embedding-3-small",
+        "input": list(INPUTS),
+        "encoding_format": "float",
+    }
+    assert result.input_tokens == 21
+
+
+async def test_openai_is_sent_no_text_without_a_key() -> None:
+    async with openai(Scenario.EMBEDDINGS) as subject:
+        keyless = ProviderConfig("openai", "text-embedding-3-small")
+        with pytest.raises(ProviderFailure, match="no API key"):
+            await EmbedderUnderTest(subject.embed, keyless, subject.sent, _dimensions).ask()
+        assert not subject.sent()
 
 
 @pytest.mark.parametrize(

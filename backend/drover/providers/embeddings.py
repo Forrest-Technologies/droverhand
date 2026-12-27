@@ -4,11 +4,11 @@ import json
 import math
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import aiohttp
 
-from drover.providers import ProviderConfig
+from drover.providers import OPENAI_ADDRESS, ProviderConfig
 from drover.providers.failures import (
     Retries,
     compatible_failure,
@@ -99,8 +99,24 @@ async def embed_compatible(
     return _result(answer, len(request.inputs), request.dimensions)
 
 
-EMBEDDERS: Mapping[str, Embed] = {"openai_compatible": embed_compatible}
-NO_EMBEDDER = "This kind of connection cannot make embeddings yet. Use a compatible endpoint."
+async def embed_openai(
+    config: ProviderConfig, request: EmbeddingRequest, retries: Retries
+) -> EmbeddingResult:
+    """OpenAI's own address, which serves the compatible wire. Without a key no text is sent."""
+    if not config.api_key:
+        raise from_refusal("This connection has no API key.")
+    fixed = replace(config, base_url=OPENAI_ADDRESS, allow_private_network=False)
+    return await embed_compatible(fixed, request, retries)
+
+
+EMBEDDERS: Mapping[str, Embed] = {
+    "openai": embed_openai,
+    "openai_compatible": embed_compatible,
+}
+NO_EMBEDDER = (
+    "This kind of connection cannot make embeddings. Use an OpenAI connection or a compatible "
+    "endpoint."
+)
 
 
 def _result(answer: object, inputs: int, requested: int | None) -> EmbeddingResult:

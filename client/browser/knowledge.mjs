@@ -683,7 +683,8 @@ async function settings({ page, narrow, origin, bot, library, given, open, press
     let index = { state: 'no_model', sentence: 'Search by meaning is off: no model connection offers embeddings.', waiting: 0, connectionId: null, model: null }
     let saved = { ...bot, memorySettings: { ...bot.memorySettings, enabled: true, maxSearchResults: null, maxSearchCharacters: null } }
     let status = index.sentence, guide
-    const connection = { id: bot.modelConnectionId, kind: 'openai_compatible', name: 'Sample connection', status: 'ready', hasKey: true }
+    // Both kinds that make embeddings have the tick.
+    const connection = { id: bot.modelConnectionId, kind: narrow ? 'openai' : 'openai_compatible', name: 'Sample connection', status: 'ready', hasKey: true }
     const entry = {
         model: 'sample-embedder', displayName: 'Sample embedder', state: 'available', lastSeenAt: '2026-12-19T12:00:00Z',
         capabilities: {

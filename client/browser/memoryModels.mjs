@@ -12,6 +12,7 @@ const long = 'sample-provider/embedding-model-with-a-long-name-' + 'x'.repeat(60
 
 export async function checkMemoryModels(browser, out) {
     await everySize(browser, choosing, out)
+    await everySize(browser, noEmbedder, out)
     await everySize(browser, someoneElse, out)
     await everySize(browser, spent, out)
 }
@@ -24,7 +25,9 @@ async function choosing(page, size) {
     let down = true
     const host = await memoryHost(page, size, ({ endpoint }) => {
         if (endpoint === '/model-connections') return [[connection,
-            { ...connection, id: randomUUID(), name: 'Sample plan', kind: 'openai_signin', signIn: { status: 'active' } }]]
+            { ...connection, id: randomUUID(), name: 'Sample plan', kind: 'openai_signin', signIn: { status: 'active' } },
+            { ...connection, id: randomUUID(), name: 'Sample OpenAI', kind: 'openai' },
+            { ...connection, id: randomUUID(), name: 'Sample chat only', kind: 'anthropic' }]]
         if (endpoint.startsWith('/model-connections/')) return [[]]
     })
     const { origin, space, errors, button, text, field, act, key, capture } = host
@@ -77,6 +80,7 @@ async function choosing(page, size) {
         await key('Choose chat model')
         await text(privacy).waitFor()
         await button('Model connection, Sample connection').waitFor()
+        await button('Model connection, Sample chat only').waitFor()
         assert.equal(await page.getByText('Sample plan').count(), 0)
         assert.ok(await button('Save model').isDisabled())
         await act('Model connection, Sample connection')
@@ -93,6 +97,10 @@ async function choosing(page, size) {
         state.listening = true
         refuse = [{ title: 'Memory uses sample-old now.' }, 409]
         await act('Choose embedding model')
+        // Only a connection that can make embeddings is offered here.
+        await button('Model connection, Sample OpenAI').waitFor()
+        assert.equal(await page.getByText('Sample chat only').count(), 0)
+        await capture('memory-models-embedding-connections')
         await act('Model connection, Sample connection')
         await type(long)
         await act('Save model')
@@ -116,6 +124,29 @@ async function choosing(page, size) {
         await page.keyboard.press('Escape')
         await button('Close memory models').waitFor({ state: 'detached' })
         await page.waitForURL(origin + '/settings')
+        assert.deepEqual(errors, [])
+    } catch (error) {
+        await host.failed(error)
+    }
+}
+
+// A key for a provider without embeddings serves chat, and the other chooser says what to add.
+async function noEmbedder(page, size) {
+    const host = await memoryHost(page, size, ({ endpoint }) => {
+        if (endpoint === '/model-connections') return [[{ id: randomUUID(), name: 'Sample chat only', status: 'ready', kind: 'anthropic', hasKey: true }]]
+        if (endpoint.startsWith('/model-connections/')) return [[]]
+    })
+    const { origin, space, errors, button, text, act, capture } = host
+    await page.route('**/api/memory-models', route => route.fulfill({ json: { listening: true, chat: null, embedding: null } }))
+    try {
+        await page.goto(origin + '/settings/memory-models')
+        await act('Choose embedding model')
+        await text(`${space.name} has no connection that can make embeddings. Add an OpenAI connection or a compatible endpoint in Connections first.`).waitFor()
+        assert.ok(await button('Save model').isDisabled())
+        await capture('memory-models-no-embedder')
+        await act('Back to memory models')
+        await act('Choose chat model')
+        await button('Model connection, Sample chat only').waitFor()
         assert.deepEqual(errors, [])
     } catch (error) {
         await host.failed(error)

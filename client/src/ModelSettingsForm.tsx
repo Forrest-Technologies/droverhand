@@ -24,6 +24,7 @@ export default function ModelSettingsForm({
     entry,
     busy,
     compatible,
+    embeds,
     save,
     problem,
     reload,
@@ -32,6 +33,7 @@ export default function ModelSettingsForm({
     entry: ModelCatalogEntry
     busy: boolean
     compatible: boolean
+    embeds: boolean
     save: (action: string, args: Record<string, unknown>) => void
     problem: string
     reload: () => void
@@ -210,7 +212,7 @@ export default function ModelSettingsForm({
                             </View>
                         </>
                     )}
-                    {compatible && (
+                    {embeds && (
                         <View>
                             <View style={s.row}>
                                 <View style={s.fill}><T>{abilityLabels.embeddings}</T></View>

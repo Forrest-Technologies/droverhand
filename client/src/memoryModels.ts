@@ -3,6 +3,7 @@
 // did not ask for reaches a screen.
 
 import type { Connection } from './client.ts'
+import { makesEmbeddings } from './modelCatalog.ts'
 
 export class MemoryModelsProblem extends Error {
     constructor(message: string) {
@@ -44,15 +45,17 @@ export const noMemoryAddress =
 export const notServerOwner =
     'Only the server owner can choose memory models, and only on a server that allows memory.'
 
-export const memoryUseWords: Record<MemoryUse, { title: string; job: string; missing: string }> = {
+export const memoryUseWords: Record<MemoryUse, { title: string; job: string; none: string; missing: string }> = {
     chat: {
         title: 'Chat model',
         job: 'Reads conversations and picks out what to remember.',
+        none: 'has no connection with an API key. Add one in Connections first.',
         missing: 'No chat model chosen. Memory can’t learn anything new until you choose one.',
     },
     embedding: {
         title: 'Embedding model',
         job: 'Looks up memories by meaning.',
+        none: 'has no connection that can make embeddings. Add an OpenAI connection or a compatible endpoint in Connections first.',
         missing: 'No embedding model chosen. Memory can’t save or find anything until you choose one.',
     },
 }
@@ -67,8 +70,9 @@ export function memoryModelProblem(use: MemoryUse, chosen: MemoryModel | null): 
 }
 
 /** A plan sign-in belongs to one person, so it is not offered for the whole server. */
-export function memoryConnections(connections: Connection[]): Connection[] {
-    return connections.filter((item) => !item.kind.endsWith('_signin') && item.status !== 'disabled')
+export function memoryConnections(connections: Connection[], use: MemoryUse): Connection[] {
+    return connections.filter((item) => !item.kind.endsWith('_signin') && item.status !== 'disabled'
+        && (use === 'chat' || makesEmbeddings(item.kind)))
 }
 
 export function memoryUseOf(value: unknown): MemoryUse {

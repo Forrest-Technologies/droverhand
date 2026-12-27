@@ -136,7 +136,8 @@ async def test_a_kind_without_an_embedder_is_refused_before_any_request(
 
     assert str(refused.value) == NO_EMBEDDER
     assert NO_EMBEDDER == (
-        "This kind of connection cannot make embeddings yet. Use a compatible endpoint."
+        "This kind of connection cannot make embeddings. Use an OpenAI connection or a "
+        "compatible endpoint."
     )
     assert not embedder.requests
 
