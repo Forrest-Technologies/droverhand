@@ -98,3 +98,20 @@ has one branch. Stack the human board on the decisions, bot work on the human bo
 events on bot work and optional review on repository events. Exercise the same offline conformance
 suite on a second host after the first passes. Merge from the base and retarget each dependent
 change to develop after its prerequisite lands.
+
+## Human board API
+
+Project summaries carry `boardsAllowed` and nullable `boardEnabled`. Null means there is no
+board. The switch lives on the project row so a project read needs no extra database trip.
+A manager uses Details to enable or disable the board. Deleting a project that has ever had
+one requires `includeBoard=true` after confirmation.
+
+Under `/api/spaces/{spaceId}/projects/{projectId}/board`, PUT sets the switch and GET returns
+the member choices and card summaries. POST to `cards` takes a request UUID scoped to this
+creator and project. Read or replace a card at `cards/{number}` with GET or PUT. A replacement
+requires the current revision. POST to `cards/{number}/comments` appends a shared comment.
+GET returns the newest 50 comments. Pass the last comment id as `before` to read older ones.
+
+The project counter counts history too. MaxBoardCardsPerProject defaults to 500 for self-hosting
+and 100 on the hosted preset, where boards are disabled. The space can lower the limit through
+`max_board_cards_per_project` or deny access with `allow_project_boards` in space settings.

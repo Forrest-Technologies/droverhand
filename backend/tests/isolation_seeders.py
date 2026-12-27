@@ -96,6 +96,27 @@ class SeedRow:
         return self.placement.user
 
 
+_card_numbers = itertools.count(3)
+
+
+def board_card(seed: SeedRow) -> Row:
+    # A card has one assignee. Exercise each foreign key with its own assignment.
+    bot = seed.parent("bots")
+    member = seed.parent("memberships")
+    return {
+        "project_id": seed.parent("projects"),
+        "number": next(_card_numbers),
+        "request_id": uuid7(),
+        "creator": seed.user,
+        "title": unique("card"),
+        **(
+            {"bot_id": bot}
+            if seed.parent_space_id("bots") != seed.placement.space_id
+            else {"member_id": member}
+        ),
+    }
+
+
 def unique(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex}"
 
@@ -381,6 +402,38 @@ SEEDERS: Mapping[str, Seeder] = {
             "name": unique("project"),
             "instructions": "",
             "knowledge_base_id": seed.parent("knowledge_bases"),
+        },
+    ),
+    "board_cards": Seeder(
+        S,
+        board_card,
+        extra_rows=lambda seed: [
+            {
+                "project_id": seed.parent("projects"),
+                "number": 2,
+                "request_id": uuid7(),
+                "creator": seed.user,
+                "title": unique("card"),
+                "bot_id": seed.parent("bots"),
+            }
+        ],
+    ),
+    "board_links": Seeder(
+        S,
+        lambda seed: {
+            "project_id": seed.parent("board_cards", "project_id"),
+            "child": seed.parent("board_cards", "number"),
+            "parent": 2,
+        },
+    ),
+    "board_comments": Seeder(
+        S,
+        lambda seed: {
+            "project_id": seed.parent("board_cards", "project_id"),
+            "number": seed.parent("board_cards", "number"),
+            "id": uuid7(),
+            "author": seed.user,
+            "body": unique("comment"),
         },
     ),
     # --- Knowledge ---

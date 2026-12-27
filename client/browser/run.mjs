@@ -23,6 +23,7 @@ import { checkInitiativeRoutines } from './initiativeRoutines.mjs'
 import { checkServiceConnections } from './serviceConnections.mjs'
 import { checkSpaceRules } from './spaceRules.mjs'
 import { checkProjectRemoval } from './projectRemoval.mjs'
+import { checkProjectBoard } from './projectBoard.mjs'
 import { checkFileExperience } from './fileExperience.mjs'
 import { checkConversationCards } from './conversationCards.mjs'
 import { checkLeadIntroduction } from './leadIntroduction.mjs'
@@ -218,6 +219,7 @@ async function main() {
     await checkRoutineDeliveries(owned.browser, built.out)
     await checkServiceConnections(context, origin, checkLayouts)
     await checkProjectRemoval(owned.browser, origin, await context.storageState())
+    await checkProjectBoard(owned.browser, origin, await context.storageState(), process.env.DROVER_PROOF_DIR)
     await checkFileExperience(owned.browser, origin, await context.storageState())
     await checkConversationCards(owned.browser, origin, await context.storageState())
     await checkLeadIntroduction(owned.browser, origin, await context.storageState())

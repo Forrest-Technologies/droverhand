@@ -104,6 +104,8 @@ export type History = {
     messages: Message[]
 }
 export type Project = {
+    boardsAllowed?: boolean
+    boardEnabled?: boolean | null
     id: string
     botIds?: string[]
     name: string
