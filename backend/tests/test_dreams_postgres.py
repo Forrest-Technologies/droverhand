@@ -261,6 +261,36 @@ async def test_a_failed_dream_is_tried_again_the_next_night(
         await dream(world, NOTHING)
 
 
+@pytest.mark.parametrize(
+    ("zone", "due"),
+    [
+        ("America/New_York", "0001-01-01T00:00:00+00:00"),
+        ("Pacific/Auckland", "9999-12-31T23:59:59+00:00"),
+    ],
+)
+async def test_a_due_date_no_calendar_can_show_does_not_stop_a_dream(
+    database: asyncpg.Connection, app_pool: DatabasePool, zone: str, due: str
+) -> None:
+    async with dream_world(database, app_pool) as world:
+        await database.execute(
+            """UPDATE person_plans SET content=jsonb_set(content,'{goals,0,due}',to_jsonb($1::text))""",
+            due,
+        )
+        now = datetime.now(ZoneInfo(zone))
+        await database.execute(
+            "UPDATE person_initiative SET quiet_hours=$1::jsonb",
+            json.dumps(
+                {
+                    "start": f"{now - timedelta(hours=1):%H:%M}",
+                    "end": f"{now + timedelta(hours=1):%H:%M}",
+                    "time_zone": zone,
+                }
+            ),
+        )
+        body = await dream(world, NOTHING)
+        assert '{"entry": "p1", "list": "goals", "text": "Ship the site"}' in sent(body)
+
+
 # --- what it reads and may write ------------------------------------------------------------------
 
 
@@ -357,6 +387,7 @@ async def test_added_entry_without_a_valid_source_ref_is_dropped(
             {"text": "Ask Sam about the budget"},
             {"due": "someday"},
             {"due": "2026-05-04T27:00:00"},
+            {"due": "0001-01-01T00:00:00Z"},
         ]
         bad: list[object] = [loop | change for change in wrong]
         bad += [
