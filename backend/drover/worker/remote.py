@@ -114,6 +114,7 @@ async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin
 def phone_failure(error: Exception) -> str:
     # Only fixed local setup messages may enter a tool result. Never echo provider errors.
     if isinstance(error, PhoneToolError) and str(error) in {
+        "The call was placed, but its result is unavailable. Do not redial.",
         "More than one phone provider can place calls. Name one.",
         "The requested phone provider is not ready in this space.",
         "This space has no ready phone provider that can place calls.",
