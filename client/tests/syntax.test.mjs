@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { colorLimit, cutAt, fenceLanguage, highlight, languageName, layOutJson, layoutDepth } from '../src/syntax.ts'
+import { colorLimit, cutAt, fenceLanguage, highlight, indentJson, languageName, layOutJson, layoutDepth, layoutGrowth } from '../src/syntax.ts'
 
 const kinds = (code, language) => highlight(code, language).filter(token => token.kind !== 'plain')
     .map(token => [token.kind, token.text])
@@ -104,12 +104,23 @@ test('JSON layout handles escapes, empties, scalars and stops at deep nesting', 
     assert.equal(layOutJson('[[],{}, [ ] ]'), '[\n  [],\n  {},\n  []\n]')
     assert.equal(layOutJson(' 42 '), '42')
     assert.equal(layOutJson('{"u":"\\u0041","t":true,"n":null,"x":-1.2E-3}'), '{\n  "u": "\\u0041",\n  "t": true,\n  "n": null,\n  "x": -1.2E-3\n}')
-    const allowed = '['.repeat(layoutDepth) + ']'.repeat(layoutDepth)
-    assert.notEqual(layOutJson(allowed), allowed)
-    for (const depth of [layoutDepth + 1, 10_000]) {
-        const deep = '['.repeat(depth) + '1' + ']'.repeat(depth)
-        const started = performance.now()
-        assert.equal(layOutJson(deep), deep)
-        assert.ok(performance.now() - started < 500)
-    }
+    const nested = depth => '['.repeat(depth) + '"' + 'x'.repeat(4000) + '"' + ']'.repeat(depth)
+    assert.notEqual(layOutJson(nested(layoutDepth)), nested(layoutDepth))
+    assert.equal(layOutJson(nested(layoutDepth + 1)), nested(layoutDepth + 1))
+    const deep = '['.repeat(10_000) + '1' + ']'.repeat(10_000)
+    const started = performance.now()
+    assert.equal(layOutJson(deep), deep)
+    assert.ok(performance.now() - started < 500)
+})
+
+test('JSON layout never grows far past the original, and text that is not JSON never hangs it', () => {
+    const wide = '['.repeat(layoutDepth - 1) + '1,'.repeat(50_000) + '1' + ']'.repeat(layoutDepth - 1)
+    const started = performance.now()
+    assert.equal(layOutJson(wide), wide)
+    assert.ok(performance.now() - started < 500)
+    const normal = JSON.stringify({ rows: Array.from({ length: 200 }, (_, id) => ({ id, name: 'row ' + id })) })
+    const laid = layOutJson(normal)
+    assert.notEqual(laid, normal)
+    assert.ok(laid.length <= normal.length * layoutGrowth + 4096)
+    assert.equal(indentJson('{"a":"open'), '{"a":"open')
 })

@@ -225,8 +225,11 @@ export function fenceLanguage(info?: string) {
     return info?.trim().split(/\s+/)[0] || undefined
 }
 
-/** Deeper JSON than this keeps its own layout, so indenting can never outgrow the text by much. */
+/** Deeper JSON than this keeps its own layout. */
 export const layoutDepth = 64
+
+/** Laid-out JSON longer than this many times the original, plus a little, keeps its own layout instead. */
+export const layoutGrowth = 4
 
 /**
  * JSON laid out one value per line, two spaces a level, with every key, string and number kept exactly
@@ -241,17 +244,29 @@ export function layOutJson(text: string) {
     return indentJson(text)
 }
 
-/** `layOutJson` for text already known to be JSON. */
+/**
+ * `layOutJson` for text already known to be JSON. Anything else, too deep, or growing past
+ * `layoutGrowth` times its length comes back unchanged, never half laid out.
+ */
 export function indentJson(text: string) {
     const out: string[] = []
+    const budget = text.length * layoutGrowth + 4096
+    let size = 0
     let depth = 0
-    const line = () => '\n' + '  '.repeat(depth)
+    const line = () => {
+        const indent = '\n' + '  '.repeat(depth)
+        size += indent.length
+        return indent
+    }
     for (let at = 0; at < text.length; at++) {
+        if (size > budget) return text
         const char = text[at]
         if (char === ' ' || char === '\t' || char === '\n' || char === '\r') continue
         if (char === '"') {
             let end = at + 1
-            while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1
+            while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1
+            if (end >= text.length) return text
+            size += end + 1 - at
             out.push(text.slice(at, end + 1))
             at = end
         } else if (char === '{' || char === '[') {
@@ -272,11 +287,12 @@ export function indentJson(text: string) {
         else {
             let end = at + 1
             while (end < text.length && !' \t\n\r,:{}[]"'.includes(text[end])) end++
+            size += end - at
             out.push(text.slice(at, end))
             at = end - 1
         }
     }
-    return out.join('')
+    return size > budget ? text : out.join('')
 }
 
 /** The name a person reads for a fence's language, or the language as written when it is not known. */
