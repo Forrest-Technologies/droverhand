@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { openMore } from './playwright.mjs'
 
 // A sign-in service that takes only a loopback return: the person pastes the final address back.
-export async function checkPastedToolSignIn(context, origin, checkLayouts) {
+export async function checkPastedToolSignIn(browser, origin, storageState, checkLayouts) {
+    const context = await browser.newContext({ storageState, viewport: { width: 1280, height: 800 }, colorScheme: 'dark' })
     const page = await context.newPage()
     page.setDefaultTimeout(5000)
     const errors = []
@@ -70,6 +71,5 @@ export async function checkPastedToolSignIn(context, origin, checkLayouts) {
     await text('Signed in with your account').waitFor()
     assert.equal(finishes, 2)
     assert.deepEqual(errors, [])
-    await context.unroute('https://signin.example.test/**')
-    await page.close()
+    await context.close()
 }

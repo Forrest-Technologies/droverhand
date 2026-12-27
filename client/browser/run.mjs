@@ -210,7 +210,7 @@ async function main() {
     await checkDecisionModel(context, origin, checkLayouts)
     await checkModelManagement(context, origin, checkLayouts)
     await checkToolServers(context, origin, checkLayouts)
-    await checkPastedToolSignIn(context, origin, checkLayouts)
+    await checkPastedToolSignIn(owned.browser, origin, await context.storageState(), checkLayouts)
     await checkConnectionAccess(context, origin, checkLayouts)
     await checkBotDefaults(owned.browser, origin, await context.storageState())
     await checkCrewManagement(owned.browser, origin, await context.storageState())
