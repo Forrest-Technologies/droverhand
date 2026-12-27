@@ -225,6 +225,9 @@ export function fenceLanguage(info?: string) {
     return info?.trim().split(/\s+/)[0] || undefined
 }
 
+/** Deeper JSON than this keeps its own layout, so indenting can never outgrow the text by much. */
+export const layoutDepth = 64
+
 /**
  * JSON laid out one value per line, two spaces a level, with every key, string and number kept exactly
  * as written: only the space between them changes. Text that is not JSON comes back unchanged.
@@ -235,40 +238,45 @@ export function layOutJson(text: string) {
     } catch {
         return text
     }
-    let out = ''
+    return indentJson(text)
+}
+
+/** `layOutJson` for text already known to be JSON. */
+export function indentJson(text: string) {
+    const out: string[] = []
     let depth = 0
-    let quoted = false
     const line = () => '\n' + '  '.repeat(depth)
     for (let at = 0; at < text.length; at++) {
         const char = text[at]
-        if (quoted) {
-            out += char
-            if (char === '\\') out += text[++at]
-            else if (char === '"') quoted = false
-            continue
-        }
         if (char === ' ' || char === '\t' || char === '\n' || char === '\r') continue
         if (char === '"') {
-            quoted = true
-            out += char
+            let end = at + 1
+            while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1
+            out.push(text.slice(at, end + 1))
+            at = end
         } else if (char === '{' || char === '[') {
             let next = at + 1
             while (/\s/.test(text[next] ?? '')) next++
             if (text[next] === (char === '{' ? '}' : ']')) {
-                out += char + text[next]
+                out.push(char + text[next])
                 at = next
             } else {
-                depth++
-                out += char + line()
+                if (++depth > layoutDepth) return text
+                out.push(char + line())
             }
         } else if (char === '}' || char === ']') {
             depth--
-            out += line() + char
-        } else if (char === ',') out += ',' + line()
-        else if (char === ':') out += ': '
-        else out += char
+            out.push(line() + char)
+        } else if (char === ',') out.push(',' + line())
+        else if (char === ':') out.push(': ')
+        else {
+            let end = at + 1
+            while (end < text.length && !' \t\n\r,:{}[]"'.includes(text[end])) end++
+            out.push(text.slice(at, end))
+            at = end - 1
+        }
     }
-    return out
+    return out.join('')
 }
 
 /** The name a person reads for a fence's language, or the language as written when it is not known. */

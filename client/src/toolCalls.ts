@@ -1,5 +1,5 @@
 import type { Message } from './client.ts'
-import { layOutJson } from './syntax.ts'
+import { indentJson } from './syntax.ts'
 
 /** One tool call a reply made, with what the bot sent and what came back, both as the server wrote them. */
 export type ToolCall = {
@@ -70,7 +70,7 @@ export function readable(text: string): { text: string; language: string } {
     try {
         const value: unknown = JSON.parse(text)
         if (typeof value === 'string') return { text: value, language: 'text' }
-        return { text: layOutJson(text), language: 'json' }
+        return { text: indentJson(text), language: 'json' }
     } catch {
         return { text, language: 'text' }
     }

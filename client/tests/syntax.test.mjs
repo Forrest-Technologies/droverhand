@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { colorLimit, cutAt, fenceLanguage, highlight, languageName, layOutJson } from '../src/syntax.ts'
+import { colorLimit, cutAt, fenceLanguage, highlight, languageName, layOutJson, layoutDepth } from '../src/syntax.ts'
 
 const kinds = (code, language) => highlight(code, language).filter(token => token.kind !== 'plain')
     .map(token => [token.kind, token.text])
@@ -97,4 +97,19 @@ test('a cut never splits a character in two', () => {
     assert.equal(cutAt('ab\u{1F600}', 3), 'ab')
     assert.equal(cutAt('abc', 3), 'abc')
     assert.equal(cutAt('abcd', 3), 'abc')
+})
+
+test('JSON layout handles escapes, empties, scalars and stops at deep nesting', () => {
+    assert.equal(layOutJson('{"a":"x\\\\","b":"q\\"r"}'), '{\n  "a": "x\\\\",\n  "b": "q\\"r"\n}')
+    assert.equal(layOutJson('[[],{}, [ ] ]'), '[\n  [],\n  {},\n  []\n]')
+    assert.equal(layOutJson(' 42 '), '42')
+    assert.equal(layOutJson('{"u":"\\u0041","t":true,"n":null,"x":-1.2E-3}'), '{\n  "u": "\\u0041",\n  "t": true,\n  "n": null,\n  "x": -1.2E-3\n}')
+    const allowed = '['.repeat(layoutDepth) + ']'.repeat(layoutDepth)
+    assert.notEqual(layOutJson(allowed), allowed)
+    for (const depth of [layoutDepth + 1, 10_000]) {
+        const deep = '['.repeat(depth) + '1' + ']'.repeat(depth)
+        const started = performance.now()
+        assert.equal(layOutJson(deep), deep)
+        assert.ok(performance.now() - started < 500)
+    }
 })

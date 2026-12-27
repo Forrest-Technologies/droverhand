@@ -102,4 +102,8 @@ test('a JSON block is laid out one value per line, and anything else stays as wr
     assert.equal(big.language, 'json title="ids"')
     const [streaming] = replyBlocks('```json\n{"a":1}\n')
     assert.equal(content(streaming), '{"a":1}')
+    const laid = '{\n  "a": 1\n}'
+    for (const fenced of ['~~~json\n{"a":1}\n~~~', '```json\n{"a":1}\n`````', '```json\n{"a":1}\n   ```', '```json\n{"a":1}\n```  ',
+        '```json\r\n{"a":1}\r\n```'])
+        assert.equal(content(replyBlocks(fenced)[0]), laid, JSON.stringify(fenced))
 })
