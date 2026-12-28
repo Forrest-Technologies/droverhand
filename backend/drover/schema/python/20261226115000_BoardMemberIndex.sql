@@ -1,5 +1,6 @@
 DO $repair$
 BEGIN
+    SET LOCAL lock_timeout = '750ms';
     IF EXISTS (SELECT FROM pg_index WHERE indexrelid=to_regclass('public.memberships_in_space') AND NOT indisvalid) THEN
         DROP INDEX public.memberships_in_space;
     END IF;

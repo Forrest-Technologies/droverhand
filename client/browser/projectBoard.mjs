@@ -117,5 +117,11 @@ async function exercise(page, origin, width, scheme, shots) {
     await act('Save card')
     await button('P-1 ' + title).waitFor()
     assert.equal(cards[0].stage, 'ready')
+    const previous = reads
+    project.showProjectBoards = false
+    await act('Refresh project')
+    await button('Board').waitFor({ state: 'hidden' })
+    await page.getByText('Shared instructions', { exact: true }).waitFor()
+    assert.equal(reads, previous)
     assert.deepEqual(errors, [])
 }
