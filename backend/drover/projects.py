@@ -154,11 +154,7 @@ async def remove_project(
 def project_routes(
     auth: Authentication, pool: DatabasePool, settings: FileSettings, policy: Policy
 ) -> APIRouter:
-    fields = "*"
-    if policy.enabled("AllowProjectBoards"):
-        fields = """*, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
-                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
-                          AND user_id=sys.current_user_id()) AS show_boards"""
+    offered = policy.enabled("AllowProjectBoards")
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID) -> UUID:
@@ -194,7 +190,11 @@ def project_routes(
             return [
                 view(r, policy)
                 for r in await work.connection.fetch(
-                    "SELECT " + fields + " FROM projects ORDER BY updated_at DESC,id DESC"
+                    """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects ORDER BY updated_at DESC,id DESC"""
+                    if offered
+                    else "SELECT * FROM projects ORDER BY updated_at DESC,id DESC"
                 )
             ]
 
@@ -203,7 +203,11 @@ def project_routes(
         user = await access(request, space_id)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT " + fields + " FROM projects WHERE id=$1",
+                """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects WHERE id=$1"""
+                if offered
+                else "SELECT * FROM projects WHERE id=$1",
                 project_id,
             )
             if not row:
@@ -226,7 +230,11 @@ def project_routes(
             db = work.connection
             old = (
                 await db.fetchrow(
-                    "SELECT " + fields + " FROM projects WHERE id=$1 FOR UPDATE",
+                    """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects WHERE id=$1 FOR UPDATE"""
+                    if offered
+                    else "SELECT * FROM projects WHERE id=$1 FOR UPDATE",
                     project,
                 )
                 if project
@@ -290,8 +298,9 @@ def project_routes(
                 project = uuid7()
                 new = await db.fetchrow(
                     """INSERT INTO projects(id,space_id,name,description,instructions,bot_ids,
-                  knowledge_base_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING """
-                    + fields,
+                  knowledge_base_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *, CASE WHEN $8 THEN (SELECT settings FROM spaces WHERE id=sys.current_space()) END AS space_settings, CASE WHEN $8 THEN
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) END AS show_boards""",
                     project,
                     space,
                     name,
@@ -299,18 +308,21 @@ def project_routes(
                     instructions,
                     bots,
                     base,
+                    offered,
                 )
             else:
                 new = await db.fetchrow(
                     """UPDATE projects SET name=$2,description=$3,instructions=$4,bot_ids=$5,
-                    knowledge_base_id=$6,updated_at=now() WHERE id=$1 RETURNING """
-                    + fields,
+                    knowledge_base_id=$6,updated_at=now() WHERE id=$1 RETURNING *, CASE WHEN $7 THEN (SELECT settings FROM spaces WHERE id=sys.current_space()) END AS space_settings, CASE WHEN $7 THEN
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) END AS show_boards""",
                     project,
                     name,
                     description,
                     instructions,
                     bots,
                     base,
+                    offered,
                 )
             if not new:
                 raise Problem(409)
