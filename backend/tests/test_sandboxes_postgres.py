@@ -827,9 +827,11 @@ async def test_power_change_invalidates_operator_input(
 
     class DelayedRuntime(SandboxRuntime):
         async def _acquire(
-            self, bot_id: UUID, *, create: bool
+            self, bot_id: UUID, *, create: bool, wake: bool = False, end_action: str | None = None
         ) -> tuple[asyncpg.Record | None, Handle | None]:
-            acquired = await super()._acquire(bot_id, create=create)
+            acquired = await super()._acquire(
+                bot_id, create=create, wake=wake, end_action=end_action
+            )
             if not create:
                 checked.set()
                 await release.wait()
@@ -901,3 +903,51 @@ async def test_a_resume_records_when_the_sandbox_pauses_again(
         "SELECT extract(epoch FROM expires_at-now()) FROM sandboxes WHERE owner_bot_id=$1", bot
     )
     assert left is not None and float(left) > 3500
+
+
+@pytest.mark.parametrize("action", ["run", "resume", "screen", "turn_off"])
+async def test_changed_provider_reserves_fresh_sandbox_only_on_use(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, action: str
+) -> None:
+    from drover.sandboxes.runtime import SandboxRefusal
+
+    owner, _, space, bot = await _seed(database, app_pool)
+    provider = SyntheticProvider()
+    vault = Vault([os.urandom(32)])
+    runtime = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    await runtime.run(bot, "true")
+    original = provider.created[0].idempotency_key
+    await database.execute(
+        """UPDATE sandboxes SET provider='previous',state='paused',applied_network=NULL
+           WHERE id=$1""",
+        original,
+    )
+    with pytest.raises(SandboxRefusal):
+        await runtime.screen(bot, wake=False)
+    assert len(provider.created) == 1
+    if action == "turn_off":
+        await runtime.turn_off(bot)
+        assert len(provider.created) == 1
+        assert not provider.destroyed
+        assert (
+            await database.fetchval("SELECT state FROM sandboxes WHERE id=$1", original)
+            == "retiring"
+        )
+        return
+    if action == "run":
+        await runtime.run(bot, "true")
+    elif action == "resume":
+        await runtime.resume(bot)
+    else:
+        await runtime.screen(bot, wake=True)
+    assert len(provider.created) == 2
+    assert not provider.destroyed
+    assert not provider.network_policies
+    assert all(h.provider_id != "provider-" + original.hex for h in provider.resumed_handles)
+    assert await database.fetchval(
+        """SELECT state='retiring' AND retire_after>now() AND access_secret_id IS NOT NULL
+           FROM sandboxes WHERE id=$1""",
+        original,
+    )
+    await runtime.run(bot, "true")
+    assert len(provider.created) == 2
