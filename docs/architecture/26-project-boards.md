@@ -7,7 +7,7 @@ This is the design for optional shared work in Projects. The [tracker](../capabi
 ## Plan work together
 
 A space owner or admin enables a board on a project within the deployment and space limits.
-AllowProjectBoards and AllowGitHostEvents default on for self-hosting and off for hosted deployments.
+Both AllowProjectBoards and AllowGitHostEvents start off. Hosted deployments keep them off.
 Each project starts without a board. Disabling one freezes its data and prevents reads, writes and
 new attempts. Re-enabling requires fresh automation consent. Project deletion must explicitly include
 the board even when disabled. Conversations survive. Shared cards never expose private thread or run
@@ -103,23 +103,34 @@ change to develop after its prerequisite lands.
 
 The first change in the stack is a compatibility release. Build and retain it separately
 before applying the rest of the stack. A server from before that release refuses newer
-migration history. Do not apply the schema to a database it still serves.
+migration history. Do not apply the schema to a database it still serves. Start with a server
+already current on the base branch. Check for unrelated pending migrations separately.
+Keep the compatibility release's own Compose file and process settings with its images.
 
 1. Verify a restorable backup and rehearse against a populated copy. Roll the compatibility
    release to all API and worker replicas with `DROVER_BOARD_UPGRADE=1` in their process
-   environment. Keep the existing schema. Drain old replicas and verify readiness and chat
+   environment. For Compose, set this in the compatibility release's `.env` and recreate
+   both services. Verify the setting inside both processes. Keep the existing schema. Drain old replicas and verify readiness and chat
    traffic. The temporary setting accepts only the listed board additions and disables
    prepared statement caching across row shape changes. Check capacity with this setting.
 2. Apply the full stack's migrations once using a dedicated migration owner while the
    compatibility release serves traffic. Monitor lock waits, disk space, ordinary writes
    and readiness. Stop on contention or an unexpected migration. Retry a failed concurrent
    index build before proceeding.
-3. Roll out the full build without the temporary setting. Verify readiness, existing projects,
+3. Roll out the full build without the temporary setting. Keep both board policies off
+   until every compatibility process has drained. Verify readiness, existing projects,
    chat, bot runs and Git access before permitting any board use. Never mix old workers with
    active board runs. Keep the previous compatibility release available until activation.
-4. Before activation, roll back the application to the compatibility release with the setting
-   and leave the additive schema in place. After activation, disable automation, drain board
+4. If rollback is necessary before activation, restore the compatibility release with its own
+   Compose file, `DROVER_BOARD_UPGRADE=1` and neither new policy variable. Its parser rejects
+   unknown rule names even if set to false. Leave the additive schema in place. After activation, disable automation, drain board
    work and use a board-aware build for recovery. Never remove columns or migration records.
+
+For an existing preview with board migrations, skip the compatibility build. It cannot protect
+board history or distinguish board runs. Stop new dispatch and webhook traffic, drain all work,
+and use a maintenance window to upgrade directly to a board-aware build after checking for
+other pending changes. Keep both policies off while checking data and readiness. Review existing
+repository bindings and prior automation consent before reactivation.
 
 A single process restart cannot provide continuous availability. Use overlapping healthy
 replicas with draining, or schedule a maintenance window for a single-instance installation.
