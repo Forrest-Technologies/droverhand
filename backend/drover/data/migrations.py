@@ -2,10 +2,33 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from enum import StrEnum
 
 import asyncpg
+
+# The pre-deployment build can serve through this specific additive rollout.
+# Never accept arbitrary future schema versions, or waive a migration this build requires.
+BOARD_ADDITIONS = frozenset(
+    {
+        "20261226120000_ProjectBoards",
+        "20261226130000_BoardWork",
+        "20261226131000_BoardRunIndexes",
+        "20261226140000_BoardRepositories",
+        "20261226150000_BoardReviews",
+        "20261226160000_ManagedBoardInstallations",
+    }
+)
+
+
+def board_upgrade() -> bool:
+    return os.getenv("DROVER_BOARD_UPGRADE") == "1"
+
+
+def compatible_history(applied: frozenset[str], known: tuple[str, ...]) -> bool:
+    extra = applied.difference(known)
+    return not extra or (board_upgrade() and extra <= BOARD_ADDITIONS)
 
 
 class MigrationVerdict(StrEnum):
@@ -33,9 +56,9 @@ class MigrationState:
             return MigrationVerdict.AHEAD
         if self.applied != self.newest:
             return MigrationVerdict.BEHIND
-        if not self.python_applied <= set(self.python_known):
+        if not compatible_history(self.python_applied, self.python_known):
             return MigrationVerdict.AHEAD
-        if self.python_applied != set(self.python_known):
+        if not self.python_applied.issuperset(self.python_known):
             return MigrationVerdict.BEHIND
         return MigrationVerdict.UP_TO_DATE
 
