@@ -132,5 +132,11 @@ async function exercise(page, origin, width, scheme, shots) {
     await act('Start bot')
     await button('Start bot').waitFor({ state: 'detached' })
     assert.equal(cards[0].stage, 'working')
+    const previous = reads
+    project.showProjectBoards = false
+    await act('Refresh project')
+    await button('Board').waitFor({ state: 'hidden' })
+    await page.getByText('Shared instructions', { exact: true }).waitFor()
+    assert.equal(reads, previous)
     assert.deepEqual(errors, [])
 }
