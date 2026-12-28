@@ -55,6 +55,7 @@ class SyntheticProvider:
         self.down: set[str] = set()
         self.destroyed: list[str] = []
         self.paused: set[str] = set()
+        self.resumed_specs: list[Spec | None] = []
         self.described: list[str] = []
         self.token = "synthetic-access-token"  # noqa: S105 - inert test credential
         self.secret_submissions: list[tuple[int, int, bool]] = []
@@ -85,6 +86,7 @@ class SyntheticProvider:
 
     async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
         assert idle_seconds > 0
+        self.resumed_specs.append(handle.recovery_spec)
         self.paused.discard(handle.provider_id)
         return handle
 
@@ -475,6 +477,9 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert (await member_client.post(path + "/resume")).status_code == 403
         resumed = await owner_client.post(path + "/resume")
         assert resumed.status_code == 200 and resumed.json()["state"] == "running"
+        recovery = provider.resumed_specs[-1]
+        assert recovery is not None and recovery.idempotency_key == sandbox_id
+        assert recovery.network == "allowlist" and recovery.allowed_hosts == ("example.test",)
         assert (await owner_client.post(path + "/pause")).status_code == 200
         screen = await owner_client.post(path + "/screen")
         assert screen.status_code == 200 and screen.headers["content-type"] == "image/png"
