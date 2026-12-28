@@ -239,7 +239,7 @@ async def test_who_is_asking_is_settled_before_what_they_sent(
                         )
                         if response.status_code != expected:
                             wrong.append((who, name, body, response.status_code, expected))
-    assert (checked, admins) == (133, 79)
+    assert (checked, admins) == (134, 79)
     assert not wrong, wrong
     # Nothing a refused or invalid request tried was kept.
     assert await database.fetchval("SELECT count(*) FROM audit_log") == before

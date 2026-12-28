@@ -20,9 +20,26 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.git.board import Feeds
 from drover.git.forge import Page
 from drover.git.github_forge import GitHubForge
-from drover.policy import DEFAULT
+from drover.policy import Policy
 from drover.worker.ledger import claim_next
 from drover.worker.tools import Governor
+
+EVENTS = Policy.resolve(overrides={"AllowProjectBoards": "true", "AllowGitHostEvents": "true"})
+
+
+async def test_disabled_feeds_do_not_initialize_adapters(
+    app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected() -> None:
+        pytest.fail("Disabled feeds must not load provider settings")
+
+    monkeypatch.setattr("drover.git.board.adapters", unexpected)
+    for policy in (Policy.resolve(), Policy.resolve(overrides={"AllowProjectBoards": "true"})):
+        app = create_app(app_pool, Tickets([Fernet.generate_key()]), policy=policy)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+        ) as client:
+            assert (await client.post("/api/forge/github")).status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -41,7 +58,7 @@ async def test_bound_reactions(
     monkeypatch.setattr(host, "resolve", AsyncMock(return_value="52"))
     monkeypatch.setattr("drover.git.board.adapters", lambda: {"github": host})
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets, policy=EVENTS)),
         base_url="https://localhost",
         headers={"authorization": "Bearer " + tickets.issue("access", owner)},
     ) as c:
@@ -59,6 +76,7 @@ async def test_bound_reactions(
             await work.commit()
         root = f"/api/spaces/{space}/projects"
         board = root + "/" + (await c.post(root, json={"name": "Sample"})).json()["id"] + "/board"
+        (await c.put(root + "/board-preference", json={"enabled": True})).raise_for_status()
         (await c.put(board, json={"enabled": True})).raise_for_status()
         repos = board + "/repositories"
         binding = {"accountId": str(account), "repository": "sample", "finishMerge": True}
@@ -144,7 +162,7 @@ async def test_bound_reactions(
             async with claim.begin(app_pool) as work:
                 run = await claim.lock(work)
                 assert run["board_review"] and run["tainted"] and run["requires_call_approval"]
-                assert await board_runs.current(work, run, DEFAULT)
+                assert await board_runs.current(work, run, EVENTS)
                 assert (
                     await work.connection.fetchval("SELECT count(*) FROM runs WHERE board_review")
                     == 1
@@ -155,7 +173,7 @@ async def test_bound_reactions(
                     f"/api/spaces/{space}/threads/{claim.thread}/messages", json={"text": "private"}
                 )
             ).status_code == 409
-            governor = Governor(app_pool, claim)
+            governor = Governor(app_pool, claim, EVENTS)
             await governor.prepare()
             assert set(governor.offered) == {"board_report", "board_read"}
             assert governor.offered["board_report"].effect == "ask"
@@ -217,7 +235,7 @@ async def test_bound_reactions(
                         "SELECT review_bot IS NULL FROM board_sources WHERE id=$1", UUID(source)
                     )
                 assert run["cancel_requested_at"] and not await board_runs.current(
-                    work, run, DEFAULT
+                    work, run, EVENTS
                 )
                 assert (
                     await work.connection.fetchval("SELECT count(*) FROM runs WHERE board_review")
@@ -233,7 +251,7 @@ async def test_bound_reactions(
             "poll",
             AsyncMock(return_value=Page(host.verify(signed(secret, body), body).changes, 2)),
         )
-        await Feeds(app_pool, DEFAULT, {"github": host}).poll()
+        await Feeds(app_pool, EVENTS, {"github": host}).poll()
         events = (await c.get(repos)).raise_for_status().json()["activity"]
         assert len(events) == 1 and events[0]["card"] == 1
         assert (await c.get(cards + "/1")).json()["stage"] == "working"

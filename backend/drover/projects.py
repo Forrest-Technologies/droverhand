@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from drover.accounts.preferences import digest, units
 from drover.accounts.routes import Authentication
@@ -27,6 +27,11 @@ class ProjectChange(BaseModel):
     knowledgeBaseId: UUID | None = None
 
 
+class BoardSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+
+
 class Membership(BaseModel):
     projectId: UUID | None = None
 
@@ -42,8 +47,9 @@ def view(row: asyncpg.Record, policy: Policy) -> dict[str, object]:
     return {
         "id": row["id"],
         "name": row["name"],
+        "showProjectBoards": row.get("show_boards") is True,
         "boardEnabled": row["board_enabled"],
-        "boardsAllowed": boards_allowed(policy, row["space_settings"]),
+        "boardsAllowed": boards_allowed(policy, row.get("space_settings", "{}")),
         "description": row["description"],
         "instructions": row["instructions"],
         "botIds": row["bot_ids"] or None,
@@ -108,7 +114,7 @@ async def remove_project(
         await require_admin(work, space, user)
         db = work.connection
         old = await db.fetchrow(
-            "SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings FROM projects WHERE id=$1 FOR UPDATE",
+            "SELECT * FROM projects WHERE id=$1 FOR UPDATE",
             project,
         )
         if not old:
@@ -148,11 +154,34 @@ async def remove_project(
 def project_routes(
     auth: Authentication, pool: DatabasePool, settings: FileSettings, policy: Policy
 ) -> APIRouter:
+    offered = policy.enabled("AllowProjectBoards")
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID) -> UUID:
         identity, _ = await auth.require_member(request, space)
         return identity.user_id
+
+    @router.put("/projects/board-preference")
+    async def preference(request: Request, space_id: UUID, body: BoardSetting) -> BoardSetting:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            if body.enabled and not boards_allowed(
+                policy,
+                await work.connection.fetchval(
+                    "SELECT settings FROM spaces WHERE id=sys.current_space()"
+                ),
+            ):
+                raise Problem(403)
+            updated = await work.connection.fetchval(
+                """UPDATE memberships SET show_project_boards=$1
+                   WHERE space_id=sys.current_space() AND user_id=sys.current_user_id()
+                   RETURNING show_project_boards""",
+                body.enabled,
+            )
+            if updated is None:
+                raise Problem(404)
+            await work.commit()
+            return BoardSetting(enabled=updated)
 
     @router.get("/projects")
     async def projects(request: Request, space_id: UUID) -> list[dict[str, object]]:
@@ -161,7 +190,11 @@ def project_routes(
             return [
                 view(r, policy)
                 for r in await work.connection.fetch(
-                    "SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings FROM projects ORDER BY updated_at DESC,id DESC"
+                    """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects ORDER BY updated_at DESC,id DESC"""
+                    if offered
+                    else "SELECT * FROM projects ORDER BY updated_at DESC,id DESC"
                 )
             ]
 
@@ -170,7 +203,11 @@ def project_routes(
         user = await access(request, space_id)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings FROM projects WHERE id=$1",
+                """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects WHERE id=$1"""
+                if offered
+                else "SELECT * FROM projects WHERE id=$1",
                 project_id,
             )
             if not row:
@@ -193,7 +230,11 @@ def project_routes(
             db = work.connection
             old = (
                 await db.fetchrow(
-                    "SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings FROM projects WHERE id=$1 FOR UPDATE",
+                    """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects WHERE id=$1 FOR UPDATE"""
+                    if offered
+                    else "SELECT * FROM projects WHERE id=$1 FOR UPDATE",
                     project,
                 )
                 if project
@@ -257,7 +298,9 @@ def project_routes(
                 project = uuid7()
                 new = await db.fetchrow(
                     """INSERT INTO projects(id,space_id,name,description,instructions,bot_ids,
-                  knowledge_base_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings""",
+                  knowledge_base_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *, CASE WHEN $8 THEN (SELECT settings FROM spaces WHERE id=sys.current_space()) END AS space_settings, CASE WHEN $8 THEN
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) END AS show_boards""",
                     project,
                     space,
                     name,
@@ -265,17 +308,21 @@ def project_routes(
                     instructions,
                     bots,
                     base,
+                    offered,
                 )
             else:
                 new = await db.fetchrow(
                     """UPDATE projects SET name=$2,description=$3,instructions=$4,bot_ids=$5,
-                    knowledge_base_id=$6,updated_at=now() WHERE id=$1 RETURNING *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings""",
+                    knowledge_base_id=$6,updated_at=now() WHERE id=$1 RETURNING *, CASE WHEN $7 THEN (SELECT settings FROM spaces WHERE id=sys.current_space()) END AS space_settings, CASE WHEN $7 THEN
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) END AS show_boards""",
                     project,
                     name,
                     description,
                     instructions,
                     bots,
                     base,
+                    offered,
                 )
             if not new:
                 raise Problem(409)

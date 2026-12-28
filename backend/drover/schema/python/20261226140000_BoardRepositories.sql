@@ -1,3 +1,4 @@
+SET LOCAL lock_timeout = '750ms';
 CREATE TABLE IF NOT EXISTS board_sources (
     space_id uuid NOT NULL,
     id uuid NOT NULL,

@@ -126,6 +126,10 @@ does not send or overwrite them. If storage is unavailable, changes last for the
   or Send button only to disable the shortcut. Shift+Enter always breaks the line. On touch devices the
   shortcut choice is hidden and Enter still breaks the line.
 - **Message timestamps** and **Show conversation status bar** remain device choices.
+- **Chat tool call details** defaults to Simple, which names each tool call. Verbose puts a chevron before each
+  named call. Opening it shows the arguments the bot sent and the result its run recorded. Each is a code block
+  with JSON laid out one value per line and every value kept as written. A call drawn as a card, lookup, note, saved skill or handoff keeps its
+  own view. A result longer than 20,000 characters shows its start, and Copy still takes all of it.
 
 ### Bringing in a bot
 

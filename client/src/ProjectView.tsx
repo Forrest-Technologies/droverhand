@@ -68,7 +68,7 @@ export default function ProjectView({
         [error, setError] = useState(''),
         [retry, reload] = useState(0)
     const scope = { project: project.id }
-    const [loaded, setLoaded] = useState<{ id: string; request: Request }>()
+    const [loaded, setLoaded] = useState<{ id: string; request: Request; retry: number }>()
     const ready = loaded?.id === project.id && loaded.request === request
     const [removal, review] = useState<{ project: Project; file?: StoredFile }>()
     const [downloading, setDownloading] = useState<string>()
@@ -90,7 +90,9 @@ export default function ProjectView({
             .then(([current, bots, list, entries]) => {
                 if (current.id !== project.id) throw new Error('The project changed. Refresh Projects.')
                 if (mounted) {
-                    setLoaded({ id: project.id, request })
+                    setLoaded({ id: project.id, request, retry })
+                    if (!current.boardsAllowed || !current.showProjectBoards || !current.boardEnabled)
+                        select(section => section === 'Board' ? 'Details' : section)
                     set(current)
                     setCrew(bots)
                     setThreads(list)
@@ -241,7 +243,15 @@ export default function ProjectView({
             setError('')
         } else back()
     }
-    const boardOn = item.boardsAllowed && item.boardEnabled
+    const [options, showOptions] = useState(false)
+    const visible = ready && item.boardsAllowed && item.showProjectBoards === true
+    const boardOn = visible && item.boardEnabled
+    function changeVisibility() {
+        work(async signal => {
+            const result = await request<{ enabled: boolean }>('setBoardPreference', { enabled: !visible })
+            if (!signal.aborted) set({ ...item, showProjectBoards: result.enabled })
+        })
+    }
     const tabs: Section[] = boardOn ? ['Chats', 'Board', 'Files', 'Details'] : ['Chats', 'Files', 'Details']
     const available = projectChatBots(item, crew)
     function configureBoard() {
@@ -318,7 +328,7 @@ export default function ProjectView({
                 {busy || loading ? (
                     <View accessibilityLabel={loading ? 'Loading project' : undefined} style={{ flexShrink: 1 }}>
                         <Pending focus={ready && loading}>{loading ? (ready ? 'Refreshing project…' : 'Loading project…') : downloading ? 'Downloading…' :
-                            draft ? 'Saving…' : adding ? 'Creating chat…' : removal ? 'Removing…' : 'Uploading…'}</Pending>
+                            draft || tab === 'Details' && !removal ? 'Saving…' : adding ? 'Creating chat…' : removal ? 'Removing…' : 'Uploading…'}</Pending>
                     </View>
                 ) : draft ? (
                     <Button
@@ -511,7 +521,7 @@ export default function ProjectView({
                                 }
                             />
                         ) : tab === 'Board' && boardOn ? (
-                            <ProjectBoard manage={manage} key={retry} project={item.id} bots={available} request={request} />
+                            <ProjectBoard manage={manage} key={loaded.retry} project={item.id} bots={available} request={request} />
                         ) : tab === 'Files' ? (
                             <FlatList
                                 {...list}
@@ -588,7 +598,21 @@ export default function ProjectView({
                                 {item.knowledgeBaseId !== undefined && (
                                     <ProjectKnowledge project={item} bots={crew} request={request} open={openKnowledge} />
                                 )}
-                                {manage && item.boardsAllowed && (
+                                {ready && item.boardsAllowed && (
+                                    <>
+                                        <Button title={options ? 'Hide optional tools' : 'Show optional tools'}
+                                            style={s.listAction} press={() => showOptions(!options)} />
+                                        {options && (
+                                            <>
+                                                <T>Show project boards and their bot tools for you in this space.
+                                                    Hiding them keeps shared boards and automation running.</T>
+                                                <Button title={visible ? 'Hide project boards' : 'Show project boards'}
+                                                    disabled={busy || loading} style={s.listAction} press={changeVisibility} />
+                                            </>
+                                        )}
+                                    </>
+                                )}
+                                {manage && visible && (
                                     <Button title={boardOn ? 'Disable board' : 'Enable board'} disabled={busy || loading}
                                         style={s.listAction} press={configureBoard} />
                                 )}

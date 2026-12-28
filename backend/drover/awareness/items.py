@@ -34,6 +34,12 @@ _LOCK: Final = (
 _LOCK_SEED: Final = 0x44524F564552544E
 
 
+def can_be_due(moment: datetime) -> bool:
+    """Whether this is a date somebody meant. A model may send the year 1 for "no date", and at
+    either end of the calendar a moment cannot be told in every time zone."""
+    return 1970 <= moment.year < 9999
+
+
 def plan_sql(person: str, *, noticed_by: bool = False) -> str:
     """The person's whole plan as one jsonb value, for a query where ``person`` is the parameter that
     names them. NULL when they never had a plan. ``noticed_by`` adds the name of the bot that added

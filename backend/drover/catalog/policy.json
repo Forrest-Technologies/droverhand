@@ -1186,7 +1186,7 @@
     "name": "AllowProjectBoards",
     "isLocked": true,
     "isLimit": false,
-    "selfHostedMayLoosen": false,
+    "selfHostedMayLoosen": true,
     "choices": [],
     "type": "Permission"
   },
@@ -1202,7 +1202,7 @@
     "name": "AllowGitHostEvents",
     "isLocked": true,
     "isLimit": false,
-    "selfHostedMayLoosen": false,
+    "selfHostedMayLoosen": true,
     "choices": [],
     "type": "Permission"
   },

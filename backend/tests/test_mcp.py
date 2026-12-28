@@ -11,11 +11,17 @@ from drover.mcp.client import McpClient, McpEndpoint, McpError, _decode_response
 from drover.mcp.oauth import (
     MAX_TOKEN_LIFETIME_SECONDS,
     OAuthMetadata,
+    RedirectRefusedError,
     begin_oauth,
     discover_tool_sign_in,
     register_client,
 )
-from drover.mcp.routes import _public_client_document_allowed, _public_origin, _read_return
+from drover.mcp.routes import (
+    _public_client_document_allowed,
+    _public_origin,
+    _read_pasted,
+    _read_return,
+)
 from drover.mcp.service import ConnectionBody, _token_expiry, _valid_header
 
 
@@ -243,6 +249,55 @@ async def test_oauth_registration_preserves_endpoint_query_and_refuses_downgrade
             redirect_uri="https://drover.example.test/oauth/mcp/callback",
             allow_private_network=False,
         )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [("invalid_redirect_uri", RedirectRefusedError), ("invalid_client_metadata", ValueError)],
+)
+async def test_oauth_registration_tells_a_refused_redirect_from_other_refusals(
+    monkeypatch: Any, error: str, expected: type[ValueError]
+) -> None:
+    class Refusing(_OAuthTransport):
+        async def request_json(
+            self, method: str, path: str, *, body: object | None = None
+        ) -> _JsonResponse:
+            del method, path, body
+            answer = _JsonResponse()
+            answer.status = 400
+            answer.body = {"error": error}
+            return answer
+
+    monkeypatch.setattr("drover.mcp.oauth.SecureTransport", Refusing)
+    with pytest.raises(ValueError) as refused:
+        await register_client(
+            OAuthMetadata(
+                "https://login.example.test",
+                "https://login.example.test/authorize",
+                "https://login.example.test/token",
+                "https://login.example.test/register",
+            ),
+            redirect_uri="https://drover.example.test/oauth/mcp/callback",
+            allow_private_network=False,
+        )
+    assert type(refused.value) is expected
+
+
+def test_a_pasted_return_is_read_only_from_the_loopback_address() -> None:
+    base = "http://127.0.0.1:41765/oauth/mcp/callback"
+    assert _read_pasted(f" {base}?code=one%2Ftwo&state=three ") == {
+        "code": "one/two",
+        "state": "three",
+    }
+    for address in (
+        base,
+        f"{base}?code=one",
+        f"{base}?code=one&state=two&state=three",
+        "http://127.0.0.1:41766/oauth/mcp/callback?code=one&state=two",
+        "https://drover.example.test/oauth/mcp/callback?code=one&state=two",
+        f"{base}?state=two&code={'x' * 16384}",
+    ):
+        assert _read_pasted(address) is None
 
 
 async def test_oauth_registration_asks_only_for_listed_grants(monkeypatch: Any) -> None:
