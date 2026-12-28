@@ -595,4 +595,11 @@ test('board operations stay in the selected project and never take another route
     await assert.rejects(handleProjects(http, 'readBoardCard', { ...args, number: '../other' }), /Choose a card/)
     assert.equal(calls.length, 6)
     assert.equal(readProject(project({ boardEnabled: false })).boardEnabled, false)
+    assert.equal(readProject(project({})).showProjectBoards, undefined)
+    assert.equal(readProject(project({ showProjectBoards: 'true' })).showProjectBoards, undefined)
+    assert.equal(readProject(project({ showProjectBoards: true })).showProjectBoards, true)
+    await handleProjects(http, 'setBoardPreference', { enabled: false, project: ids.project })
+    assert.deepEqual(calls.at(-1), {
+        method: 'PUT', path: '/api/spaces/' + ids.space + '/projects/board-preference', body: { enabled: false },
+    })
 })
