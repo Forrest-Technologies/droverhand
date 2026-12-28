@@ -16,8 +16,10 @@ BOARD_ADDITIONS = frozenset(
         "20261226120000_ProjectBoards",
         "20261226130000_BoardWork",
         "20261226131000_BoardRunIndexes",
+        "20261226132000_BoardWorkGuards",
         "20261226140000_BoardRepositories",
         "20261226150000_BoardReviews",
+        "20261226151000_BoardReviewGuards",
         "20261226160000_ManagedBoardInstallations",
     }
 )
