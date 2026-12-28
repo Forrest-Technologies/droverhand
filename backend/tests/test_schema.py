@@ -290,3 +290,65 @@ async def test_board_upgrade_window(
             await migrate(database)
     finally:
         await database.execute("RESET ROLE")
+
+
+async def test_boards_expand_a_populated_database_without_activating_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_crew_postgres import _seed
+
+    from drover.data.migrations import BOARD_ADDITIONS
+
+    previous = tuple(step for step in schema._PYTHON_STEPS if step.name not in BOARD_ADDITIONS)
+    assert BOARD_ADDITIONS <= set(PYTHON_MIGRATIONS)
+    async with _empty_database() as db:
+        with monkeypatch.context() as before:
+            before.setattr(schema, "_PYTHON_STEPS", previous)
+            await migrate(db)
+        await db.execute("RESET ROLE")
+        seed = await _seed(db)
+        project, run = uuid4(), uuid4()
+        await db.execute(
+            "INSERT INTO projects(id,space_id,name,instructions) VALUES($1,$2,'Existing','Keep')",
+            project,
+            seed.space,
+        )
+        await db.execute(
+            """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+                depth,status,tainted,attempt,last_event_seq)
+                VALUES($1,$2,$3,$4,$5,'message',$1,0,'queued',false,0,0)""",
+            run,
+            seed.space,
+            uuid4(),
+            seed.caller,
+            seed.owner,
+        )
+        await db.execute("SET ROLE drover_owner")
+        await migrate(db)
+        await migrate(db)
+        await db.execute("RESET ROLE")
+        with monkeypatch.context() as window:
+            window.setenv("DROVER_BOARD_UPGRADE", "1")
+            bridge = await read_migration_state(
+                db, MIGRATION_IDS[-1], python=tuple(step.name for step in previous)
+            )
+            assert bridge.verdict is MigrationVerdict.UP_TO_DATE
+        state = await read_migration_state(db, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS)
+        assert state.verdict is MigrationVerdict.UP_TO_DATE
+        assert await db.fetchval(
+            """SELECT instructions='Keep' AND board_enabled IS NULL AND board_number=0
+                FROM projects WHERE id=$1""",
+            project,
+        )
+        assert await db.fetchval("SELECT bool_and(NOT show_project_boards) FROM memberships")
+        assert not await db.fetchval("SELECT EXISTS(SELECT FROM tools WHERE name LIKE 'board.%')")
+        assert not await db.fetchval("SELECT EXISTS(SELECT FROM board_sources)")
+        await db.execute("UPDATE bots SET instructions='Changed' WHERE id=$1", seed.caller)
+        assert await db.fetchval(
+            """SELECT status='queued' AND board_number IS NULL AND NOT board_review
+                AND cancel_requested_at IS NULL FROM runs WHERE id=$1""",
+            run,
+        )
+        assert await db.fetchval(
+            "SELECT convalidated FROM pg_constraint WHERE conname='fk_runs_board_card'"
+        )
