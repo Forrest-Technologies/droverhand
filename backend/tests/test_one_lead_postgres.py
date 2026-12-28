@@ -475,6 +475,26 @@ async def test_the_plan_is_one_whichever_way_it_is_asked_for(
     assert (await mine.get(f"{space}/bots/{bots[1]}/plan")).json() == []
 
 
+async def test_a_plan_entry_is_due_on_a_date_somebody_means(
+    crew: Crew, clients: tuple[httpx.AsyncClient, httpx.AsyncClient]
+) -> None:
+    access, _ = crew
+    mine, _ = clients
+    plan = f"/api/spaces/{access.space_id}/me/plan"
+    body = {"list": "goals", "text": "Ship it"}
+    kept = await mine.post(plan, json=body | {"due": "2027-01-08T09:00:00Z"})
+    assert kept.status_code == 201, kept.text
+    for due in ("0001-01-01T00:00:00Z", "1969-12-31T23:00:00Z", "9999-12-31T23:59:59Z"):
+        wrong = body | {"due": due}
+        for refused in (
+            await mine.post(plan, json=wrong),
+            await mine.put(f"{plan}/{kept.json()['id']}", json=wrong),
+        ):
+            assert refused.status_code == 400, due
+            assert "Choose a due date from 1970 to 9998, or leave it empty." in refused.text
+    assert (await mine.get(plan)).json() == [kept.json()]
+
+
 # --- the claim functions --------------------------------------------------------------------------
 
 

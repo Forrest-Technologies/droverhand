@@ -82,6 +82,8 @@ export type Message = {
     scheduled: boolean
     model?: string
     tools: string[]
+    /** The calls behind `tools`, with their arguments and results, when the server sent them. */
+    toolCalls?: import('./toolCalls').ToolCall[]
     pages?: { id: string; title: string }[]
     pageQuote?: { id: string; title: string; excerpt?: string }
     edited: boolean

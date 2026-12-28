@@ -39,7 +39,12 @@ from drover.mcp import (
     oauth,
 )
 from drover.mcp.client import ListedTool, McpEndpoint
-from drover.mcp.oauth import OAuthMetadata, RegisteredClient, SignInDiscovery
+from drover.mcp.oauth import (
+    OAuthMetadata,
+    RedirectRefusedError,
+    RegisteredClient,
+    SignInDiscovery,
+)
 from drover.mcp.routes import mcp_routes
 from drover.mcp.service import McpCredentialError, McpRefresh
 from drover.mcp.source import McpToolSource, announce_change, tool_sessions
@@ -350,6 +355,162 @@ async def test_native_oauth_ticket_is_user_bound_and_one_use(
             )
             == 1
         )
+
+
+async def test_a_refused_redirect_falls_back_to_a_pasted_loopback_return(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@mcp.test", "Owner", "correct horse battery staple"
+    )
+    other = await accounts.register(
+        f"{uuid4()}@mcp.test", "Other", "correct horse battery staple", None
+    )
+    space = cast(
+        UUID,
+        await database.fetchval("SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id),
+    )
+    vault = Vault([b"p" * 32])
+    service = McpConnections(app_pool, vault, DEFAULT)
+    created = await service.create(
+        space,
+        owner.user_id,
+        ConnectionBody(name="Refusing", url="https://tools.example.test/mcp", authKind="oauth"),
+    )
+    connection = cast(UUID, created.connection["id"])
+    loopback = "http://127.0.0.1:41765/oauth/mcp/callback"
+    offered: list[str] = []
+    exchanged: list[object] = []
+    loopback_allowed = False
+
+    async def discover(*args: object, **kwargs: object) -> SignInDiscovery:
+        del args, kwargs
+        return SignInDiscovery(
+            OAuthMetadata(
+                "https://login.example.test",
+                "https://login.example.test/authorize",
+                "https://login.example.test/token",
+                "https://login.example.test/register",
+            ),
+            "https://tools.example.test/mcp",
+            "read",
+        )
+
+    async def register(
+        metadata: OAuthMetadata, *, redirect_uri: str, allow_private_network: bool
+    ) -> RegisteredClient:
+        del metadata, allow_private_network
+        offered.append(redirect_uri)
+        if redirect_uri != loopback or not loopback_allowed:
+            raise RedirectRefusedError("refused")
+        return RegisteredClient("loopback-client")
+
+    async def exchange(*args: object, **kwargs: object) -> dict[str, object]:
+        del args
+        exchanged.append((kwargs["redirect_uri"], kwargs["code"]))
+        return {"access_token": "synthetic-access", "token_type": "Bearer"}
+
+    async def refresh(*args: object) -> McpRefresh:
+        del args
+        return McpRefresh({}, (), None)
+
+    monkeypatch.setattr("drover.mcp.routes.discover_tool_sign_in", discover)
+    monkeypatch.setattr("drover.mcp.routes.register_client", register)
+    monkeypatch.setattr("drover.mcp.routes.exchange_code", exchange)
+    monkeypatch.setattr(McpConnections, "refresh", refresh)
+    tickets = Tickets([Fernet.generate_key()])
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        mcp_routes(
+            Authentication(accounts, tickets),
+            app_pool,
+            vault,
+            DEFAULT,
+            public_base_url="https://drover.example.test",
+        )
+    )
+    mine = {"authorization": "Bearer " + tickets.issue("access", owner)}
+    theirs = {"authorization": "Bearer " + tickets.issue("access", other)}
+    sign_in = f"/api/spaces/{space}/tool-connections/{connection}/sign-in"
+    finish = "/api/tool-sign-ins/finish"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://drover.example.test"
+    ) as client:
+        refused = (await client.post(sign_in, headers=mine)).json()
+        assert refused["step"] == "failed"
+        assert "has not approved" in refused["problem"]
+
+        loopback_allowed = True
+        offered.clear()
+        begin = (await client.post(sign_in, headers=mine)).json()
+        assert begin["step"] == "paste"
+        assert offered == ["https://drover.example.test/oauth/mcp/callback", loopback]
+        query = parse_qs(urlsplit(begin["authorizationUrl"]).query)
+        assert query["redirect_uri"] == [loopback]
+        address = f"{loopback}?code=one&state={query['state'][0]}"
+
+        for body in ({}, {"ticket": "x", "address": address}):
+            assert (await client.post(finish, json=body, headers=mine)).status_code == 400
+        wrong = await client.post(finish, json={"address": address}, headers=theirs)
+        assert wrong.json()["connected"] is False
+        done = await client.post(finish, json={"address": address}, headers=mine)
+        assert done.json() == {
+            "connected": True,
+            "spaceId": str(space),
+            "connectionId": str(connection),
+        }
+        assert exchanged == [(loopback, "one")]
+        replay = await client.post(finish, json={"address": address}, headers=mine)
+        assert replay.json()["connected"] is False
+
+        await client.delete(sign_in, headers=mine)
+        offered.clear()
+        again = (await client.post(sign_in, headers=mine)).json()
+        assert again["step"] == "paste"
+        assert offered == []
+
+        def pasted(started: dict[str, str], answer: str) -> dict[str, str]:
+            state = parse_qs(urlsplit(started["authorizationUrl"]).query)["state"][0]
+            return {"address": f"{loopback}?{answer}&state={state}"}
+
+        truncated = await client.post(finish, json={"address": loopback}, headers=mine)
+        assert truncated.json()["connected"] is False
+        replacement = (await client.post(sign_in, headers=mine)).json()
+        for started, answer in (
+            (again, "code=replaced"),
+            (replacement, "error=access_denied"),
+            ((await client.post(sign_in, headers=mine)).json(), "code=two&iss=https://evil.test"),
+        ):
+            ended = await client.post(finish, json=pasted(started, answer), headers=mine)
+            assert ended.json()["connected"] is False
+        assert len(exchanged) == 1
+
+        hosted = await service.create(
+            space,
+            owner.user_id,
+            ConnectionBody(
+                name="Hosted",
+                url="https://tools.example.test/mcp",
+                authKind="oauth",
+                clientId="hosted-client",
+                issuer="https://login.example.test",
+            ),
+        )
+        begin = (
+            await client.post(
+                f"/api/spaces/{space}/tool-connections/{hosted.connection['id']}/sign-in",
+                headers=mine,
+            )
+        ).json()
+        assert begin["step"] == "redirect"
+        crossed = await client.post(finish, json=pasted(begin, "code=three"), headers=mine)
+        assert crossed.json()["connected"] is False
+        assert len(exchanged) == 1
 
 
 async def test_oauth_callback_stores_a_long_lived_access_token(

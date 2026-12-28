@@ -91,6 +91,31 @@ delegation and personal context from automated review. Only supply bounded metad
 bound repository. Initialize a baseline at opt-in and reject events created before consent, including
 redeliveries after a rebind. Disconnecting revokes consent and cancels pending automation.
 
+## Rolling out on an existing server
+
+The first change in the stack is a compatibility release. Build and retain it separately
+before applying the rest of the stack. A server from before that release refuses newer
+migration history. Do not apply the schema to a database it still serves.
+
+1. Verify a restorable backup and rehearse against a populated copy. Roll the compatibility
+   release to all API and worker replicas with `DROVER_BOARD_UPGRADE=1` in their process
+   environment. Keep the existing schema. Drain old replicas and verify readiness and chat
+   traffic. The temporary setting accepts only the listed board additions and disables
+   prepared statement caching across row shape changes. Check capacity with this setting.
+2. Apply the full stack's migrations once using a dedicated migration owner while the
+   compatibility release serves traffic. Monitor lock waits, disk space, ordinary writes
+   and readiness. Stop on contention or an unexpected migration. Retry a failed concurrent
+   index build before proceeding.
+3. Roll out the full build without the temporary setting. Verify readiness, existing projects,
+   chat, bot runs and Git access before permitting any board use. Never mix old workers with
+   active board runs. Keep the previous compatibility release available until activation.
+4. Before activation, roll back the application to the compatibility release with the setting
+   and leave the additive schema in place. After activation, disable automation, drain board
+   work and use a board-aware build for recovery. Never remove columns or migration records.
+
+A single process restart cannot provide continuous availability. Use overlapping healthy
+replicas with draining, or schedule a maintenance window for a single-instance installation.
+
 ## Delivery order
 
 Each [tracking issue](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+label:%22area:+boards%22)

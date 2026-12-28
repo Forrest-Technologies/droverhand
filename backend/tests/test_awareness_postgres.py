@@ -505,3 +505,74 @@ async def test_the_upgrade_keeps_every_plan_entry(
         )
         == 3
     )
+
+
+async def test_the_upgrade_clears_due_dates_nobody_means(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with database_before(monkeypatch, "20261227100000_PlanDueDates") as database:
+        access, bot = await _seed(database)
+        far, last = "0001-01-01T00:00:00+00:00", "9999-12-31T23:59:59+00:00"
+        good = "2027-01-08T09:00:00-05:00"
+        content = {
+            "goals": [
+                {"id": str(uuid4()), "text": f"Goal {due}", "due": due, "tainted": True}
+                for due in (far, good, None, last, "soon")
+            ]
+            + [{"id": str(uuid4()), "text": "No date at all"}],
+            "ideas": [],
+        }
+        changed = datetime(2026, 12, 22, 8, tzinfo=UTC)
+        await database.execute(
+            """INSERT INTO person_plans(space_id,audience_user_id,content,updated_at)
+               VALUES($1,$2,$3::jsonb,$4)""",
+            access.space_id,
+            access.user_id,
+            json.dumps(content),
+            changed,
+        )
+        look = datetime(2027, 1, 2, tzinfo=UTC)
+        for title, due, check, reason in (
+            ("Far", far, far, None),
+            ("Asked", far, look.isoformat(), "See whether it came"),
+            ("Good", good, good, None),
+            ("Last", last, last, None),
+        ):
+            await database.execute(
+                """INSERT INTO awareness_items(id,space_id,audience_user_id,kind,title,owed_by,
+                     due_at,next_check_at,check_reason,updated_at,noticed_by_bot_id)
+                   VALUES($1,$2,$3,'expectation',$4,'Sam',$5,$6,$7,$8,$9)""",
+                uuid4(),
+                access.space_id,
+                access.user_id,
+                title,
+                datetime.fromisoformat(due),
+                datetime.fromisoformat(check),
+                reason,
+                changed,
+                bot,
+            )
+        await _migrate(database)
+        rows = await database.fetch(
+            "SELECT title,due_at,next_check_at,state,updated_at FROM awareness_items"
+        )
+        when = datetime.fromisoformat(good)
+        assert {row["title"]: tuple(row)[1:] for row in rows} == {
+            "Far": (None, None, "open", changed),
+            "Asked": (None, look, "open", changed),
+            "Good": (when, when, "open", changed),
+            "Last": (None, None, "open", changed),
+        }
+        plan = await database.fetchrow("SELECT content::text,updated_at FROM person_plans")
+        assert plan is not None and plan["updated_at"] == changed
+        for goal in content["goals"]:
+            if goal.get("due") in (far, last):
+                goal["due"] = None
+        assert json.loads(plan["content"]) == content
+        assert (
+            await database.fetchval(
+                """SELECT count(*) FROM pg_class WHERE relforcerowsecurity
+                   AND relname IN ('awareness_items','person_plans')"""
+            )
+            == 2
+        )

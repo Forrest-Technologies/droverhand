@@ -362,6 +362,24 @@ test('native callbacks accept only tool tickets, finish once per request and ver
     }
 })
 
+test('a pasted return sends only a loopback address and verifies the connection', async () => {
+    const http = client(async () => ({ status: 200, value: {
+        connected: true, connectionId: ids.connection, spaceId: ids.space,
+    } }))
+    const address = 'http://127.0.0.1:41765/oauth/mcp/callback?code=one&state=two'
+    await handleToolConnections(http, 'finishToolSignIn', { connection: ids.connection, address: ` ${address}\n` })
+    assert.deepEqual(http.calls, [{ method: 'POST', path: '/api/tool-sign-ins/finish', body: { address } }])
+    for (const bad of ['', 'one', 'https://signin.example.test/?code=one', address.split('?')[0], address + ' x',
+        address.replace('41765', '41766'), address.replace('&state=two', '')]) {
+        await assert.rejects(handleToolConnections(http, 'finishToolSignIn', { connection: ids.connection, address: bad }),
+            /Paste the full address/)
+    }
+    assert.equal(http.calls.length, 1)
+    await handleToolConnections(http, 'finishToolSignIn', { connection: ids.connection, address: address.slice(7) })
+    assert.deepEqual(http.calls[1].body, { address })
+    assert.equal(readSignInStart({ step: 'paste', authorizationUrl: 'https://signin.example.test/start' }).step, 'paste')
+})
+
 test('a stale editor cannot send credentials into a different space or echo a server refusal', async () => {
     const key = randomUUID()
     const writes = []

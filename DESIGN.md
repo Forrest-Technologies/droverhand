@@ -47,6 +47,7 @@ Not: playful, loud, decorative, stiff, or "AI-themed".
 - Focus is plain ink, not an accent: a focused field's edge and the keyboard's focus ring are `text-2`. A field a person clicked into shows the edge only; the ring is for the keyboard.
 - Violet is work passing between bots.
 - Keep activity color close to the work it describes.
+- Inside a code block the same theme colors also tell code apart: keywords in `ember`, strings in `ok`, numbers in `warn`, keys in `ion` and comments in caption gray. They mark syntax there, not state, and they follow the theme.
 - At rest, nothing glows. The workspace stays still unless someone explicitly enables a moving texture on this device.
 
 This is the identity motif. It is why a screenshot of DroverHand is recognizable without a logo.

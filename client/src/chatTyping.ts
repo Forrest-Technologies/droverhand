@@ -22,6 +22,7 @@ const widths = new Set(['Standard', 'Wide', 'Full'])
 const times = new Set(['TwelveHour', 'TwentyFourHour', 'Relative'])
 const scrolls = new Set(['PauseAtStart', 'FollowLatest'])
 const busyModes = new Set(['queue', 'steer'])
+const toolCallDetails = new Set(['Simple', 'Verbose'])
 
 export function createChatTyping(store?: SecretStore) {
     const memory = new Map<string, string>()
@@ -45,6 +46,7 @@ export function createChatTyping(store?: SecretStore) {
             moreOpen: next.moreOpen,
             time: next.time,
             scrolling: next.scrolling,
+            toolCalls: next.toolCalls,
         }))
         if (userId && next.busy !== current.busy) await persist(busyKey(userId), next.busy)
         return next
@@ -89,7 +91,7 @@ export async function handleTyping(
 
 function preferenceUpdates(args: Record<string, unknown>): Record<string, unknown> {
     const updates: Record<string, unknown> = {}
-    for (const key of ['shortcut', 'statusBar', 'contextRing', 'busy', 'scrolling', 'width', 'sidebar', 'moreOpen', 'layout', 'time'] as const) {
+    for (const key of ['shortcut', 'statusBar', 'contextRing', 'busy', 'scrolling', 'width', 'sidebar', 'moreOpen', 'layout', 'time', 'toolCalls'] as const) {
         if (key in args) updates[key] = args[key]
     }
     return updates
@@ -119,6 +121,9 @@ function apply(current: ChatPreferences, args: Record<string, unknown>): ChatPre
     if ('width' in args) next.width = choice(args.width, widths, 'Choose a chat width.') as ChatPreferences['width']
     if ('layout' in args) next.layout = choice(args.layout, layouts, 'Choose a message layout.') as ChatPreferences['layout']
     if ('time' in args) next.time = choice(args.time, times, 'Choose how times are shown.') as ChatPreferences['time']
+    if ('toolCalls' in args) {
+        next.toolCalls = choice(args.toolCalls, toolCallDetails, 'Choose how much of each tool call to show.') as ChatPreferences['toolCalls']
+    }
     return next
 }
 
@@ -136,6 +141,9 @@ function parseDisplay(value: string | null): Partial<ChatPreferences> {
             parsed.sidebar = record.sidebar as ChatPreferences['sidebar']
         if (typeof record.width === 'string' && widths.has(record.width)) parsed.width = record.width as ChatPreferences['width']
         if (typeof record.time === 'string' && times.has(record.time)) parsed.time = record.time as ChatPreferences['time']
+        if (typeof record.toolCalls === 'string' && toolCallDetails.has(record.toolCalls)) {
+            parsed.toolCalls = record.toolCalls as ChatPreferences['toolCalls']
+        }
         if (typeof record.scrolling === 'string' && scrolls.has(record.scrolling)) {
             parsed.scrolling = record.scrolling as ChatPreferences['scrolling']
         }
