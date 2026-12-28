@@ -5,7 +5,7 @@ import { Pending } from './Feedback'
 import { useTheme } from './theme'
 import { Button, Input, Problem, T, s } from './ui'
 import type { CatalogEntry, ConnectOffer } from './toolCatalog'
-import { readSignInStart, type Discovery } from './toolConnections'
+import type { Discovery, SignInStart } from './toolConnections'
 import { openToolSignIn } from './toolReturn'
 
 export default function ConnectCard({
@@ -21,7 +21,7 @@ export default function ConnectCard({
     const host = 'host' in offer ? offer.host : null
     const [busy, setBusy] = useState('')
     const [problem, setProblem] = useState('')
-    const [done, setDone] = useState<'connected' | 'declined' | 'sign-in'>()
+    const [done, setDone] = useState<'connected' | 'declined' | 'sign-in' | 'paste'>()
     const [header, setHeader] = useState('')
     const [headerAsked, askHeader] = useState(false)
     const needsHeader = ('auth' in offer ? offer.auth : '') === 'header'
@@ -40,12 +40,12 @@ export default function ConnectCard({
                 ...(needsHeader && header ? { headerValue: header } : {}),
             })
             if (result.connection.authKind === 'oauth') {
-                const start = readSignInStart(await request('beginToolSignIn', {
+                const start = await request<SignInStart>('beginToolSignIn', {
                     connection: result.connection.id,
                     native: Platform.OS !== 'web',
-                }))
+                })
                 if (start.step === 'redirect') await openToolSignIn(start.url)
-                setDone('sign-in')
+                setDone(start.step === 'paste' ? 'paste' : 'sign-in')
             } else {
                 setDone('connected')
             }
@@ -67,6 +67,7 @@ export default function ConnectCard({
             {done === 'declined' && <T>Declined.</T>}
             {done === 'connected' && <T color={c.success}>Connected. Choose which tools a bot may use.</T>}
             {done === 'sign-in' && <T>Connected. Sign in to list its tools.</T>}
+            {done === 'paste' && <T>Added. To sign in, open Connections, then Tools, and choose {offer.name}.</T>}
             {!!problem && <Problem text={problem} />}
             {busy ? <Pending>{busy}</Pending> : !done && (
                 manage ? (

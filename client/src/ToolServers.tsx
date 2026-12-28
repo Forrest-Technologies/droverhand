@@ -7,14 +7,16 @@ import { useEditorExit, type Guard } from './useEditorExit'
 import { Confirmation } from './AutomationControls'
 import { AccessSummary, ConnectionAccess, useConnectionAccess } from './ConnectionAccess'
 import { failure, type Bot, type Request } from './client'
-import { useBackAction } from './bridge'
+import { openExternal, useBackAction } from './bridge'
 import DefinitionComparison, { ConfirmDefinition } from './DefinitionComparison'
 import { FocusTarget, Pending } from './Feedback'
 import { useOptions } from './EditorChoices'
 import { feedback as layout, useTheme } from './theme'
 import { Button, Icon, Input, Problem, Row, T, s } from './ui'
 import ToolConnectionEditor, { protocols } from './ToolConnectionEditor'
-import { readSignInStart, type CatalogTool, type Discovery, type SignInStart, type ToolServer } from './toolConnections'
+import {
+    pastedReturn, pasteProblem, SignInRefused, type CatalogTool, type Discovery, type SignInStart, type ToolServer,
+} from './toolConnections'
 import ConnectCard from './ConnectCard'
 import OpenApiAdd from './OpenApiAdd'
 import { readCatalog, type CatalogEntry } from './toolCatalog'
@@ -72,11 +74,14 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
     const [browseBusy, setBrowseBusy] = useState('')
     const readyCatalog = useOptions<CatalogEntry[]>(request, 'toolCatalog', !server ? { q: catalogQuery } : null)
     const showBrowse = browse ?? (!list.loading && !list.data?.length)
+    const browsing = useRef(false)
+    browsing.current = showBrowse && !server && !editing
     const [problem, report] = useState('')
     const [message, notify] = useState('')
     const [confirm, ask] = useState<Confirm>()
-    const [redirect, setRedirect] = useState<Extract<SignInStart, { step: 'redirect' }>>()
+    const [redirect, setRedirect] = useState<Exclude<SignInStart, { step: 'connected' }>>()
     const [opened, setOpened] = useState(false)
+    const [returned, enterReturned] = useState('')
     const [busy, work] = useState('')
     const discovering = busy === discoveryLabel
     const accepting = busy === acceptanceLabel
@@ -112,6 +117,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         notify('')
         setRedirect(undefined)
         setOpened(false)
+        enterReturned('')
     }
     function back() {
         if (pending.current) return
@@ -150,11 +156,15 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         try {
             const result = await request<Discovery>('connectToolCatalog', { entry: entry.id })
             if (result.connection.authKind === 'oauth') {
-                const start = readSignInStart(await request<SignInStart>('beginToolSignIn', {
+                const start = await request<SignInStart>('beginToolSignIn', {
                     connection: result.connection.id,
                     native: Platform.OS !== 'web',
-                }))
+                })
                 if (start.step === 'redirect') await openToolSignIn(start.url)
+                else if (start.step === 'paste' && browsing.current) {
+                    select(result.connection)
+                    setRedirect(start)
+                }
             }
             list.refresh()
             readyCatalog.refresh()
@@ -215,6 +225,35 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
             if (ticket) await request('finishToolSignIn', { connection, ticket })
             await reloadSignIn(true)
         })
+    }
+    async function finishPasted() {
+        const address = pastedReturn(returned)
+        if (!address) {
+            report(pasteProblem)
+            return
+        }
+        if (pending.current) return
+        pending.current = true
+        work('Checking sign-in…')
+        report('')
+        try {
+            try {
+                await request('finishToolSignIn', { connection, address })
+            } catch (e) {
+                // Any other failure may not have reached the server, so the address can be sent again.
+                if (!(e instanceof SignInRefused)) {
+                    report('Couldn’t confirm sign-in. Check your connection and choose Finish sign-in again.')
+                    return
+                }
+            }
+            clear()
+            await reloadSignIn(true)
+        } catch (e) {
+            report(failure(e))
+        } finally {
+            pending.current = false
+            work('')
+        }
     }
     useEffect(() => {
         if (!opened || !connection) return
@@ -433,10 +472,18 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                             <T kind="name">{shared ? 'Sign in for everyone' : 'Sign in with your account'}</T>
                             <T>Continue only if you recognize this sign-in service.</T>
                             <T kind="mono" select>{redirect.host}</T>
-                            {opened && <T>Finish in your browser, then return here to check the connection.</T>}
+                            {redirect.step === 'paste'
+                                ? <T>After you approve, the browser ends on a page that can’t open. Copy that page’s full address and paste it here. Don’t share it with anyone.</T>
+                                : opened && <T>Finish in your browser, then return here to check the connection.</T>}
                             {!!problem && feedback}
                             <Button title={opened ? 'Reopen sign-in' : 'Continue in browser'} primary={!opened}
                                 press={() => {
+                                    if (redirect.step === 'paste') {
+                                        setOpened(true)
+                                        report('')
+                                        openExternal(redirect.url).catch(() => report('Couldn’t open the browser.'))
+                                        return
+                                    }
                                     const current = ++attempt.current
                                     setOpened(true)
                                     report('')
@@ -448,7 +495,15 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                         report('Sign-in didn’t finish. Check your browser and try again.')
                                     })
                                 }} />
-                            {opened && <Button title="Check sign-in" primary press={() => finish()} />}
+                            {opened && redirect.step === 'paste' && (
+                                <>
+                                    <T>Final page address</T>
+                                    <Input label="Final page address" value={returned} onChangeText={enterReturned} secureTextEntry
+                                        autoCorrect={false} autoCapitalize="none" autoComplete="off" importantForAutofill="no" />
+                                    <Button title="Finish sign-in" primary disabled={!returned.trim()} press={() => void finishPasted()} />
+                                </>
+                            )}
+                            {opened && redirect.step === 'redirect' && <Button title="Check sign-in" primary press={() => finish()} />}
                             <Button title="Cancel" press={clear} />
                         </>
                     )}

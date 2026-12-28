@@ -226,9 +226,11 @@ async def test_losing_the_role_while_an_input_waits_lets_go_under_the_gate(
 
     class DelayedRuntime(SandboxRuntime):
         async def _acquire(
-            self, bot_id: UUID, *, create: bool
+            self, bot_id: UUID, *, create: bool, wake: bool = False, end_action: str | None = None
         ) -> tuple[asyncpg.Record | None, Handle | None]:
-            acquired = await super()._acquire(bot_id, create=create)
+            acquired = await super()._acquire(
+                bot_id, create=create, wake=wake, end_action=end_action
+            )
             checked.set()
             await release.wait()
             return acquired
@@ -400,9 +402,9 @@ class WaitingRuntime(SandboxRuntime):
         self.looked, self.go = asyncio.Event(), asyncio.Event()
 
     async def _acquire(
-        self, bot_id: UUID, *, create: bool
+        self, bot_id: UUID, *, create: bool, wake: bool = False, end_action: str | None = None
     ) -> tuple[asyncpg.Record | None, Handle | None]:
-        acquired = await super()._acquire(bot_id, create=create)
+        acquired = await super()._acquire(bot_id, create=create, wake=wake, end_action=end_action)
         self.looked.set()
         await self.go.wait()
         return acquired

@@ -88,3 +88,13 @@ test('typing survives a space change and stays with the signed-in person', async
     assert.equal(kept.busy, 'steer')
     assert.equal(kept.scrolling, 'FollowLatest')
 })
+
+test('tool call details start simple and a person can choose verbose on this device', async () => {
+    const store = memoryStore()
+    const typing = createChatTyping(store)
+    assert.equal((await handleTyping(typing, 'owner')).toolCalls, 'Simple')
+    assert.equal((await handleTyping(typing, 'owner', { toolCalls: 'Verbose' })).toolCalls, 'Verbose')
+    assert.equal((await handleTyping(createChatTyping(store), 'other')).toolCalls, 'Verbose')
+    await assert.rejects(handleTyping(typing, 'owner', { toolCalls: 'Everything' }), /each tool call/)
+    assert.equal((await handleTyping(typing, 'owner')).toolCalls, 'Verbose')
+})

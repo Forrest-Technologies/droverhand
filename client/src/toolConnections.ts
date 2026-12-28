@@ -112,13 +112,22 @@ export type CatalogTool = ConnectedTool & {
     }
 }
 export type Discovery = { connection: ToolServer; tools: CatalogTool[]; failed: boolean }
-export type SignInStart = { step: 'connected' } | { step: 'redirect'; url: string; host: string }
+export type SignInStart = { step: 'connected' } | { step: 'redirect' | 'paste'; url: string; host: string }
 export const toolScheme = 'com.forresttechnologies.drover.client'
 
 export function toolTicket(url: string) {
     const prefix = toolScheme + '://tool-sign-in?ticket='
     const ticket = url.startsWith(prefix) ? url.slice(prefix.length) : ''
     return /^[A-Za-z0-9_-]{1,4096}$/.test(ticket) ? ticket : undefined
+}
+
+export const pasteProblem = 'Paste the full address of the final page. It starts with http://127.0.0.1.'
+
+export function pastedReturn(value: string) {
+    // Some browsers copy an address without its scheme.
+    const text = value.trim().replace(/^127\.0\.0\.1:/, 'http://127.0.0.1:')
+    return text.length <= 16384 && /^http:\/\/127\.0\.0\.1:41765\/oauth\/mcp\/callback\?(?:\S*&)?state=\S+$/.test(text)
+        ? text : undefined
 }
 
 function address(value: unknown, label: string) {
@@ -186,10 +195,11 @@ export function readSignInStart(value: unknown): SignInStart {
     const result = objectOf(value, 'sign-in')
     if (result.step === 'connected') return { step: 'connected' }
     const url = result.authorizationUrl
-    if (result.step === 'redirect' && typeof url === 'string' && /^https:\/\//.test(url) && !/[\\\s#]/.test(url)) {
+    const { step } = result
+    if ((step === 'redirect' || step === 'paste') && typeof url === 'string' && /^https:\/\//.test(url) && !/[\\\s#]/.test(url)) {
         try {
             const target = new URL(url)
-            if (target.host && !target.username && !target.password) return { step: 'redirect', url, host: target.host }
+            if (target.host && !target.username && !target.password) return { step, url, host: target.host }
         } catch {
             // Do not include a sign-in URL in an exception.
         }
@@ -203,10 +213,12 @@ export function readSignInStart(value: unknown): SignInStart {
     throw new ToolConnectionProblem('Couldn’t start sign-in. Check the sign-in service and try again.')
 }
 
+export class SignInRefused extends ToolConnectionProblem {}
+
 export function readSignInFinish(value: unknown, space: string, connection: string) {
     const result = objectOf(value, 'sign-in')
     if (result.connected !== true || result.spaceId !== space || result.connectionId !== connection) {
-        throw new ToolConnectionProblem('Sign-in didn’t finish for this connection. Start again.')
+        throw new SignInRefused('Sign-in didn’t finish for this connection. Start again.')
     }
 }
 

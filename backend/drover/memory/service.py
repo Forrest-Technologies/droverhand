@@ -424,6 +424,7 @@ class MemoryPlans:
                 return None
             note_limit, total_limit = limits
             self._validate_plan_text(clean, note_limit)
+            self._validate_due(due)
             await items.lock_plan(work.connection, access.user_id)
             before, _ = await items.read_plan(work.connection, access.user_id)
             content = copy.deepcopy(before or {})
@@ -461,6 +462,7 @@ class MemoryPlans:
                 return None
             note_limit, total_limit = limits
             self._validate_plan_text(clean, note_limit)
+            self._validate_due(due)
             await items.lock_plan(work.connection, access.user_id)
             before, _ = await items.read_plan(work.connection, access.user_id)
             if before is None:
@@ -628,6 +630,11 @@ class MemoryPlans:
                 f"A plan entry may hold at most {limit} characters, and this one has "
                 f"{length}. Keep one idea to an entry.",
             )
+
+    @staticmethod
+    def _validate_due(due: datetime | None) -> None:
+        if due is not None and not items.can_be_due(due):
+            raise MemoryProblem(400, "Choose a due date from 1970 to 9998, or leave it empty.")
 
     @staticmethod
     def _validate_plan_total(used: int, adding: int, limit: int) -> None:
