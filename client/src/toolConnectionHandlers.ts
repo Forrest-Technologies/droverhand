@@ -3,7 +3,7 @@ import type { ScopedHttp } from './botDefinitionHandlers.ts'
 import { definitionHashOf, toolIdOf } from './botToolGrants.ts'
 import {
     connectionIdOf, createServerBody, headerBody, readCatalogTools, readDiscovery,
-    readListedConnectionTools, readSignInFinish, readSignInStart, readToolConnections,
+    pastedReturn, pasteProblem, readListedConnectionTools, readSignInFinish, readSignInStart, readToolConnections,
     readToolServer, settingsBody, ToolConnectionProblem, toolScheme,
 } from './toolConnections.ts'
 import { readCatalog } from './toolCatalog.ts'
@@ -80,6 +80,12 @@ export async function handleToolConnections(http: ScopedHttp, action: string, ar
             return readSignInStart(await call(http, 'POST', path + '/sign-in', { returnTo }))
         }
         case 'finishToolSignIn': {
+            if (typeof args.address === 'string') {
+                const address = pastedReturn(args.address)
+                if (!address) throw new ToolConnectionProblem(pasteProblem)
+                const result = await call(http, 'POST', '/api/tool-sign-ins/finish', { address })
+                return readSignInFinish(result, http.spaceId, connection)
+            }
             const ticket = args.ticket
             if (typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{1,4096}$/.test(ticket)) {
                 throw new ToolConnectionProblem('Invalid sign-in return. Start again.')

@@ -8,7 +8,9 @@ import {
     ScrollView,
     useWindowDimensions,
 } from 'react-native'
-import { useTheme, type TypeFace } from './theme'
+import { layout, useTheme } from './theme'
+import { languageName } from './syntax'
+import { CodeHeader, CodeWords, codeStyles, face } from './CodeBlock'
 import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
 import { Modal } from './Modal'
@@ -42,18 +44,9 @@ export type ReplyBlock = {
 
 const styles = StyleSheet.create({
     heading: { fontWeight: '700', fontSize: 19, lineHeight: 26, letterSpacing: -0.3 },
-    code: { fontFamily: Platform.select({ ios: 'Menlo', windows: 'Consolas', default: 'monospace' }), fontSize: 14, lineHeight: 21 },
-    snippet: { padding: 13, borderRadius: 12, gap: 5 },
     number: { minWidth: 19, textAlign: 'right', fontWeight: '600' },
     group: { gap: 10 },
 })
-// The resolver supplies a browser font stack. Native hosts use the platform fallback
-// until those families are bundled. Code retains the platform monospace face.
-function face(value?: TypeFace) {
-    if (!value || Platform.OS === 'web') return value
-    const { fontFamily, ...metrics } = value
-    return metrics
-}
 
 const lengthOf = (spans: Span[]) => spans.reduce((sum, { text }) => sum + text.length, 0)
 
@@ -76,7 +69,7 @@ function Inline({ spans, part }: { spans: Span[]; part: string }) {
                         style.strong && { fontWeight: '700' },
                         style.emphasis && { fontStyle: 'italic' },
                         style.struck && { textDecorationLine: 'line-through' },
-                        style.machine && [styles.code, face(c.type?.mono)],
+                        style.machine && [codeStyles.text, face(c.type?.mono)],
                         style.machine && { backgroundColor: c.over },
                     ]}
                 >
@@ -170,35 +163,30 @@ function Code({ block, copy, part }: { block: ReplyBlock; copy: boolean; part: s
     const c = useTheme()
     const [open, show] = React.useState(false)
     const [wrap, setWrap] = React.useState(true)
-    const label = block.code?.label || block.language || 'Code'
+    const label = block.code?.label || languageName(block.language) || 'Code'
     const caption = block.code?.open || 'Open full screen'
     const source = block.spans.map((v) => v.text).join('')
     const close = () => show(false)
     const drawn = block.code?.preview ?? source
     const text = (
-        <Text ref={bringMark} selectable testID="code-source" style={[styles.code, face(c.type?.mono), { color: c.ink }]}>
-            <Marked part={part} text={source} />
+        <Text ref={bringMark} selectable testID="code-source" style={[codeStyles.text, face(c.type?.mono), { color: c.ink }]}>
+            <CodeWords part={part} source={source} language={block.language} />
         </Text>
     )
     return (
         <>
-            <View style={[s.row, { gap: 3, flexWrap: 'wrap' }]}>
-                <View style={[s.fill, { minWidth: 48 }]}>
-                    <T kind="sub" one>
-                        {label}
-                    </T>
-                </View>
-                {copy && <Copy code text={source} />}
+            <CodeHeader label={label} text={source} copy={copy}>
                 <Button title={caption} press={() => show(true)}>
                     {block.code?.preview ? (
                         <T color={c.live}>{caption}</T>
                     ) : (
-                        <Icon name="Expand" size={20} color={c.sub} />
+                        <Icon name="Expand" size={layout.smallIcon} color={c.sub} />
                     )}
                 </Button>
-            </View>
-            <Text ref={useMatchPlace(part, drawn.length)} selectable style={[styles.code, face(c.type?.mono), { color: c.ink }]}>
-                <Marked part={part} text={drawn} />
+            </CodeHeader>
+            <Text ref={useMatchPlace(part, drawn.length)} selectable style={[codeStyles.text, face(c.type?.mono), { color: c.ink }]}>
+                {block.code?.preview ? <Marked part={part} text={drawn} />
+                    : <CodeWords part={part} source={drawn} language={block.language} />}
             </Text>
             {open && (
                 <Modal presentationStyle="fullScreen" onRequestClose={close} supportedOrientations={['portrait', 'landscape']}>
@@ -238,7 +226,7 @@ function Code({ block, copy, part }: { block: ReplyBlock; copy: boolean; part: s
                                     alignItems: 'flex-end',
                                 }}
                             >
-                                <Copy code text={source} />
+                                <Copy icon code text={source} />
                             </View>
                         )}
                     </SafeAreaView>
@@ -273,7 +261,7 @@ function Block({ block, copy, index }: { block: ReplyBlock; copy: boolean; index
                 style={[
                     s.fill,
                     block.quoted && { borderLeftWidth: 3, borderColor: c.line, paddingLeft: 12 },
-                    code && [styles.snippet, { backgroundColor: c.panel }],
+                    code && [codeStyles.frame, { backgroundColor: c.panel }],
                 ]}
             >
                 {code ? (

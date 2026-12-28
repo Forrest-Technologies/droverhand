@@ -1445,6 +1445,7 @@
         "client/src/ChatComposer.tsx",
         "client/src/ChatLiveFooter.tsx",
         "client/src/ChatMessageItem.tsx",
+        "client/src/ToolCallLine.tsx",
         "client/src/chatScroll.ts",
         "client/src/App.tsx",
         "client/src/TimestampLabel.tsx",
@@ -1804,7 +1805,8 @@
       "tested": "sample",
       "sources": [
         "client/src/Reply.tsx",
-        "client/src/ReplyLinks.tsx"
+        "client/src/ReplyLinks.tsx",
+        "client/src/CodeBlock.tsx"
       ],
       "tests": [
         "client/tests/wire.test.mjs"
@@ -2663,6 +2665,7 @@
         "ListProjects",
         "CommentOnBoardCard",
         "ConfigureProjectBoard",
+        "SetBoardPreference",
         "CreateBoardCard",
         "EditBoardCard",
         "ReadBoardCard",
@@ -2684,6 +2687,7 @@
         "getProject",
         "commentOnBoardCard",
         "configureBoard",
+        "setBoardPreference",
         "createBoardCard",
         "editBoardCard",
         "projectBoard",

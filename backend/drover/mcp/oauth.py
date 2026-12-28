@@ -63,6 +63,10 @@ class RegisteredClient:
     client_secret: str | None = field(default=None, repr=False)
 
 
+class RedirectRefusedError(ValueError):
+    """The sign-in service registers clients, but not with this redirect address."""
+
+
 class OAuthRefreshError(ValueError):
     def __init__(self, message: str, *, sign_in_required: bool = False) -> None:
         super().__init__(message)
@@ -328,6 +332,12 @@ async def register_client(
                 "token_endpoint_auth_method": "none",
             },
         )
+    if (
+        response.status == 400
+        and isinstance(response.body, dict)
+        and response.body.get("error") == "invalid_redirect_uri"
+    ):
+        raise RedirectRefusedError("The sign-in service refused the redirect address.")
     if response.status not in (200, 201) or not isinstance(response.body, dict):
         raise ValueError("The sign-in service did not register the client.")
     client_id = response.body.get("client_id")

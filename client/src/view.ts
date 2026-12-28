@@ -6,6 +6,7 @@ import { attachLookups, isLookup, readLookup } from './lookups.ts'
 import { readConnectOffer } from './toolCatalog.ts'
 import { readPageLink } from './pages.ts'
 import { proposedConnection, readProposal } from './proposal.ts'
+import { attachToolResults, type ToolCall } from './toolCalls.ts'
 import { readCard, validId } from './agentCards.ts'
 import { readCharacter } from './character.ts'
 import type { Activity, Bot, History, Message, Person, Reaction, StoredFile, Thread } from './client.ts'
@@ -204,6 +205,7 @@ export function projectMessage(value: unknown, userId: string): Message {
     const skills: ReferenceMark[] = []
     const files: StoredFile[] = []
     const tools: string[] = []
+    const calls: ToolCall[] = []
     const links: { title: string; site: string; address: string }[] = []
     let quote: Message['quote']
     let pageQuote: Message['pageQuote']
@@ -235,7 +237,18 @@ export function projectMessage(value: unknown, userId: string): Message {
                 text.push('@' + skill.name)
             }
         }
-        if (item.kind === 'tool_call' && typeof item.toolName === 'string') tools.push(toolLabel(item.toolName, item.arguments))
+        if (item.kind === 'tool_call' && typeof item.toolName === 'string') {
+            const label = toolLabel(item.toolName, item.arguments)
+            tools.push(label)
+            if (typeof item.toolCallId === 'string') {
+                calls.push({
+                    id: item.toolCallId,
+                    name: item.toolName,
+                    label,
+                    ...(typeof item.arguments === 'string' && { arguments: item.arguments }),
+                })
+            }
+        }
         if ((item.kind === 'file' || item.kind === 'image') && item.file && typeof item.file === 'object') {
             files.push(projectFile(item.file as Record<string, unknown>))
         }
@@ -275,6 +288,7 @@ export function projectMessage(value: unknown, userId: string): Message {
     if (typeof record.model === 'string') message.model = record.model
     if (typeof record.steerableRunId === 'string') message.steerableRunId = record.steerableRunId
     if (record.withheld === true) message.withheld = true
+    if (calls.length) message.toolCalls = calls
     if (links.length) message.links = links
     if (quote) message.quote = quote
     if (pageQuote) message.pageQuote = pageQuote
@@ -319,6 +333,7 @@ export function projectHistory(thread: Thread, page: unknown, userId: string): H
     if (thread.isYours) attachNotes(history.messages, record.messages)
     attachConnectOffers(history.messages, record.messages)
     attachProposals(history.messages, record.messages)
+    attachToolResults(history.messages, record.messages)
     if (typeof record.next === 'string' && record.next) history.next = record.next
     return history
 }

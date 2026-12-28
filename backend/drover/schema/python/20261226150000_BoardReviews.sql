@@ -1,3 +1,4 @@
+SET LOCAL lock_timeout = '750ms';
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS board_review boolean NOT NULL DEFAULT false;
 ALTER TABLE board_sources ADD COLUMN IF NOT EXISTS review_member uuid;
 ALTER TABLE board_sources ADD COLUMN IF NOT EXISTS review_bot uuid;
@@ -16,6 +17,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS board_review_once ON board_events(space_id,sou
 CREATE OR REPLACE FUNCTION public.withdraw_board_review() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog, public, pg_temp AS $$
 BEGIN
+    IF TG_TABLE_NAME<>'board_sources' AND NOT EXISTS (SELECT FROM board_sources) THEN
+        RETURN NULL;
+    END IF;
     IF TG_TABLE_NAME='board_sources' THEN
         UPDATE runs r SET cancel_requested_at=now()
         WHERE r.board_review AND r.board_project_id=OLD.project_id

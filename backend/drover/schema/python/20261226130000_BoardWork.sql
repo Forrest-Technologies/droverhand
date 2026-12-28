@@ -1,3 +1,4 @@
+SET LOCAL lock_timeout = '750ms';
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS board_reported boolean NOT NULL DEFAULT false;
 -- An attempt is a private run. A deleted project must never turn one into a normal chat run.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS board_project_id uuid;
@@ -7,11 +8,7 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS board_retry smallint NOT NULL DEFAULT 
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS fk_runs_board_card;
 ALTER TABLE runs ADD CONSTRAINT fk_runs_board_card
     FOREIGN KEY(space_id,board_project_id,board_number)
-    REFERENCES board_cards(space_id,project_id,number) ON DELETE SET NULL (board_project_id);
-CREATE UNIQUE INDEX IF NOT EXISTS one_board_attempt ON runs(space_id,board_project_id,board_number)
-    WHERE board_number IS NOT NULL AND status IN ('queued','running','waiting');
-CREATE INDEX IF NOT EXISTS board_run_history ON runs(space_id,board_project_id,board_number)
-    WHERE board_project_id IS NOT NULL;
+    REFERENCES board_cards(space_id,project_id,number) ON DELETE SET NULL (board_project_id) NOT VALID;
 -- Regranting access must not revive an unanswered approval. These triggers run with the
 -- caller's privileges and the same space isolation as every other run update.
 CREATE OR REPLACE FUNCTION public.stop_board_work() RETURNS trigger
