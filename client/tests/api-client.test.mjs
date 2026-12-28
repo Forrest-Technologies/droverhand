@@ -501,7 +501,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
     assert.equal(actions.length, 92)
     const extraActions = new Set([
         'boardRepositories', 'connectBoardRepository', 'removeBoardRepository', 'confirmBoardPull',
-        'projectBoard', 'configureBoard', 'createBoardCard', 'readBoardCard', 'editBoardCard', 'commentOnBoardCard',
+        'projectBoard', 'configureBoard', 'setBoardPreference', 'createBoardCard', 'readBoardCard', 'editBoardCard', 'commentOnBoardCard',
         ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...spaceRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
         'saveAttachment', 'openHtmlPreview',
