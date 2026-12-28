@@ -463,8 +463,8 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Current source: [client/src/ProjectBoard.tsx](../../client/src/ProjectBoard.tsx), [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx)
 - Old source: [src/Drover.Native/Pages/Projects/ProjectListPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectListPage.cs), [src/Drover.Native/Pages/Projects/ProjectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectPage.cs)
 - Old routes: `/projects`, `/projects/{ProjectId}`, `/projects/{ProjectId}/chat/{BotId}/{SideChat}`
-- Server operations: `ListProjects`, `CommentOnBoardCard`, `ConfigureProjectBoard`, `CreateBoardCard`, `EditBoardCard`, `ReadBoardCard`, `ReadProjectBoard`, `CreateProject`, `GetProject`, `UpdateProject`, `ListProjectThreads`, `SetThreadProject`
-- Client actions: `projects`, `project`, `getProject`, `commentOnBoardCard`, `configureBoard`, `createBoardCard`, `editBoardCard`, `projectBoard`, `readBoardCard`, `createProject`, `editProject`
+- Server operations: `ListProjects`, `CommentOnBoardCard`, `ConfigureProjectBoard`, `SetBoardPreference`, `CreateBoardCard`, `EditBoardCard`, `ReadBoardCard`, `ReadProjectBoard`, `CreateProject`, `GetProject`, `UpdateProject`, `ListProjectThreads`, `SetThreadProject`
+- Client actions: `projects`, `project`, `getProject`, `commentOnBoardCard`, `configureBoard`, `setBoardPreference`, `createBoardCard`, `editBoardCard`, `projectBoard`, `readBoardCard`, `createProject`, `editProject`
 - Bot settings: `secondary.project_bot_scope`
 
 ### projects.files

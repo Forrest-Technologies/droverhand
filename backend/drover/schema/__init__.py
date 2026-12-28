@@ -81,6 +81,7 @@ _PYTHON = (
     ("20261226110000_MemoryThinking", True),
     ("20261226110000_ChatsFollowDefault", True),
     ("20261227100000_PlanDueDates", True),
+    ("20261226115000_BoardMemberIndex", False),
     ("20261226120000_ProjectBoards", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)

@@ -7,7 +7,10 @@ This is the design for optional shared work in Projects. The [tracker](../capabi
 ## Plan work together
 
 A space owner or admin enables a board on a project within the deployment and space limits.
-AllowProjectBoards and AllowGitHostEvents default on for self-hosting and off for hosted deployments.
+Both AllowProjectBoards and AllowGitHostEvents start off. Hosted deployments keep them off.
+After all replicas are upgraded, self-hosted operators can set
+`Drover__Policy__Rules__AllowProjectBoards=true` on workers first and then APIs
+(`DROVER_PROJECT_BOARDS=true` in Compose). Repository events require a separate opt-in.
 Each project starts without a board. Disabling one freezes its data and prevents reads, writes and
 new attempts. Re-enabling requires fresh automation consent. Project deletion must explicitly include
 the board even when disabled. Conversations survive. Shared cards never expose private thread or run
@@ -126,7 +129,13 @@ change to develop after its prerequisite lands.
 
 ## Human board API
 
-Project summaries carry `boardsAllowed` and nullable `boardEnabled`. Null means there is no
+In Projects → Details → Show optional tools, choose Show project boards. This personal
+preference starts off for every membership, including existing owners. PUT
+`/api/spaces/{spaceId}/projects/board-preference` saves the choice for this space across devices.
+Hiding boards changes visibility only. It leaves shared data, access rights and previously
+authorized automation intact. Project removal always warns about existing history.
+
+Project summaries carry `showProjectBoards`, `boardsAllowed` and nullable `boardEnabled`. Null means there is no
 board. The switch lives on the project row so a project read needs no extra database trip.
 A manager uses Details to enable or disable the board. Deleting a project that has ever had
 one requires `includeBoard=true` after confirmation.

@@ -867,7 +867,7 @@
     },
     {
       "rule": "AllowProjectBoards",
-      "setting": "true",
+      "setting": "false",
       "isEnforced": true,
       "enforcedBy": "Project board access and card creation"
     },
