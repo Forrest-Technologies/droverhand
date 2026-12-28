@@ -190,6 +190,7 @@ def create_app(
     app.add_middleware(
         Boundary,
         rate_limit_pool=pool,
+        forge_events=policy.enabled("AllowProjectBoards") and policy.enabled("AllowGitHostEvents"),
         max_native_refreshes=policy.limit("MaxNativeRefreshesPerMinute"),
         max_voice_bytes=policy.limit("MaxVoiceRecordingBytes"),
         max_file_bytes=files.max_file_bytes,

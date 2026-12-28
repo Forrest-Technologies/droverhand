@@ -85,6 +85,7 @@ _PYTHON = (
     ("20261226120000_ProjectBoards", True),
     ("20261226130000_BoardWork", True),
     ("20261226131000_BoardRunIndexes", False),
+    ("20261226132000_BoardWorkGuards", True),
     ("20261226140000_BoardRepositories", True),
     ("20261226150000_BoardReviews", True),
 )
