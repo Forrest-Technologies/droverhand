@@ -295,9 +295,12 @@ async def test_board_upgrade_window(
 async def test_boards_expand_a_populated_database_without_activating_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from isolation_harness import open_app_pool
     from test_crew_postgres import _seed
 
+    from drover.data import DatabasePool, TenantContext, TenantScope
     from drover.data.migrations import BOARD_ADDITIONS
+    from drover.worker.ledger import claim_next
 
     previous = tuple(step for step in schema._PYTHON_STEPS if step.name not in BOARD_ADDITIONS)
     assert BOARD_ADDITIONS <= set(PYTHON_MIGRATIONS)
@@ -307,11 +310,20 @@ async def test_boards_expand_a_populated_database_without_activating_work(
             await migrate(db)
         await db.execute("RESET ROLE")
         seed = await _seed(db)
-        project, run = uuid4(), uuid4()
+        project, run, thread = uuid4(), uuid4(), uuid4()
         await db.execute(
             "INSERT INTO projects(id,space_id,name,instructions) VALUES($1,$2,'Existing','Keep')",
             project,
             seed.space,
+        )
+        await db.execute(
+            """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,project_id,last_activity_at)
+                VALUES($1,$2,$3,$4,$3,'chat',$5,now())""",
+            thread,
+            seed.space,
+            seed.owner,
+            seed.caller,
+            project,
         )
         await db.execute(
             """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
@@ -319,7 +331,7 @@ async def test_boards_expand_a_populated_database_without_activating_work(
                 VALUES($1,$2,$3,$4,$5,'message',$1,0,'queued',false,0,0)""",
             run,
             seed.space,
-            uuid4(),
+            thread,
             seed.caller,
             seed.owner,
         )
@@ -343,9 +355,26 @@ async def test_boards_expand_a_populated_database_without_activating_work(
         assert await db.fetchval("SELECT bool_and(NOT show_project_boards) FROM memberships")
         assert not await db.fetchval("SELECT EXISTS(SELECT FROM tools WHERE name LIKE 'board.%')")
         assert not await db.fetchval("SELECT EXISTS(SELECT FROM board_sources)")
-        await db.execute("UPDATE bots SET instructions='Changed' WHERE id=$1", seed.caller)
+        pool = DatabasePool(await open_app_pool(await db.fetchval("SELECT current_database()")))
+        try:
+            async with db.transaction():
+                await db.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1,2176))", str(seed.space)
+                )
+                async with TenantScope(
+                    pool.raw_pool, TenantContext(seed.space, seed.owner)
+                ).begin() as work:
+                    await work.connection.execute("SET LOCAL lock_timeout = '500ms'")
+                    await work.connection.execute(
+                        "UPDATE bots SET instructions='Changed' WHERE id=$1", seed.caller
+                    )
+                    await work.commit()
+            claim = await claim_next(pool)
+            assert claim and claim.thread == thread and claim.run == run and not claim.board_work
+        finally:
+            await pool.close()
         assert await db.fetchval(
-            """SELECT status='queued' AND board_number IS NULL AND NOT board_review
+            """SELECT status='running' AND board_number IS NULL AND NOT board_review
                 AND cancel_requested_at IS NULL FROM runs WHERE id=$1""",
             run,
         )
