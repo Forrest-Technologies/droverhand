@@ -1,5 +1,6 @@
 DO $repair$
 BEGIN
+    SET LOCAL lock_timeout = '750ms';
     IF EXISTS (SELECT FROM pg_index WHERE indexrelid=to_regclass('public.one_board_attempt') AND NOT indisvalid) THEN
         DROP INDEX public.one_board_attempt;
     END IF;
@@ -10,6 +11,7 @@ CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS one_board_attempt ON runs(space_i
 
 DO $repair$
 BEGIN
+    SET LOCAL lock_timeout = '750ms';
     IF EXISTS (SELECT FROM pg_index WHERE indexrelid=to_regclass('public.board_run_history') AND NOT indisvalid) THEN
         DROP INDEX public.board_run_history;
     END IF;
