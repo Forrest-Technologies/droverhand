@@ -84,6 +84,9 @@ class SyntheticProvider:
     async def pause(self, handle: Handle) -> None:
         self.paused.add(handle.provider_id)
 
+    async def needs_wake(self, handle: Handle) -> bool:
+        return handle.provider_id in self.paused
+
     async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
         assert idle_seconds > 0
         self.resumed_specs.append(handle.recovery_spec)
@@ -484,6 +487,18 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         screen = await owner_client.post(path + "/screen")
         assert screen.status_code == 200 and screen.headers["content-type"] == "image/png"
         assert screen.headers["cache-control"] == "no-store"
+
+        # The provider stopped independently while the database still says running.
+        provider_id = "provider-" + sandbox_id.hex
+        provider.paused.add(provider_id)
+        assert (await owner_client.post(path + "/screen?wake=false")).status_code == 409
+        assert provider_id in provider.paused
+        assert (await owner_client.post(path + "/screen")).status_code == 200
+        assert provider_id not in provider.paused
+        provider.paused.add(provider_id)
+        recovered = await owner_client.post(path + "/commands", json={"command": "printf awake"})
+        assert recovered.status_code == 200 and recovered.json()["newSandbox"] is False
+        assert provider_id not in provider.paused and len(provider.created) == 1
 
         clicked = await owner_client.post(path + "/input", json={"kind": "click", "x": 2, "y": 3})
         assert clicked.status_code == 204

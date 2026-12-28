@@ -569,6 +569,18 @@ class DockerSandboxProvider:
             {204, 304},
         )
 
+    async def needs_wake(self, handle: Handle) -> bool:
+        # Another process may have stopped it since the last exec. Check before sending work.
+        try:
+            await self._look(handle)
+        except DockerSandboxGoneError:
+            return True
+        except DockerAdapterError as error:
+            if error.failure != SandboxFailure.NOT_RUNNING:
+                raise
+            return True
+        return False
+
     @_changes_the_container
     async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
         del idle_seconds
@@ -576,6 +588,11 @@ class DockerSandboxProvider:
             found = await self._verified(handle)
         except DockerSandboxGoneError:
             found = await self._restore_stopped(handle)
+        else:
+            # A stopped container can outlive its isolated network during cleanup.
+            spec = handle.recovery_spec
+            if not _running(found) and spec is not None and spec.network != "off":
+                await self.set_network_policy(handle, spec.network, spec.allowed_hosts)
         running = _running(found)
         self._displays.forget(handle.provider_id)
         if not running:
@@ -600,8 +617,12 @@ class DockerSandboxProvider:
 
     @_changes_the_container
     async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
-        del idle_seconds
-        await self._verified(handle)
+        try:
+            found = await self._verified(handle)
+        except DockerSandboxGoneError:
+            return await self.resume(handle, idle_seconds)
+        if not _running(found):
+            return await self.resume(handle, idle_seconds)
         self._displays.forget(handle.provider_id)
         # Stop, then start: the two calls the engine gate and the socket proxy allow. The engine's
         # own restart call is not on either list.

@@ -1376,3 +1376,30 @@ async def test_network_recovery_failure_preserves_home_until_retry() -> None:
     network["Internal"] = True
     assert (await provider.resume(handle, 300)).was_paused
     assert gate.volume is home
+
+
+@pytest.mark.parametrize("pruned", [True, False])
+async def test_wake_repairs_missing_network_before_first_command(pruned: bool) -> None:
+    gate = NetworkGate()
+    provider = DockerSandboxProvider(gate, DockerSettings(egress_port=8080), lambda _: uuid4().hex)
+    assert await provider.settle()
+    spec = Spec(uuid4(), uuid4(), uuid4(), "allowlist", ("example.test",), None, True, 2, 512, 300)
+    handle = replace(await provider.create(spec), recovery_spec=spec)
+    home = gate.volume
+    assert not await provider.needs_wake(handle)
+    assert gate.container is not None
+    if pruned:
+        gate.container = None
+    else:
+        gate.container["State"] = {"Running": False}
+    gate.networks.clear()
+    assert await provider.needs_wake(handle)
+    resumed = await provider.resume(handle, 300)
+    assert not await provider.needs_wake(resumed)
+    assert gate.server_id in gate.networks[f"drover-net-{spec.idempotency_key.hex}"]["Containers"]
+    output = [part async for part in provider.run(resumed, Command("pwd", (), 10))]
+    assert output[-1].exit_code == 0 and gate.volume is home
+    await provider.pause(handle)
+    gate.container = None
+    restarted = await provider.restart(handle, 300)
+    assert not await provider.needs_wake(restarted) and gate.volume is home
