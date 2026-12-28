@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -272,6 +273,30 @@ class EngineTransport(Protocol):
     ) -> AsyncIterator[bytes]: ...
 
 
+_LOG = logging.getLogger(__name__)
+
+
+def _engine_failure_reason(body: bytearray) -> str:
+    # Engine responses may echo tenant data. Only emit fixed categories.
+    message = body[:4096].lower()
+    for marker, reason in (
+        (b"no such image", "image missing"),
+        (b"no such volume", "volume missing"),
+        (b"no such container", "container missing"),
+        (b"no space left", "storage full"),
+        (b"overlap", "subnet overlap"),
+        (b"already exists", "already exists"),
+        (b"already in use", "name in use"),
+        (b"not manually attachable", "network not attachable"),
+        (b"network", "network failure"),
+        (b"permission denied", "permission denied"),
+        (b"mount", "mount failure"),
+    ):
+        if marker in message:
+            return reason
+    return "refused"
+
+
 class EngineGateTransport:
     """HTTP and Docker-upgrade transport whose only endpoint is the engine gate."""
 
@@ -307,6 +332,8 @@ class EngineGateTransport:
                 status = response.status
         except (aiohttp.ClientError, OSError, TimeoutError) as error:
             raise DockerAdapterError("The sandbox engine is unavailable.") from error
+        if status >= 400 and not (status == 404 and method in {"GET", "DELETE"}):
+            _LOG.warning("Sandbox engine HTTP %d (%s)", status, _engine_failure_reason(content))
         return EngineReply(status, bytes(content))
 
     async def close(self) -> None:
@@ -432,6 +459,20 @@ def _changes_the_container[M: Callable[..., Awaitable[object]]](method: M) -> M:
         provider._forget(handle.provider_id)
         try:
             return await method(provider, handle, *rest, **named)
+        except Exception as error:
+            # Identify the failing check without logging exceptions, paths or request data.
+            cause = error.__cause__ or error
+            trace = cause.__traceback__
+            while trace and trace.tb_next:
+                trace = trace.tb_next
+            _LOG.warning(
+                "Sandbox %s failed (%s in %s at line %d)",
+                method.__name__,
+                type(cause).__name__,
+                trace.tb_frame.f_code.co_name if trace else "unknown",
+                trace.tb_lineno if trace else 0,
+            )
+            raise
         finally:
             provider._forget(handle.provider_id)
 
@@ -526,16 +567,7 @@ class DockerSandboxProvider:
             raise _not_supported("This server has no desktop sandbox image.")
         name = _name(spec.idempotency_key)
         async with self._create_lock:
-            network = None
-            if spec.network != "off":
-                if self._issue_egress is None:
-                    raise DockerAdapterError("The sandbox egress broker is unavailable.")
-                try:
-                    network = await self._networks.ensure(name, spec.idempotency_key)
-                except NetworkError as failure:
-                    raise DockerAdapterError(
-                        "The sandbox egress network could not be prepared."
-                    ) from failure
+            network = await self._prepare_network(name, spec.idempotency_key, spec.network)
             existing = await self._inspect(name)
             if existing is not None:
                 token = self._recent.get(name)
@@ -578,31 +610,61 @@ class DockerSandboxProvider:
             {204, 304},
         )
 
+    async def needs_wake(self, handle: Handle) -> bool:
+        # Another process may have stopped it since the last exec. Check before sending work.
+        try:
+            await self._look(handle)
+        except DockerSandboxGoneError:
+            return True
+        except DockerAdapterError as error:
+            if error.failure != SandboxFailure.NOT_RUNNING:
+                raise
+            return True
+        return False
+
     @_changes_the_container
     async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
         del idle_seconds
-        found = await self._verified(handle)
+        try:
+            found = await self._verified(handle)
+        except DockerSandboxGoneError:
+            found = await self._restore_stopped(handle)
+        else:
+            # A stopped container can outlive its isolated network during cleanup.
+            spec = handle.recovery_spec
+            if not _running(found) and spec is not None and spec.network != "off":
+                await self.set_network_policy(handle, spec.network, spec.allowed_hosts)
         running = _running(found)
         self._displays.forget(handle.provider_id)
         if not running:
-            await self._expect(
-                await self._engine.request(
-                    "POST", f"{_API}/containers/{_segment(handle.provider_id)}/start"
-                ),
-                {204, 304},
-            )
+            path = f"{_API}/containers/{_segment(handle.provider_id)}/start"
+            reply = await self._engine.request("POST", path)
+            # A prune can race the inspection. Retry once, only for a missing container.
+            if (
+                reply.status == 404
+                and handle.recovery_spec is not None
+                and await self._inspect(handle.provider_id) is None
+            ):
+                await self._restore_stopped(handle)
+                reply = await self._engine.request("POST", path)
+            await self._expect(reply, {204, 304})
         return Handle(
             handle.provider_id,
             handle.space_id,
             handle.group_id,
             handle.access_token,
             was_paused=not running,
+            stored_key=handle.stored_key,
         )
 
     @_changes_the_container
     async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
-        del idle_seconds
-        await self._verified(handle)
+        try:
+            found = await self._verified(handle)
+        except DockerSandboxGoneError:
+            return await self.resume(handle, idle_seconds)
+        if not _running(found):
+            return await self.resume(handle, idle_seconds)
         self._displays.forget(handle.provider_id)
         # Stop, then start: the two calls the engine gate and the socket proxy allow. The engine's
         # own restart call is not on either list.
@@ -611,11 +673,47 @@ class DockerSandboxProvider:
         await self._expect(await self._engine.request("POST", f"{container}/start"), {204, 304})
         return handle
 
+    async def _restore_stopped(self, handle: Handle) -> dict[str, Any]:
+        """Recover a sandbox without ever rolling back its existing home."""
+        spec = handle.recovery_spec
+        if spec is None:
+            raise DockerSandboxGoneError("The sandbox container is missing.")
+        if (
+            spec.space_id != handle.space_id
+            or spec.group_id != handle.group_id
+            or _name(spec.idempotency_key) != handle.provider_id
+        ):
+            raise _handle_mismatch()
+        home = await self._home(handle)
+        if home is None:
+            raise DockerSandboxGoneError("The sandbox no longer exists.")
+        labels = _labels(spec, handle.access_token)
+        # _home has checked the token when present or verified the legacy volume identity.
+        if any(
+            home["Labels"].get(key) != value
+            for key, value in labels.items()
+            if key != "drover.token"
+        ):
+            raise _handle_mismatch()
+        if spec.network not in self.capabilities.networks:
+            raise _not_supported("This Docker adapter cannot provide that network setting.")
+        network = await self._prepare_network(
+            handle.provider_id, spec.idempotency_key, spec.network
+        )
+        # Initial provisioning may delete its new volume on failure. This one holds user data.
+        reply = await self._engine.request(
+            "POST",
+            f"{_API}/containers/create?name={handle.provider_id}",
+            self._profile(spec, handle.provider_id, labels, network),
+        )
+        await self._expect(reply, {201})
+        return await self._verified(handle)
+
     async def describe(self, handle: Handle) -> SandboxInfo:
         # A container has no end time of its own: the sweeper pauses it when it goes idle.
         found = await self._inspect(handle.provider_id)
         if found is None:
-            return SandboxInfo("gone")
+            return SandboxInfo("stopped" if await self._home(handle) is not None else "gone")
         _check(found, handle)
         return SandboxInfo("running" if _running(found) else "stopped")
 
@@ -644,26 +742,40 @@ class DockerSandboxProvider:
         del allowed_hosts  # The broker reads the current tenant policy on every connection.
         # SetNetworkPolicy: the handle is checked first (a read), then the setting, so a foreign
         # or gone handle is refused as such whatever it asks for.
-        found = await self._verified(handle)
+        try:
+            found = await self._verified(handle)
+        except DockerSandboxGoneError:
+            if (
+                handle.recovery_spec is not None
+                and network == handle.recovery_spec.network
+                and network in self.capabilities.networks
+                and await self._home(handle) is not None
+            ):
+                # Resume creates the container under the sandbox operation lock.
+                return handle
+            raise
         if network not in self.capabilities.networks:
             raise _not_supported("This Docker adapter cannot provide that network setting.")
         current = _network_mode(found)
-        desired: str | None = None
-        if network != "off":
-            if self._issue_egress is None:
-                raise DockerAdapterError("The sandbox egress broker is unavailable.")
-            try:
-                desired = await self._networks.ensure(handle.provider_id, _container_key(found))
-            except NetworkError as failure:
-                raise DockerAdapterError(
-                    "The sandbox egress network could not be prepared."
-                ) from failure
+        desired = await self._prepare_network(handle.provider_id, _container_key(found), network)
         if current == (desired or "none"):
             return handle
         await self._recreate_for_network(handle, found, desired)
         if desired is None:
             await self._networks.remove(handle.provider_id)
         return handle
+
+    async def _prepare_network(self, name: str, key: UUID, network: str) -> str | None:
+        if network == "off":
+            return None
+        if self._issue_egress is None:
+            raise DockerAdapterError("The sandbox egress broker is unavailable.")
+        try:
+            return await self._networks.ensure(name, key)
+        except NetworkError as failure:
+            raise DockerAdapterError(
+                "The sandbox egress network could not be prepared."
+            ) from failure
 
     async def _recreate_for_network(
         self,
@@ -1175,11 +1287,13 @@ class DockerSandboxProvider:
     async def _home(self, handle: Handle) -> dict[str, Any] | None:
         """The volume of the sandbox's home folder, refused when it is another sandbox's."""
         volume = await self._inspect_volume(handle.provider_id)
-        if volume is not None and not _volume_matches(
-            volume, handle.space_id, handle.group_id, handle.access_token
-        ):
-            raise DockerAdapterError("The sandbox volume identity did not match its record.")
-        return volume
+        if volume is None:
+            return None
+        if _volume_matches(volume, handle.space_id, handle.group_id, handle.access_token):
+            return volume
+        if _legacy_home_matches(volume, handle):
+            return volume
+        raise DockerAdapterError("The sandbox volume identity did not match its record.")
 
     async def _ensure_volume(
         self,
@@ -1502,6 +1616,22 @@ def _container_key(container: Mapping[str, Any]) -> UUID:
         raise DockerAdapterError(
             "The sandbox identity did not match its provider record."
         ) from failure
+
+
+def _legacy_home_matches(volume: Mapping[str, Any], handle: Handle) -> bool:
+    """The .NET adapter put the token hash on the container only."""
+    labels = volume.get("Labels")
+    key = handle.stored_key
+    return (
+        key is not None
+        and _name(key) == handle.provider_id == volume.get("Name")
+        and isinstance(labels, dict)
+        and "drover.token" not in labels
+        and labels.get("drover.managed") == "true"
+        and labels.get("drover.key") == str(key)
+        and labels.get("drover.space") == str(handle.space_id)
+        and labels.get("drover.group") == str(handle.group_id)
+    )
 
 
 def _volume_matches(volume: Mapping[str, Any], space: UUID, group: UUID, token: str) -> bool:

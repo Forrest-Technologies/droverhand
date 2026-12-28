@@ -56,7 +56,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Pages a bot keeps, that open full screen, refresh, and can be asked about](../capabilities.md#chatpages) | 5 | Implemented |
 | [Files library of what bots made, with earlier versions](../capabilities.md#fileslibrary) | 2 | Implemented |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | 1 | Implemented |
-| [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | 12 | Implemented |
+| [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | 13 | Implemented |
 | [Project files: list and upload](../capabilities.md#projectsfiles) | 2 | Implemented |
 | [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | 3 | Implemented |
 | [See the crew and its tree](../capabilities.md#botslist) | 2 | Implemented |

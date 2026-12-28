@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -57,6 +57,58 @@ def test_no_date_is_made_up() -> None:
     for words, said in (("friday", None), ("soon", SAID), ("friday 25:00", SAID)):
         with pytest.raises(ValueError):
             evidence.due_at(words, said, OSLO)
+
+
+NOBODY_MEANS = (
+    "0001-01-01",
+    "0001-01-01T00:00:00Z",
+    "0001-01-01T00:00:00",
+    "1969-12-31T12:00:00Z",
+    "9999-12-31",
+    "9999-12-31T23:59:59Z",
+)
+
+
+@pytest.mark.parametrize("words", NOBODY_MEANS)
+@pytest.mark.parametrize("zone", ["America/New_York", "UTC", "Pacific/Auckland"])
+def test_a_date_nobody_means_is_no_due_date(words: str, zone: str) -> None:
+    with pytest.raises((ValueError, OverflowError)):
+        evidence.due_at(words, SAID, ZoneInfo(zone))
+
+
+def test_a_date_long_past_or_far_ahead_can_be_due() -> None:
+    for words in ("1970-01-02", "9998-12-30"):
+        assert evidence.due_at(words, SAID, OSLO) is not None
+
+
+@pytest.mark.parametrize("name", ["goals", "upcoming", "loops", "ideas"])
+async def test_a_bot_that_sends_the_year_1_is_told_how_to_give_no_date(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, name: str
+) -> None:
+    access, bot = await _seed(database)
+    claim = await _claim(database, app_pool, access, bot)
+    asked = {"operation": "add", "list": name, "text": "Learn to sail"}
+    for due in NOBODY_MEANS:
+        found = await _plan(app_pool, claim, "plan_update", **asked, due=due)
+        assert found.is_error and "an empty string to clear it" in str(found.result), due
+    read = await _plan(app_pool, claim, "plan_read")
+    assert cast("dict[str, Any]", read.result)[name] == []
+
+    added = await _plan(app_pool, claim, "plan_update", **asked, due="")
+    assert not added.is_error
+    entry = cast("dict[str, Any]", added.result)["entry"]
+    assert entry["due"] is None
+    changed = await _plan(
+        app_pool,
+        claim,
+        "plan_update",
+        operation="change",
+        list=name,
+        text="Learn to sail",
+        entry_id=entry["id"],
+        due=NOBODY_MEANS[1],
+    )
+    assert changed.is_error
 
 
 def test_a_later_moment_of_one_source_is_news_and_the_same_moment_is_not() -> None:

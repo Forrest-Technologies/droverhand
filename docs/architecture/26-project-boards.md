@@ -7,7 +7,10 @@ This is the design for optional shared work in Projects. The [tracker](../capabi
 ## Plan work together
 
 A space owner or admin enables a board on a project within the deployment and space limits.
-AllowProjectBoards and AllowGitHostEvents default on for self-hosting and off for hosted deployments.
+Both AllowProjectBoards and AllowGitHostEvents start off. Hosted deployments keep them off.
+After all replicas are upgraded, self-hosted operators can set
+`Drover__Policy__Rules__AllowProjectBoards=true` on workers first and then APIs
+(`DROVER_PROJECT_BOARDS=true` in Compose). Repository events require a separate opt-in.
 Each project starts without a board. Disabling one freezes its data and prevents reads, writes and
 new attempts. Re-enabling requires fresh automation consent. Project deletion must explicitly include
 the board even when disabled. Conversations survive. Shared cards never expose private thread or run
@@ -91,6 +94,31 @@ delegation and personal context from automated review. Only supply bounded metad
 bound repository. Initialize a baseline at opt-in and reject events created before consent, including
 redeliveries after a rebind. Disconnecting revokes consent and cancels pending automation.
 
+## Rolling out on an existing server
+
+The first change in the stack is a compatibility release. Build and retain it separately
+before applying the rest of the stack. A server from before that release refuses newer
+migration history. Do not apply the schema to a database it still serves.
+
+1. Verify a restorable backup and rehearse against a populated copy. Roll the compatibility
+   release to all API and worker replicas with `DROVER_BOARD_UPGRADE=1` in their process
+   environment. Keep the existing schema. Drain old replicas and verify readiness and chat
+   traffic. The temporary setting accepts only the listed board additions and disables
+   prepared statement caching across row shape changes. Check capacity with this setting.
+2. Apply the full stack's migrations once using a dedicated migration owner while the
+   compatibility release serves traffic. Monitor lock waits, disk space, ordinary writes
+   and readiness. Stop on contention or an unexpected migration. Retry a failed concurrent
+   index build before proceeding.
+3. Roll out the full build without the temporary setting. Verify readiness, existing projects,
+   chat, bot runs and Git access before permitting any board use. Never mix old workers with
+   active board runs. Keep the previous compatibility release available until activation.
+4. Before activation, roll back the application to the compatibility release with the setting
+   and leave the additive schema in place. After activation, disable automation, drain board
+   work and use a board-aware build for recovery. Never remove columns or migration records.
+
+A single process restart cannot provide continuous availability. Use overlapping healthy
+replicas with draining, or schedule a maintenance window for a single-instance installation.
+
 ## Delivery order
 
 Each [tracking issue](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+label:%22area:+boards%22)
@@ -101,7 +129,13 @@ change to develop after its prerequisite lands.
 
 ## Human board API
 
-Project summaries carry `boardsAllowed` and nullable `boardEnabled`. Null means there is no
+In Projects → Details → Show optional tools, choose Show project boards. This personal
+preference starts off for every membership, including existing owners. PUT
+`/api/spaces/{spaceId}/projects/board-preference` saves the choice for this space across devices.
+Hiding boards changes visibility only. It leaves shared data, access rights and previously
+authorized automation intact. Project removal always warns about existing history.
+
+Project summaries carry `showProjectBoards`, `boardsAllowed` and nullable `boardEnabled`. Null means there is no
 board. The switch lives on the project row so a project read needs no extra database trip.
 A manager uses Details to enable or disable the board. Deleting a project that has ever had
 one requires `includeBoard=true` after confirmation.

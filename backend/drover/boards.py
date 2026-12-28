@@ -18,7 +18,7 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.limits import _lower
 from drover.policy import Policy
-from drover.projects import boards_allowed, require_admin
+from drover.projects import BoardSetting, boards_allowed, require_admin
 
 Stage = Literal["backlog", "ready", "working", "review", "done", "dropped"]
 Number = Annotated[int, Field(gt=0, le=2147483647, strict=True)]
@@ -33,10 +33,6 @@ class Input(BaseModel):
         if isinstance(value, str) and "\x00" in value:
             raise ValueError("Invalid text")
         return value
-
-
-class BoardSetting(Input):
-    enabled: bool = Field(strict=True)
 
 
 class NewCard(Input):
@@ -343,7 +339,9 @@ def board_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
     ) -> BoardSetting:
         async with access(request, space_id, project_id) as board:
             await require_admin(board.work, space_id, board.user)
-            if not boards_allowed(
+            if not await board.work.connection.fetchval(
+                "SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space() AND user_id=sys.current_user_id() FOR SHARE"
+            ) or not boards_allowed(
                 policy,
                 await board.work.connection.fetchval(
                     "SELECT settings FROM spaces WHERE id=sys.current_space()"

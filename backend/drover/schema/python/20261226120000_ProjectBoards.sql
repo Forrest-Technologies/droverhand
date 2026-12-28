@@ -1,7 +1,8 @@
+SET LOCAL lock_timeout = '750ms';
 -- A null switch means this project has never had a board. Keep the counter across disable.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS board_enabled boolean;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS board_number integer NOT NULL DEFAULT 0;
-CREATE UNIQUE INDEX IF NOT EXISTS memberships_in_space ON memberships(space_id,id);
+ALTER TABLE memberships ADD COLUMN IF NOT EXISTS show_project_boards boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS board_cards (
     space_id uuid NOT NULL,

@@ -24,6 +24,8 @@ from drover.worker.execute import Runner
 from drover.worker.ledger import Claim, claim_next
 from drover.worker.tools import Governor
 
+BOARDS = Policy.resolve(overrides={"AllowProjectBoards": "true"})
+
 
 @pytest.fixture
 async def session(app_pool: DatabasePool) -> AsyncIterator[httpx.AsyncClient]:
@@ -34,7 +36,11 @@ async def session(app_pool: DatabasePool) -> AsyncIterator[httpx.AsyncClient]:
     )
     tickets = Tickets([Fernet.generate_key()])
     app = create_app(
-        app_pool, tickets, policy=Policy.resolve("self_hosted", {"MaxBoardCardsPerProject": "3"})
+        app_pool,
+        tickets,
+        policy=Policy.resolve(
+            "self_hosted", {"MaxBoardCardsPerProject": "3", "AllowProjectBoards": "true"}
+        ),
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -63,8 +69,20 @@ async def session(app_pool: DatabasePool) -> AsyncIterator[httpx.AsyncClient]:
             await client.put("board", json={"enabled": True}, headers={"authorization": bearer})
         ).status_code == 403
         assert (await client.get("board")).status_code == 404
+        pref = f"https://localhost{url}/board-preference"
+        assert not (await client.get("")).json()["showProjectBoards"]
+        assert (await client.put("board", json={"enabled": True})).status_code == 403
+        (await client.put(pref, json={"enabled": True})).raise_for_status()
+        assert (await client.get("")).json()["showProjectBoards"]
         (await client.put("board", json={"enabled": True})).raise_for_status()
         client.headers["authorization"] = bearer
+        assert not (await client.get("")).json()["showProjectBoards"]
+        (await client.put(pref, json={"enabled": True})).raise_for_status()
+        assert (await client.get("")).json()["showProjectBoards"]
+        (await client.put(pref, json={"enabled": False})).raise_for_status()
+        hidden = (await client.get("")).json()
+        assert not hidden["showProjectBoards"] and hidden["boardEnabled"]
+        (await client.put(pref, json={"enabled": True})).raise_for_status()
         yield client
 
 
@@ -155,13 +173,25 @@ async def test_board_disable_policy_and_explicit_removal(app_pool: DatabasePool)
     tickets = Tickets([Fernet.generate_key()])
     headers = {"authorization": "Bearer " + tickets.issue("access", owner)}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets, policy=BOARDS)),
         base_url="https://localhost",
         headers=headers,
     ) as c:
         space = (await c.get("/api/session")).json()["spaces"][0]["id"]
         url = f"/api/spaces/{space}/projects"
         url += "/" + (await c.post(url, json={"name": "Sample"})).json()["id"]
+        (
+            await c.put(f"/api/spaces/{space}/projects/board-preference", json={"enabled": True})
+        ).raise_for_status()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+            base_url=c.base_url,
+            headers=headers,
+        ) as off:
+            assert not (await off.get(url)).json()["boardsAllowed"]
+            pref = f"/api/spaces/{space}/projects/board-preference"
+            assert (await off.put(pref, json={"enabled": True})).status_code == 403
+            assert (await off.put(url + "/board", json={"enabled": True})).status_code == 403
         path = url + "/board"
         (await c.put(path, json={"enabled": True})).raise_for_status()
         (
@@ -213,7 +243,7 @@ async def dispatch(
     )
     tickets = Tickets([Fernet.generate_key()])
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets, policy=BOARDS)),
         base_url="https://localhost",
         headers={"authorization": "Bearer " + tickets.issue("access", owner)},
     ) as c:
@@ -246,6 +276,7 @@ async def dispatch(
             .raise_for_status()
             .json()["id"]
         )
+        (await c.put(projects + "/board-preference", json={"enabled": True})).raise_for_status()
         board = f"{projects}/{project}/board"
         (await c.put(board, json={"enabled": True})).raise_for_status()
         card = (

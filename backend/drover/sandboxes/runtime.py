@@ -35,7 +35,7 @@ from drover.sandboxes.holds import (
     PointerOwner,
     Press,
 )
-from drover.sandboxes.limits import sandbox_file_bytes
+from drover.sandboxes.limits import sandbox_file_bytes, sandbox_retention
 from drover.sandboxes.locks import COMMANDS, SandboxBusyError
 from drover.sandboxes.protocol import (
     Command,
@@ -47,6 +47,7 @@ from drover.sandboxes.protocol import (
     SandboxGoneError,
     SandboxPathMissingError,
     SandboxProvider,
+    SandboxWakeCheck,
     SecretPayload,
     Spec,
 )
@@ -370,7 +371,7 @@ class SandboxRuntime:
         return await self.status(bot_id)
 
     async def resume(self, bot_id: UUID) -> dict[str, object]:
-        row, handle = await self._existing(bot_id)
+        row, handle = await self._acquire(bot_id, create=False, wake=True)
         if row is None or handle is None:
             return await self.status(bot_id)
         idle = await self._idle(bot_id)
@@ -388,7 +389,7 @@ class SandboxRuntime:
         return await self.status(bot_id)
 
     async def restart(self, bot_id: UUID) -> dict[str, object]:
-        row, handle = await self._existing(bot_id)
+        row, handle = await self._acquire(bot_id, create=False, wake=True)
         if row is None or handle is None:
             return await self.status(bot_id)
         idle = await self._idle(bot_id)
@@ -411,7 +412,7 @@ class SandboxRuntime:
     async def turn_off(
         self, bot_id: UUID, *, action: str = "sandbox.turned_off"
     ) -> dict[str, object]:
-        row, handle = await self._existing(bot_id)
+        row, handle = await self._acquire(bot_id, create=False, end_action=action)
         if row is None or handle is None:
             return await self.status(bot_id)
         async with sandbox_operation(self._pool, self._space, row["id"]):
@@ -444,7 +445,7 @@ class SandboxRuntime:
         return await self.status(bot_id)
 
     async def screen(self, bot_id: UUID, *, wake: bool) -> Picture:
-        row, handle = await self._acquire(bot_id, create=False)
+        row, handle = await self._acquire(bot_id, create=False, wake=wake)
         if row is None or handle is None:
             raise SandboxRefusal(
                 409, "This bot has no sandbox yet. Run a command in the terminal to start one."
@@ -454,7 +455,7 @@ class SandboxRuntime:
         async with sandbox_operation(self._pool, self._space, row["id"]):
             if self._of_a_run:
                 await self._let_go_for_bot(row["id"])
-            if row["state"] == "paused":
+            if await self._needs_wake(row, handle):
                 if not wake:
                     raise SandboxRefusal(409, "The sandbox is paused.")
                 handle = await self._wake(row, handle, self._idle_for(row["id"]))
@@ -660,7 +661,7 @@ class SandboxRuntime:
                     await self._holds.release_due(self._space, row["id"], refuse=False)
                 return
             await self._let_go_for_bot(row["id"])
-            if row["state"] == "paused":
+            if await self._needs_wake(row, handle):
                 handle = await self._wake(row, handle, self._idle_for(row["id"]))
             let_go, _ = await asyncio.gather(
                 self._call(self._provider_required().input(replace(handle, for_bot=True), action)),
@@ -711,7 +712,7 @@ class SandboxRuntime:
                 raise HoldRefusal(TAKEN)
             holds.lifted(self._space, sandbox, button)
             holds.admit(self._space, sandbox, button, owner)
-        woken = row["state"] == "paused"
+        woken = await self._needs_wake(row, handle)
         if woken:
             handle = await self._wake(row, handle, self._idle_for(sandbox))
         await holds.release_due(self._space, sandbox, refuse=not lift)
@@ -946,7 +947,7 @@ class SandboxRuntime:
             async with sandbox_lock(self._space, row["id"]):
                 if self._of_a_run:
                     await self._let_go_for_bot(row["id"])
-                if row["state"] == "paused":
+                if await self._needs_wake(row, handle):
                     handle = await self._wake(row, handle, keep)
             sent = replace(handle, for_bot=True) if self._of_a_run else handle
             live = (
@@ -1093,7 +1094,7 @@ class SandboxRuntime:
                 await stack.enter_async_context(
                     sandbox_operation(self._pool, self._space, identifier, screen=False)
                 )
-            if row["state"] == "paused":
+            if await self._needs_wake(row, handle):
                 async with sandbox_lock(self._space, identifier):
                     handle = await self._wake(row, handle, idle)
             try:
@@ -1251,7 +1252,7 @@ class SandboxRuntime:
             await work.commit()
 
     async def _acquire(
-        self, bot_id: UUID, *, create: bool
+        self, bot_id: UUID, *, create: bool, wake: bool = False, end_action: str | None = None
     ) -> tuple[asyncpg.Record | None, Handle | None]:
         provider = self._provider_required()
         async with self._scope().begin() as work:
@@ -1271,7 +1272,7 @@ class SandboxRuntime:
                 and (self._of_a_run or live["control_user"] != self._user)
             ):
                 raise SandboxRefusal(409, "A person has control of this screen.")
-            if live is not None:
+            if live is not None and live["provider"] == provider.kind:
                 handle = await self._handle(work, live)
                 settings = _settings(owner)
             else:
@@ -1280,7 +1281,7 @@ class SandboxRuntime:
         if live is not None and handle is not None and settings is not None:
             self._idles[live["id"]] = self._idle_of(settings)
             return await self._apply_network(live, handle, settings)
-        if not create:
+        if not create and not (live is not None and (wake or end_action)):
             return None, None
         ready: tuple[asyncpg.Record, Handle, dict[str, object]] | None = None
         async with self._scope().begin() as work:
@@ -1299,6 +1300,32 @@ class SandboxRuntime:
                 and (self._of_a_run or live["control_user"] != self._user)
             ):
                 raise SandboxRefusal(409, "A person has control of this screen.")
+            if live is None and not create:
+                return None, None
+            if live is not None and live["provider"] != provider.kind:
+                # A provider ID only has meaning at its issuing provider. Reserve the
+                # replacement atomically, keeping the old row for normal retention.
+                if (
+                    live["hold_run"]
+                    or live["control_user"]
+                    or (self._of_a_run and live["paused_by_person_at"])
+                ):
+                    raise SandboxRefusal(409, "The previous sandbox is reserved by a person.")
+                retired = await work.connection.fetchval(
+                    """UPDATE sandboxes SET state='retiring',retire_after=now()+$2::interval
+                    WHERE id=$1 AND state IN ('running','paused') AND provider=$3
+                    RETURNING true""",
+                    live["id"],
+                    sandbox_retention(self._policy),
+                    live["provider"],
+                )
+                if not retired:
+                    raise SandboxRefusal(409, "The sandbox is still starting.")
+                if end_action:
+                    await _audit(work, self._space, self._user, end_action, live["id"])
+                    await work.commit()
+                    return None, None
+                live = None
             if live is not None:
                 ready = (live, await self._handle(work, live), _settings(owner))
             else:
@@ -1376,6 +1403,7 @@ class SandboxRuntime:
     ) -> tuple[asyncpg.Record, Handle]:
         provider = self._provider_required()
         spec = self._spec(row["id"], row["owner_bot_id"], settings)
+        handle = replace(handle, recovery_spec=spec)
         wanted = {"access": spec.network, "allowedHosts": list(spec.allowed_hosts)}
         current = row["applied_network"]
         if isinstance(current, str):
@@ -1411,10 +1439,18 @@ class SandboxRuntime:
         return await self._acquire(bot_id, create=False)
 
     async def _handle(self, work: TenantWork, row: asyncpg.Record) -> Handle:
+        if row["provider"] != self._provider_required().kind:
+            raise SandboxRefusal(409, "The sandbox provider has changed.")
         if not row["access_secret_id"] or not row["provider_sandbox_id"]:
             raise SandboxRefusal(409, "The sandbox is still starting.")
         token = await self._vault.reveal(work, self._space, row["access_secret_id"], _TOKEN_KIND)
-        return Handle(row["provider_sandbox_id"], self._space, row["owner_bot_id"], token)
+        return Handle(
+            row["provider_sandbox_id"],
+            self._space,
+            row["owner_bot_id"],
+            token,
+            stored_key=row["id"],
+        )
 
     def _spec(self, identifier: UUID, owner: UUID, settings: Mapping[str, object]) -> Spec:
         provider = self._provider_required()
@@ -1489,12 +1525,12 @@ class SandboxRuntime:
         self, bot_id: UUID, *, create: bool, wake: bool
     ) -> tuple[asyncpg.Record, Handle]:
         """The live sandbox a person may use, created or resumed the way a command is."""
-        row, handle = await self._acquire(bot_id, create=create)
+        row, handle = await self._acquire(bot_id, create=create, wake=wake)
         if row is None or handle is None:
             raise SandboxRefusal(
                 409, "This bot has no sandbox yet. Run a command in the terminal to start one."
             )
-        if wake and row["state"] == "paused":
+        if wake and await self._needs_wake(row, handle):
             handle = await self._wake(row, handle, self._idle_for(row["id"]))
         return row, handle
 
@@ -1650,6 +1686,16 @@ class SandboxRuntime:
 
     def _idle_for(self, identifier: UUID) -> int:
         return self._idles.get(identifier, 15 * 60)
+
+    async def _needs_wake(self, row: asyncpg.Record, handle: Handle) -> bool:
+        if row["state"] == "paused":
+            return True
+        provider = self._provider_required()
+        return (
+            handle.recovery_spec is not None
+            and isinstance(provider, SandboxWakeCheck)
+            and await self._call(provider.needs_wake(handle))
+        )
 
     async def _wake(self, row: asyncpg.Record, handle: Handle, keep: int) -> Handle:
         """A paused sandbox resumed for ``keep`` seconds, which sets the provider's deadline."""

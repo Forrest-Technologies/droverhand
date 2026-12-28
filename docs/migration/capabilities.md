@@ -105,7 +105,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
 - Tests: [client/tests/chat-scroll.test.mjs](../../client/tests/chat-scroll.test.mjs), [client/tests/timestamp.test.mjs](../../client/tests/timestamp.test.mjs), [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [client/tests/daily-chat.test.mjs](../../client/tests/daily-chat.test.mjs), [client/tests/thread.test.mjs](../../client/tests/thread.test.mjs), [client/tests/signals.test.mjs](../../client/tests/signals.test.mjs), [client/tests/reading.test.mjs](../../client/tests/reading.test.mjs), [client/tests/transport.test.mjs](../../client/tests/transport.test.mjs), [backend/tests/test_run_stream.py](../../backend/tests/test_run_stream.py), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
-- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ChatComposer.tsx](../../client/src/ChatComposer.tsx), [client/src/ChatLiveFooter.tsx](../../client/src/ChatLiveFooter.tsx), [client/src/ChatMessageItem.tsx](../../client/src/ChatMessageItem.tsx), [client/src/chatScroll.ts](../../client/src/chatScroll.ts), [client/src/App.tsx](../../client/src/App.tsx), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ChatComposer.tsx](../../client/src/ChatComposer.tsx), [client/src/ChatLiveFooter.tsx](../../client/src/ChatLiveFooter.tsx), [client/src/ChatMessageItem.tsx](../../client/src/ChatMessageItem.tsx), [client/src/ToolCallLine.tsx](../../client/src/ToolCallLine.tsx), [client/src/chatScroll.ts](../../client/src/chatScroll.ts), [client/src/App.tsx](../../client/src/App.tsx), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
 - Old source: [src/Drover.Native/Pages/TalkPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/TalkPage.cs)
 - Old routes: `/talk/{BotId}`, `/threads/{FormerThreadId}`
 - Server operations: `OpenMainThread`, `GetThread`, `ListThreads`, `ListOwnedThreads`, `ListYourChats`, `StartChat`, `CreateThread`, `ListMessages`, `ListMessagePage`, `PostMessage`, `MarkThreadSeen`, `WatchRun`, `WatchSignals`, `CancelRun`, `SteerMessage`, `GetRun`
@@ -209,7 +209,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/wire.test.mjs](../../client/tests/wire.test.mjs)
-- Current source: [client/src/Reply.tsx](../../client/src/Reply.tsx), [client/src/ReplyLinks.tsx](../../client/src/ReplyLinks.tsx)
+- Current source: [client/src/Reply.tsx](../../client/src/Reply.tsx), [client/src/ReplyLinks.tsx](../../client/src/ReplyLinks.tsx), [client/src/CodeBlock.tsx](../../client/src/CodeBlock.tsx)
 - Related issues: [#783](https://github.com/Forrest-Technologies/droverhand/issues/783)
 
 ### chat.activity
@@ -463,8 +463,8 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Current source: [client/src/ProjectBoard.tsx](../../client/src/ProjectBoard.tsx), [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx)
 - Old source: [src/Drover.Native/Pages/Projects/ProjectListPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectListPage.cs), [src/Drover.Native/Pages/Projects/ProjectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectPage.cs)
 - Old routes: `/projects`, `/projects/{ProjectId}`, `/projects/{ProjectId}/chat/{BotId}/{SideChat}`
-- Server operations: `ListProjects`, `CommentOnBoardCard`, `ConfigureProjectBoard`, `CreateBoardCard`, `EditBoardCard`, `ReadBoardCard`, `ReadProjectBoard`, `CreateProject`, `GetProject`, `UpdateProject`, `ListProjectThreads`, `SetThreadProject`
-- Client actions: `projects`, `project`, `getProject`, `commentOnBoardCard`, `configureBoard`, `createBoardCard`, `editBoardCard`, `projectBoard`, `readBoardCard`, `createProject`, `editProject`
+- Server operations: `ListProjects`, `CommentOnBoardCard`, `ConfigureProjectBoard`, `SetBoardPreference`, `CreateBoardCard`, `EditBoardCard`, `ReadBoardCard`, `ReadProjectBoard`, `CreateProject`, `GetProject`, `UpdateProject`, `ListProjectThreads`, `SetThreadProject`
+- Client actions: `projects`, `project`, `getProject`, `commentOnBoardCard`, `configureBoard`, `setBoardPreference`, `createBoardCard`, `editBoardCard`, `projectBoard`, `readBoardCard`, `createProject`, `editProject`
 - Bot settings: `secondary.project_bot_scope`
 
 ### projects.files

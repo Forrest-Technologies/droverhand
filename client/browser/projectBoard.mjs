@@ -23,7 +23,7 @@ async function exercise(page, origin, width, scheme, shots) {
     const button = name => page.getByRole('button', { name, exact: true })
     const keyboard = scheme === 'light'
     const act = name => keyboard ? button(name).press('Enter') : button(name).click()
-    const project = { id: randomUUID(), name: 'Sample release plan', instructions: '', boardsAllowed: true, boardEnabled: null }
+    const project = { id: randomUUID(), name: 'Sample release plan', instructions: '', boardsAllowed: true, showProjectBoards: false, boardEnabled: true }
     const base = '/projects/' + project.id
     const pending = Promise.withResolvers()
     const cards = []
@@ -37,6 +37,10 @@ async function exercise(page, origin, width, scheme, shots) {
         const path = new URL(request.url()).pathname.split('/').slice(4).join('/')
         const reply = (json, status = 200) => route.fulfill({ json, status })
         if (path === 'projects') return reply([project])
+        if (path === 'projects/board-preference' && request.method() === 'PUT') {
+            project.showProjectBoards = request.postDataJSON().enabled
+            return reply({ enabled: project.showProjectBoards })
+        }
         return route.continue()
     })
     await page.route('**/api/spaces/*' + base + '**', async route => {
@@ -85,6 +89,20 @@ async function exercise(page, origin, width, scheme, shots) {
     await act('Projects')
     await act(project.name)
     await act('Details')
+    await button('Show optional tools').waitFor()
+    assert.equal(await button('Board').count(), 0)
+    assert.equal(await button('Disable board').count(), 0)
+    assert.equal(await button('Show project boards').count(), 0)
+    await check('hidden')
+    await act('Show optional tools')
+    await check('options')
+    await act('Show project boards')
+    await button('Board').waitFor()
+    await act('Hide project boards')
+    await button('Board').waitFor({ state: 'hidden' })
+    assert.equal(reads, 0)
+    await act('Show project boards')
+    await act('Disable board')
     await act('Enable board')
     await page.getByText('Loading board…').waitFor()
     await check('loading')

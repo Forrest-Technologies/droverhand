@@ -38,6 +38,7 @@ Run these from the repository root after the static build. Each command uses lab
 ```sh
 DROVER_NAV_SHOTS="$PWD/artifacts/navigation" node client/browser/screenNavigation.mjs
 DROVER_READING_SHOTS="$PWD/artifacts/reading" node client/browser/desktopReading.mjs
+DROVER_TOOL_SHOTS="$PWD/artifacts/tools" node client/browser/toolCallDetails.mjs
 ```
 
 The standalone checks use the default appearance at 360, 820 and 1280 px in dark and light. They also exercise saved Daybreak preferences. Reading includes 2000 px and black mode, checks the actual text and column geometry, expands repeated tool calls and opens a message by touch and keyboard. Navigation checks workspace destinations, shared authors, legacy links, Back and Forward, unsaved changes and denied reads. Omit the environment variables to run without writing images. See the [workspace checklist](../../docs/ux/quiet-workspace.md).

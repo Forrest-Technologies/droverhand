@@ -29,7 +29,7 @@ def test_preset_round_trip(preset: str) -> None:
 
 # One row per rule: its setting under each preset. From tests/Drover.Server.Tests/PolicyMatrix.cs.
 MATRIX = (
-    ("AllowProjectBoards", "true", "false"),
+    ("AllowProjectBoards", "false", "false"),
     ("MaxBoardCardsPerProject", "500", "100"),
     ("AllowPrivateAddresses", "true", "false"),
     ("MaxModelListBytes", "8388608", "2097152"),
@@ -299,6 +299,7 @@ def test_hosted_without_a_list_offers_no_kind_of_model_provider() -> None:
         ("ModelProviders", "All"),
         ("LoosestApprovalLevel", "NeverAsk"),
         ("SandboxAdapters", "All"),
+        ("AllowProjectBoards", "true"),
         ("AllowWrittenRulePatterns", "true"),
         # Raised card limits.
         ("MaxCardsPerReply", "4"),

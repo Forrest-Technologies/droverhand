@@ -8,7 +8,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from typing import Literal, cast
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
@@ -20,6 +20,7 @@ from drover.data import DatabasePool
 from drover.http import Problem
 from drover.mcp.oauth import (
     OAuthMetadata,
+    RedirectRefusedError,
     begin_oauth,
     discover_tool_sign_in,
     exchange_code,
@@ -30,6 +31,12 @@ from drover.mcp.tool_catalog import ToolServerCatalog, entry_by_id
 from drover.openapi_tools.parser import DocumentProblem
 from drover.policy import Policy
 from drover.vault import Vault
+
+# Some sign-in services register only approved web addresses and the loopback address of RFC 8252.
+# Nothing of DroverHand's listens here: the browser stops at this address with the code in it, and
+# the person pastes that address back. The proof key stays on this server, so a local listener that
+# reads the code cannot exchange it.
+_LOOPBACK_REDIRECT = "http://127.0.0.1:41765/oauth/mcp/callback"
 
 
 class UpdateConnection(BaseModel):
@@ -89,7 +96,8 @@ class BeginSignIn(BaseModel):
 
 class FinishSignIn(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    ticket: str
+    ticket: str | None = Field(default=None, repr=False)
+    address: str | None = Field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +116,7 @@ class _Pending:
     web_path: str
     resource: str
     scope: str
+    redirect_uri: str
 
 
 def mcp_routes(
@@ -341,13 +350,24 @@ def mcp_routes(
             metadata = found.metadata
             redirect_uri = f"{public_origin}/oauth/mcp/callback"
             client_id, client_secret = config.get("clientId"), None
+            if config.get("redirectUri") == _LOOPBACK_REDIRECT:
+                redirect_uri = _LOOPBACK_REDIRECT
             if not isinstance(client_id, str) or not client_id:
-                client_id, client_secret = await _name_client(
-                    metadata,
-                    public_origin=public_origin,
-                    redirect_uri=redirect_uri,
-                    allow_private_network=await service.private_allowed(space_id, user),
-                )
+                private = await service.private_allowed(space_id, user)
+                try:
+                    client_id, client_secret = await _name_client(
+                        metadata,
+                        public_origin=public_origin,
+                        redirect_uri=redirect_uri,
+                        allow_private_network=private,
+                    )
+                except RedirectRefusedError:
+                    redirect_uri = _LOOPBACK_REDIRECT
+                    registered = await register_client(
+                        metadata, redirect_uri=redirect_uri, allow_private_network=private
+                    )
+                    client_id, client_secret = registered.client_id, registered.client_secret
+                    config["redirectUri"] = redirect_uri
                 config.update(
                     {
                         "clientId": client_id,
@@ -423,9 +443,10 @@ def mcp_routes(
                 destination[1],
                 found.resource,
                 found.scope,
+                redirect_uri,
             )
             return {
-                "step": "redirect",
+                "step": "paste" if redirect_uri == _LOOPBACK_REDIRECT else "redirect",
                 "authorizationUrl": attempt.authorization_url,
                 "problem": None,
             }
@@ -435,6 +456,11 @@ def mcp_routes(
             raise Problem(403) from failure
         except Problem:
             raise
+        except RedirectRefusedError:
+            return _sign_in_failure(
+                "The sign-in service has not approved this server's return address. "
+                "Ask the service to approve it, or use a registered client."
+            )
         except (ValueError, TypeError, OSError):
             return _sign_in_failure("The sign-in could not be started safely.")
 
@@ -488,11 +514,17 @@ def mcp_routes(
     async def finish_sign_in(request: Request, body: FinishSignIn) -> dict[str, object]:
         await purge_expired()
         identity = await auth.require(request)
-        arrived = (
-            tickets.pop(hashlib.sha256(body.ticket.encode()).hexdigest(), None)
-            if body.ticket.isascii() and len(body.ticket) <= 4096
-            else None
-        )
+        if (body.ticket is None) == (body.address is None):
+            raise Problem(400, "Send a ticket or the address the browser ended on.")
+        if body.address is not None:
+            arrived = pasted(body.address, identity.user_id)
+        else:
+            ticket = body.ticket or ""
+            arrived = (
+                tickets.pop(hashlib.sha256(ticket.encode()).hexdigest(), None)
+                if ticket.isascii() and len(ticket) <= 4096
+                else None
+            )
         if arrived is None:
             return {"connected": False, "spaceId": None, "connectionId": None}
         flow, state_hash, code, issuer, error = arrived
@@ -502,6 +534,19 @@ def mcp_routes(
             return {"connected": False, "spaceId": None, "connectionId": None}
         connected = await complete(flow, state_hash, code, issuer, error)
         return {"connected": connected, "spaceId": flow.space, "connectionId": flow.connection}
+
+    def pasted(
+        address: str, user: UUID
+    ) -> tuple[_Pending, str, str | None, str | None, str | None] | None:
+        returned = _read_pasted(address)
+        if returned is None:
+            return None
+        state_hash = hashlib.sha256(returned["state"].encode()).hexdigest()
+        flow = pending.get(state_hash)
+        if flow is None or flow.user != user or flow.redirect_uri != _LOOPBACK_REDIRECT:
+            return None
+        del pending[state_hash]
+        return flow, state_hash, returned.get("code"), returned.get("iss"), returned.get("error")
 
     async def complete(
         flow: _Pending,
@@ -529,7 +574,7 @@ def mcp_routes(
                 flow.metadata,
                 client_id=flow.client_id,
                 client_secret=flow.client_secret,
-                redirect_uri=f"{cast(str, public_origin)}/oauth/mcp/callback",
+                redirect_uri=flow.redirect_uri,
                 code=code,
                 verifier=flow.verifier,
                 allow_private_network=await service.private_allowed(flow.space, flow.user),
@@ -746,6 +791,20 @@ def _read_return(value: str | None) -> tuple[str | None, str] | None:
     ):
         return (f"{value}/tool-sign-in", "/")
     return None
+
+
+def _read_pasted(address: str) -> dict[str, str] | None:
+    """What a sign-in service put in the loopback address, or None for any other address."""
+    base, _, query = address.strip().partition("?")
+    if len(address) > 16 * 1024 or base != _LOOPBACK_REDIRECT:
+        return None
+    try:
+        fields = parse_qs(query.partition("#")[0], max_num_fields=20)
+    except ValueError:
+        return None
+    if any(len(values) != 1 for values in fields.values()) or "state" not in fields:
+        return None
+    return {name: values[0] for name, values in fields.items()}
 
 
 def _refresh_view(result: McpRefresh) -> dict[str, object]:

@@ -5,6 +5,7 @@ rig's provider claims, so a new adapter joins by adding a rig here.
 """
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,9 @@ from sandbox_rigs import (
     E2B_AWAITING_CAPTURE,
     DockerRigs,
     E2BRigs,
+    NamespaceEngine,
     docker_settings,
+    docker_spec,
     e2b_settings,
     namespaces_available,
 )
@@ -82,3 +85,26 @@ def test_every_adapter_is_asked_the_scenarios_it_claims() -> None:
     assert "keeps_alive" not in _DOCKER_CLAIMED
     assert {"creates_with_the_asked_cpu", "creates_with_the_asked_memory"} <= set(_DOCKER_CLAIMED)
     assert "refuses_what_it_does_not_claim" in _DOCKER_CLAIMED
+
+
+async def test_a_file_survives_pruning_a_paused_offline_container(tmp_path: Path) -> None:
+    missing = namespaces_available()
+    if missing is not None:
+        pytest.fail(missing)
+    engine = NamespaceEngine(tmp_path)
+    spec = docker_spec()
+    provider = DockerSandboxProvider(engine, docker_settings())
+    try:
+        handle = await provider.create(spec)
+        path = "/home/user/saved.bin"
+        content = bytes(range(256))
+        await provider.write_file(handle, path, content)
+        await provider.pause(handle)
+        del engine.containers[handle.provider_id]
+
+        restarted = DockerSandboxProvider(engine, docker_settings())
+        resumed = await restarted.resume(replace(handle, recovery_spec=spec), spec.idle_seconds)
+        assert resumed.was_paused
+        assert b"".join([chunk async for chunk in restarted.read_file(resumed, path)]) == content
+    finally:
+        await engine.close()
