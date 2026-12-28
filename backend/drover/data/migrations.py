@@ -12,6 +12,7 @@ import asyncpg
 # Never accept arbitrary future schema versions, or waive a migration this build requires.
 BOARD_ADDITIONS = frozenset(
     {
+        "20261226115000_BoardMemberIndex",
         "20261226120000_ProjectBoards",
         "20261226130000_BoardWork",
         "20261226131000_BoardRunIndexes",
