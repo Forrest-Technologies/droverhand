@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import asyncpg
 
+from drover.awareness.items import can_be_due
 from drover.memory.service import flatten
 
 KINDS = ("heads_up", "prep", "draft_ready", "open_loop", "idea")
@@ -346,6 +347,8 @@ def _parse_moment(value: object) -> datetime | None:
     try:
         moment = datetime.fromisoformat(value.strip())
     except ValueError:
+        return None
+    if not can_be_due(moment):
         return None
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 

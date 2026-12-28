@@ -42,6 +42,8 @@ export type ChatPreferences = {
     width: 'Standard' | 'Wide' | 'Full'
     layout: 'Theme' | 'Bubbles' | 'Document'
     time: 'TwelveHour' | 'TwentyFourHour' | 'Relative'
+    /** Simple names each tool call. Verbose lets a person open a call to read its arguments and result. */
+    toolCalls: 'Simple' | 'Verbose'
 }
 export const defaults: ChatPreferences = {
     shortcut: 'Enter',
@@ -54,6 +56,7 @@ export const defaults: ChatPreferences = {
     sidebar: 'Regular',
     layout: 'Theme',
     time: 'TwelveHour',
+    toolCalls: 'Simple',
 }
 export function readingStyle(value: ChatPreferences, document?: boolean, desktop?: Desktop) {
     return {

@@ -15,7 +15,7 @@ from typing import Any, Final
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from drover.awareness.items import Connection
+from drover.awareness.items import Connection, can_be_due
 from drover.awareness.sources import kind_of_server
 
 MESSAGE: Final = "message:"
@@ -155,9 +155,13 @@ def due_at(value: str, said: datetime | None, zone: ZoneInfo) -> datetime | None
         late = min(said + timedelta(hours=2), _moment(day, time(23, 59), zone))
         return ends if ends > said else late
     if "t" not in text and " " not in text:
-        return _moment(date.fromisoformat(text), _DAY_ENDS, zone)
-    parsed = datetime.fromisoformat(value.strip())
-    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=zone)).astimezone(UTC)
+        due = _moment(date.fromisoformat(text), _DAY_ENDS, zone)
+    else:
+        parsed = datetime.fromisoformat(value.strip())
+        due = (parsed if parsed.tzinfo else parsed.replace(tzinfo=zone)).astimezone(UTC)
+    if not can_be_due(due):
+        raise ValueError("Nobody means that date.")
+    return due
 
 
 def _moment(day: date, at: time, zone: ZoneInfo) -> datetime:

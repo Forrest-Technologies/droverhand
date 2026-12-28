@@ -113,7 +113,9 @@ class SandboxSweeper:
         if not row["provider_sandbox_id"] or not row["access_secret_id"]:
             return None
         token = await self._vault.reveal(work, space, row["access_secret_id"], _KIND)
-        return Handle(row["provider_sandbox_id"], space, row["owner_bot_id"], token)
+        return Handle(
+            row["provider_sandbox_id"], space, row["owner_bot_id"], token, stored_key=row["id"]
+        )
 
     async def _mark_paused(self, space: UUID, identifier: UUID, provider_id: str) -> None:
         async with TenantScope(

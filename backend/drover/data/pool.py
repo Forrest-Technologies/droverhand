@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 
 from drover.data.connections import ScopedConnection
+from drover.data.migrations import board_upgrade
 from drover.data.wakes import JobWakes
 
 API_POOL_SIZE = 20
@@ -126,7 +127,8 @@ class DatabasePool:
             connection_class=ScopedConnection,
             record_class=asyncpg.Record,
             command_timeout=command_timeout_seconds,
-            statement_cache_size=_STATEMENT_CACHE_SIZE,
+            # A cached SELECT * can change shape during the online expansion.
+            statement_cache_size=0 if board_upgrade() else _STATEMENT_CACHE_SIZE,
         )
         pool.wait_seconds = acquire_timeout_seconds
         await pool
@@ -149,6 +151,7 @@ class DatabasePool:
             max_size=max_size,
             max_inactive_connection_lifetime=60,
             command_timeout=None,
+            statement_cache_size=0 if board_upgrade() else 100,
         )
         self._side_pools.append(pool)
         return pool

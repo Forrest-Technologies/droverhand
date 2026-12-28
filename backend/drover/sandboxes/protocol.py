@@ -36,6 +36,10 @@ class Handle:
     # another process than the one that noted the press, so only the sandbox knows. The call
     # reports the buttons it let go of (see ``LetGo``), and nothing else counts as let go.
     for_bot: bool = False
+    # Recomputed from the owner's current policy when acquiring an existing sandbox.
+    recovery_spec: Spec | None = field(default=None, repr=False, compare=False)
+    # Only populated when loading an existing sandbox and its token from tenant storage.
+    stored_key: UUID | None = field(default=None, repr=False, compare=False)
 
 
 Button = Literal["left", "middle", "right"]
@@ -200,6 +204,13 @@ class SandboxReadiness(Protocol):
     to add and does not implement it."""
 
     async def problem(self) -> str | None: ...
+
+
+@runtime_checkable
+class SandboxWakeCheck(Protocol):
+    """Providers whose containers can stop independently of the recorded power state."""
+
+    async def needs_wake(self, handle: Handle) -> bool: ...
 
 
 class SandboxProvider(Protocol):

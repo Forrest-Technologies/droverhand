@@ -11,6 +11,7 @@ from pathlib import Path
 import asyncpg
 
 from drover.config import Database
+from drover.data.migrations import compatible_history
 from drover.schema import memory_database
 from drover.upgrade.state import MARKER_SQL, REFUSAL, UpgradeRequired, classify, record, unconverted
 
@@ -79,8 +80,11 @@ _PYTHON = (
     ("20261226100000_ScreenTaint", True),
     ("20261226110000_MemoryThinking", True),
     ("20261226110000_ChatsFollowDefault", True),
+    ("20261227100000_PlanDueDates", True),
+    ("20261226115000_BoardMemberIndex", False),
     ("20261226120000_ProjectBoards", True),
     ("20261226130000_BoardWork", True),
+    ("20261226131000_BoardRunIndexes", False),
     ("20261226140000_BoardRepositories", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
@@ -218,7 +222,7 @@ async def migrate(owner: asyncpg.Connection) -> None:
             row["migration_id"]
             for row in await owner.fetch("SELECT migration_id FROM sys.python_migrations")
         }
-        if not done <= set(PYTHON_MIGRATIONS):
+        if not compatible_history(frozenset(done), PYTHON_MIGRATIONS):
             raise RuntimeError("Unknown Python migration history")
         for step in _PYTHON_STEPS:
             if step.name not in done:

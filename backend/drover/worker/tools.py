@@ -107,7 +107,7 @@ ENABLED = (
 )
 # A skill proposal is held here and answered by its own handler (drover.skills.decisions), so it
 # is offered and is not in the names the general decision takes.
-_CATALOG = {t.name: t for t in builtins() if t.name in ENABLED | proposals.NAMES}
+_CATALOG = {t.name: t for t in builtins(boards=True) if t.name in ENABLED | proposals.NAMES}
 _PROPOSALS = frozenset(name.replace(".", "_") for name in proposals.NAMES)
 _SANDBOX_MODEL_NAMES = frozenset(
     name.replace(".", "_") for name in (*ALL_SANDBOX_NAMES, RUN_SCRIPT)
@@ -2058,7 +2058,9 @@ INTERRUPTED_END: dict[str, object] = {
 }
 # RunTool.MayRunAgain: a built-in tool known to only read, or to do the same run twice as once.
 # A tool server's word that its tool only reads is not enough (ToolDefinition.DefinedByServer).
-RUNS_AGAIN = frozenset(t.name for t in builtins() if t.sensitivity == "Read" or t.isIdempotent)
+RUNS_AGAIN = frozenset(
+    t.name for t in builtins(boards=True) if t.sensitivity == "Read" or t.isIdempotent
+)
 
 
 async def interrupt(work: TenantWork, c: Claim, calls: Sequence[tuple[UUID, str | None]]) -> None:

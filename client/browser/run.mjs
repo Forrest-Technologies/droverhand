@@ -13,6 +13,7 @@ import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwrigh
 import { checkFirstRun } from './firstRun.mjs'
 import { checkConnectionAccess } from './connectionAccess.mjs'
 import { checkToolServers } from './toolServers.mjs'
+import { checkPastedToolSignIn } from './pastedToolSignIn.mjs'
 import { checkDecisionModel } from './decisionModel.mjs'
 import { checkBotDefaults } from './botDefaults.mjs'
 import { checkCrewManagement } from './crewManagement.mjs'
@@ -210,6 +211,7 @@ async function main() {
     await checkDecisionModel(context, origin, checkLayouts)
     await checkModelManagement(context, origin, checkLayouts)
     await checkToolServers(context, origin, checkLayouts)
+    await checkPastedToolSignIn(owned.browser, origin, await context.storageState(), checkLayouts)
     await checkConnectionAccess(context, origin, checkLayouts)
     await checkBotDefaults(owned.browser, origin, await context.storageState())
     await checkCrewManagement(owned.browser, origin, await context.storageState())

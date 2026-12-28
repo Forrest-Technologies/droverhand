@@ -241,7 +241,15 @@ export default function ProjectView({
             setError('')
         } else back()
     }
-    const boardOn = item.boardsAllowed && item.boardEnabled
+    const [options, showOptions] = useState(false)
+    const visible = ready && item.boardsAllowed && item.showProjectBoards === true
+    const boardOn = visible && item.boardEnabled
+    function changeVisibility() {
+        work(async signal => {
+            const result = await request<{ enabled: boolean }>('setBoardPreference', { enabled: !visible })
+            if (!signal.aborted) set({ ...item, showProjectBoards: result.enabled })
+        })
+    }
     const tabs: Section[] = boardOn ? ['Chats', 'Board', 'Files', 'Details'] : ['Chats', 'Files', 'Details']
     const available = projectChatBots(item, crew)
     function configureBoard() {
@@ -588,7 +596,21 @@ export default function ProjectView({
                                 {item.knowledgeBaseId !== undefined && (
                                     <ProjectKnowledge project={item} bots={crew} request={request} open={openKnowledge} />
                                 )}
-                                {manage && item.boardsAllowed && (
+                                {ready && item.boardsAllowed && (
+                                    <>
+                                        <Button title={options ? 'Hide optional tools' : 'Show optional tools'}
+                                            style={s.listAction} press={() => showOptions(!options)} />
+                                        {options && (
+                                            <>
+                                                <T>Show project boards and their bot tools for you in this space.
+                                                    Hiding them keeps shared boards and automation running.</T>
+                                                <Button title={visible ? 'Hide project boards' : 'Show project boards'}
+                                                    disabled={busy || loading} style={s.listAction} press={changeVisibility} />
+                                            </>
+                                        )}
+                                    </>
+                                )}
+                                {manage && visible && (
                                     <Button title={boardOn ? 'Disable board' : 'Enable board'} disabled={busy || loading}
                                         style={s.listAction} press={configureBoard} />
                                 )}

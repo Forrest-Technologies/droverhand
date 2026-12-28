@@ -1,10 +1,19 @@
 import { lexer, type MarkedToken, type Token, type Tokens } from 'marked'
 import type { ReplyBlock, Span } from './Reply'
+import { fenceLanguage, layOutJson } from './syntax.ts'
 
 const plain = { strong: false, emphasis: false, struck: false, machine: false }
 
 // A knowledge page: its address in this space, or its file counted from the top of its base.
 const pageLink = /^\/knowledge\/|^(?!\/)[^:#]+\.md(#|$)/i
+
+// A finished JSON block is laid out one value per line. A block still streaming in stays as written,
+// so it does not jump between layouts while it arrives.
+const closedFence = /\n[ ]{0,3}(`{3,}|~{3,})[ \t]*\n?$/
+function laidOut(code: string, raw: string, language?: string) {
+    if (fenceLanguage(language)?.toLowerCase() !== 'json' || code.length > 200_000 || !closedFence.test(raw)) return code
+    return layOutJson(code)
+}
 
 // Only produce native text. Never evaluate HTML or fetch a model-supplied image.
 function inline(tokens: Token[], style = plain): Span[] {
@@ -89,7 +98,7 @@ function parseBlocks(text: string): ReplyBlock[] {
                 case 'code':
                     block.kind = 'pre'
                     block.language = token.lang
-                    block.spans = [{ text: token.text, style: plain }]
+                    block.spans = [{ text: laidOut(token.text, token.raw, token.lang), style: plain }]
                     break
                 case 'heading':
                     block.kind = 'h' + token.depth

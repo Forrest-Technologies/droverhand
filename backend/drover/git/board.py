@@ -323,7 +323,8 @@ def routes(
     hosts: Mapping[str, Forge] | None = None,
 ) -> APIRouter:
     router = APIRouter()
-    feeds = Feeds(pool, policy, adapters() if hosts is None else hosts)
+    enabled = policy.enabled("AllowProjectBoards") and policy.enabled("AllowGitHostEvents")
+    feeds = Feeds(pool, policy, (adapters() if hosts is None else hosts) if enabled else {})
     root = "/api/spaces/{space_id:uuid}/projects/{project_id:uuid}/board/repositories"
 
     async def lock(work: TenantWork, space: UUID, user: UUID, project: UUID, admin: bool) -> str:
@@ -336,6 +337,8 @@ def routes(
 
     @router.post("/api/forge/{host}", status_code=204)
     async def receive(request: Request, host: str) -> Response:
+        if not enabled:
+            raise Problem(404)
         await feeds.deliver(host, request.headers, await request.body())
         return Response(status_code=204)
 

@@ -867,7 +867,7 @@
     },
     {
       "rule": "AllowProjectBoards",
-      "setting": "true",
+      "setting": "false",
       "isEnforced": true,
       "enforcedBy": "Project board access and card creation"
     },
@@ -879,7 +879,7 @@
     },
     {
       "rule": "AllowGitHostEvents",
-      "setting": "true",
+      "setting": "false",
       "isEnforced": true,
       "enforcedBy": "Repository binding and event ingestion"
     },
