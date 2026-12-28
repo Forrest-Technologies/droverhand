@@ -68,7 +68,7 @@ export default function ProjectView({
         [error, setError] = useState(''),
         [retry, reload] = useState(0)
     const scope = { project: project.id }
-    const [loaded, setLoaded] = useState<{ id: string; request: Request }>()
+    const [loaded, setLoaded] = useState<{ id: string; request: Request; retry: number }>()
     const ready = loaded?.id === project.id && loaded.request === request
     const [removal, review] = useState<{ project: Project; file?: StoredFile }>()
     const [downloading, setDownloading] = useState<string>()
@@ -90,7 +90,9 @@ export default function ProjectView({
             .then(([current, bots, list, entries]) => {
                 if (current.id !== project.id) throw new Error('The project changed. Refresh Projects.')
                 if (mounted) {
-                    setLoaded({ id: project.id, request })
+                    setLoaded({ id: project.id, request, retry })
+                    if (!current.boardsAllowed || !current.showProjectBoards || !current.boardEnabled)
+                        select(section => section === 'Board' ? 'Details' : section)
                     set(current)
                     setCrew(bots)
                     setThreads(list)
@@ -326,7 +328,7 @@ export default function ProjectView({
                 {busy || loading ? (
                     <View accessibilityLabel={loading ? 'Loading project' : undefined} style={{ flexShrink: 1 }}>
                         <Pending focus={ready && loading}>{loading ? (ready ? 'Refreshing project…' : 'Loading project…') : downloading ? 'Downloading…' :
-                            draft ? 'Saving…' : adding ? 'Creating chat…' : removal ? 'Removing…' : 'Uploading…'}</Pending>
+                            draft || tab === 'Details' && !removal ? 'Saving…' : adding ? 'Creating chat…' : removal ? 'Removing…' : 'Uploading…'}</Pending>
                     </View>
                 ) : draft ? (
                     <Button
@@ -519,7 +521,7 @@ export default function ProjectView({
                                 }
                             />
                         ) : tab === 'Board' && boardOn ? (
-                            <ProjectBoard manage={manage} key={retry} project={item.id} bots={available} request={request} />
+                            <ProjectBoard manage={manage} key={loaded.retry} project={item.id} bots={available} request={request} />
                         ) : tab === 'Files' ? (
                             <FlatList
                                 {...list}
