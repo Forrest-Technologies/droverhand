@@ -18,7 +18,7 @@ from drover.agents.events import AgentEvent, RunFinished
 from drover.app import create_app
 from drover.board_runs import current
 from drover.data import DatabasePool, TenantContext, TenantScope
-from drover.policy import DEFAULT, Policy
+from drover.policy import Policy
 from drover.providers.failures import from_status
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim, claim_next
@@ -279,6 +279,13 @@ async def dispatch(
         (await c.put(projects + "/board-preference", json={"enabled": True})).raise_for_status()
         board = f"{projects}/{project}/board"
         (await c.put(board, json={"enabled": True})).raise_for_status()
+        tools = f"/api/spaces/{space}/bots/{allowed}/tools"
+        pref = projects + "/board-preference"
+        for visible in (False, True):
+            (await c.put(pref, json={"enabled": visible})).raise_for_status()
+            entries = (await c.get(tools)).raise_for_status().json()
+            names = {t["name"] for t in entries if t["name"].startswith("board.")}
+            assert names == ({"board.read", "board.report", "board.plan"} if visible else set())
         card = (
             (await c.post(board + "/cards", json={"title": "Sample", "requestId": str(uuid4())}))
             .raise_for_status()
@@ -334,7 +341,7 @@ async def test_revoke_dispatch(app_pool: DatabasePool, dispatch: Dispatch) -> No
     url = board + "/cards/1"
     allowed = claim.bot
     working = (await c.get(url)).json()
-    governor = Governor(app_pool, claim)
+    governor = Governor(app_pool, claim, BOARDS)
     async with claim.begin(app_pool) as work:
         run = await claim.lock(work)
         assert run["tainted"] and run["requires_call_approval"] and not run["trigger_message_id"]
@@ -417,7 +424,7 @@ async def test_board_run_lifecycle(
         )
         yield RunFinished("waiting")
 
-    runner = Runner(app_pool, execute)
+    runner = Runner(app_pool, execute, BOARDS)
     if scenario == "retry":
         await runner.run(claim)
         for retry in (1, 2):
@@ -482,7 +489,7 @@ async def test_board_run_lifecycle(
     ).raise_for_status()
     resumed = await claim_next(app_pool)
     assert resumed and resumed.run == claim.run
-    gate = Governor(app_pool, resumed)
+    gate = Governor(app_pool, resumed, BOARDS)
     await gate.prepare()
     approved = ToolCallRequest(
         str(claim.run),
@@ -505,5 +512,5 @@ async def test_board_run_lifecycle(
     shared = (await c.get(url)).json()
     assert shared["stage"] == "review" and shared["comments"][0]["body"] == "Ready to inspect"
     async with resumed.begin(app_pool) as work:
-        assert await current(work, await resumed.lock(work), DEFAULT)
+        assert await current(work, await resumed.lock(work), BOARDS)
         assert not await gate.grants(work)

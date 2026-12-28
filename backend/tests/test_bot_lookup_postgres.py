@@ -840,7 +840,7 @@ async def test_the_list_of_bots_shows_no_address_and_no_key(office: Office) -> N
 
 
 def test_a_lookup_may_use_exactly_these_built_in_tools() -> None:
-    reads = {tool.name: tool for tool in builtins() if tool.sensitivity == "Read"}
+    reads = {tool.name: tool for tool in builtins(boards=True) if tool.sensitivity == "Read"}
     # Search is offered only where a search service is set up, so it is not in the shipped list.
     assert bot_lookup.READS - {"web.search"} <= reads.keys()
     assert all(reads[name].risk == "Contained" for name in bot_lookup.READS - {"web.search"})

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from drover import board_runs
 from drover.accounts.routes import Authentication
+from drover.catalog import sync_builtins_if_changed
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.ids import uuid7
@@ -354,6 +355,8 @@ def board_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
             )
             if not row:
                 raise Problem(404)
+            if body.enabled:
+                await sync_builtins_if_changed(board.work, space_id, boards=True)
             if bool(row["board_enabled"]) != body.enabled:
                 if not body.enabled:
                     await board_runs.revoke(board.work, project_id)

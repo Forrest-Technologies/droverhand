@@ -14,7 +14,9 @@ from drover.projects import boards_allowed
 
 NAMES = frozenset({"board.read", "board.plan", "board.report"})
 _REQUIRED = {
-    t.name: t.definitionHash for t in builtins() if t.name in {"board.read", "board.report"}
+    t.name: t.definitionHash
+    for t in builtins(boards=True)
+    if t.name in {"board.read", "board.report"}
 }
 
 
