@@ -250,8 +250,9 @@ A **step** is one model call. The engine hands the runtime a model client of its
 
 The built-in agent loop uses the run meter instead of the framework's default 40 round trips.
 One model turn may request several tools. There is no separate tool count ceiling. Each outgoing
-request carries the remaining finite model, token and unmetered allowances, including the current
-call, outside stored history. The last allowed model turn offers no tools. Low token headroom
+request carries the remaining finite model and token allowances, including the current call,
+outside stored history. The unmetered allowance appears once usage goes unreported or when
+only one such call is allowed. The last allowed model turn offers no tools. Low token headroom
 (about two estimated inputs or less) or one remaining unmetered call after missing usage prompts
 an immediate answer. Token usage is known only after the provider responds.
 

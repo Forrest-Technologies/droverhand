@@ -465,13 +465,17 @@ class RunBudget:
             for name, used, cap in (
                 ("model turns", self.calls, self.steps),
                 ("input + output tokens", self.tokens, self.token_limit),
-                ("calls without usage reports", self.unmetered, self.unmetered_limit),
             )
             if cap != UNLIMITED
         ]
+        # This allowance only applies if a provider omits usage. Avoid adding a system
+        # message to ordinary unlimited runs before that happens.
+        if self.unmetered_limit != UNLIMITED and (self.unmetered or self.unmetered_limit == 1):
+            left = self.unmetered_limit - self.unmetered
+            remaining.append(f"calls without usage reports: {left} of {self.unmetered_limit}")
         if not remaining:
             return ""
-        counts = "; ".join(remaining)
+        counts = ", ".join(remaining)
         low_tokens = (
             self.token_limit != UNLIMITED and self.token_limit - self.tokens <= 2 * estimated_input
         )

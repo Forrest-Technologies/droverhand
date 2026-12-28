@@ -221,6 +221,10 @@ async def test_budget_is_current_only_on_the_outgoing_call_and_reserves_the_last
 def test_token_and_unmetered_warnings_do_not_invent_a_turn_limit() -> None:
     unlimited = RunBudget(41, UNLIMITED, 800, UNLIMITED, 3, UNLIMITED)
     assert unlimited.notice(100) == ""
+    metered = replace(unlimited, unmetered=0, unmetered_limit=200)
+    assert metered.notice(100) == ""
+    assert "199 of 200" in replace(metered, unmetered=1).notice(100)
+    assert "1 of 1" in replace(metered, unmetered_limit=1).notice(100)
     for budget in (replace(unlimited, token_limit=1000), replace(unlimited, unmetered_limit=4)):
         assert "Answer now" in budget.notice(100)
         assert "model turns" not in budget.notice(100)
