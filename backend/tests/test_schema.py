@@ -381,3 +381,59 @@ async def test_boards_expand_a_populated_database_without_activating_work(
         assert await db.fetchval(
             "SELECT convalidated FROM pg_constraint WHERE conname='fk_runs_board_card'"
         )
+
+
+async def test_preview_keeps_board_data_without_opting_members_in(
+    database: asyncpg.Connection,
+) -> None:
+    from test_crew_postgres import _seed
+
+    seed = await _seed(database)
+    project, source = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO projects(id,space_id,name,instructions,board_enabled,board_number)
+           VALUES($1,$2,'Preview','',true,1)""",
+        project,
+        seed.space,
+    )
+    await database.execute(
+        """INSERT INTO board_cards(space_id,project_id,number,request_id,creator,title)
+           VALUES($1,$2,1,$3,$4,'Keep')""",
+        seed.space,
+        project,
+        uuid4(),
+        seed.owner,
+    )
+    await database.execute(
+        """INSERT INTO board_sources(space_id,id,project_id,host,installation,repository,name)
+           VALUES($1,$2,$3,'managed','existing','42','Keep')""",
+        seed.space,
+        source,
+        project,
+    )
+    # Recreate the preview's schema and history in this test's disposable database.
+    await database.execute("ALTER TABLE memberships DROP COLUMN show_project_boards")
+    await database.execute(
+        "DELETE FROM sys.python_migrations WHERE migration_id=ANY($1::text[])",
+        [
+            "20261226115000_BoardMemberIndex",
+            "20261226131000_BoardRunIndexes",
+            "20261226132000_BoardWorkGuards",
+            "20261226151000_BoardReviewGuards",
+        ],
+    )
+    await database.execute("SET ROLE drover_owner")
+    try:
+        await migrate(database)
+        await migrate(database)
+    finally:
+        await database.execute("RESET ROLE")
+    assert await database.fetchval("SELECT bool_and(NOT show_project_boards) FROM memberships")
+    assert await database.fetchval(
+        """SELECT p.board_enabled AND p.board_number=1 AND c.title='Keep' AND s.repository='42'
+           FROM projects p JOIN board_cards c ON (p.space_id,p.id)=(c.space_id,c.project_id)
+           JOIN board_sources s ON (p.space_id,p.id)=(s.space_id,s.project_id)
+           WHERE p.id=$1 AND c.number=1 AND s.id=$2""",
+        project,
+        source,
+    )
