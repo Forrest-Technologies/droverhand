@@ -526,16 +526,7 @@ class DockerSandboxProvider:
             raise _not_supported("This server has no desktop sandbox image.")
         name = _name(spec.idempotency_key)
         async with self._create_lock:
-            network = None
-            if spec.network != "off":
-                if self._issue_egress is None:
-                    raise DockerAdapterError("The sandbox egress broker is unavailable.")
-                try:
-                    network = await self._networks.ensure(name, spec.idempotency_key)
-                except NetworkError as failure:
-                    raise DockerAdapterError(
-                        "The sandbox egress network could not be prepared."
-                    ) from failure
+            network = await self._prepare_network(name, spec.idempotency_key, spec.network)
             existing = await self._inspect(name)
             if existing is not None:
                 token = self._recent.get(name)
@@ -578,6 +569,18 @@ class DockerSandboxProvider:
             {204, 304},
         )
 
+    async def needs_wake(self, handle: Handle) -> bool:
+        # Another process may have stopped it since the last exec. Check before sending work.
+        try:
+            await self._look(handle)
+        except DockerSandboxGoneError:
+            return True
+        except DockerAdapterError as error:
+            if error.failure != SandboxFailure.NOT_RUNNING:
+                raise
+            return True
+        return False
+
     @_changes_the_container
     async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
         del idle_seconds
@@ -585,6 +588,11 @@ class DockerSandboxProvider:
             found = await self._verified(handle)
         except DockerSandboxGoneError:
             found = await self._restore_stopped(handle)
+        else:
+            # A stopped container can outlive its isolated network during cleanup.
+            spec = handle.recovery_spec
+            if not _running(found) and spec is not None and spec.network != "off":
+                await self.set_network_policy(handle, spec.network, spec.allowed_hosts)
         running = _running(found)
         self._displays.forget(handle.provider_id)
         if not running:
@@ -609,8 +617,12 @@ class DockerSandboxProvider:
 
     @_changes_the_container
     async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
-        del idle_seconds
-        await self._verified(handle)
+        try:
+            found = await self._verified(handle)
+        except DockerSandboxGoneError:
+            return await self.resume(handle, idle_seconds)
+        if not _running(found):
+            return await self.resume(handle, idle_seconds)
         self._displays.forget(handle.provider_id)
         # Stop, then start: the two calls the engine gate and the socket proxy allow. The engine's
         # own restart call is not on either list.
@@ -620,9 +632,9 @@ class DockerSandboxProvider:
         return handle
 
     async def _restore_stopped(self, handle: Handle) -> dict[str, Any]:
-        """Recover an offline sandbox without ever rolling back its existing home."""
+        """Recover a sandbox without ever rolling back its existing home."""
         spec = handle.recovery_spec
-        if spec is None or spec.network != "off":
+        if spec is None:
             raise DockerSandboxGoneError("The sandbox container is missing.")
         if (
             spec.space_id != handle.space_id
@@ -636,11 +648,16 @@ class DockerSandboxProvider:
         labels = _labels(spec, handle.access_token)
         if any(home["Labels"].get(key) != value for key, value in labels.items()):
             raise _handle_mismatch()
+        if spec.network not in self.capabilities.networks:
+            raise _not_supported("This Docker adapter cannot provide that network setting.")
+        network = await self._prepare_network(
+            handle.provider_id, spec.idempotency_key, spec.network
+        )
         # Initial provisioning may delete its new volume on failure. This one holds user data.
         reply = await self._engine.request(
             "POST",
             f"{_API}/containers/create?name={handle.provider_id}",
-            self._profile(spec, handle.provider_id, labels, None),
+            self._profile(spec, handle.provider_id, labels, network),
         )
         await self._expect(reply, {201})
         return await self._verified(handle)
@@ -682,32 +699,36 @@ class DockerSandboxProvider:
             found = await self._verified(handle)
         except DockerSandboxGoneError:
             if (
-                network == "off"
-                and handle.recovery_spec is not None
+                handle.recovery_spec is not None
+                and network == handle.recovery_spec.network
+                and network in self.capabilities.networks
                 and await self._home(handle) is not None
             ):
-                # Resume creates the offline container under the sandbox operation lock.
+                # Resume creates the container under the sandbox operation lock.
                 return handle
             raise
         if network not in self.capabilities.networks:
             raise _not_supported("This Docker adapter cannot provide that network setting.")
         current = _network_mode(found)
-        desired: str | None = None
-        if network != "off":
-            if self._issue_egress is None:
-                raise DockerAdapterError("The sandbox egress broker is unavailable.")
-            try:
-                desired = await self._networks.ensure(handle.provider_id, _container_key(found))
-            except NetworkError as failure:
-                raise DockerAdapterError(
-                    "The sandbox egress network could not be prepared."
-                ) from failure
+        desired = await self._prepare_network(handle.provider_id, _container_key(found), network)
         if current == (desired or "none"):
             return handle
         await self._recreate_for_network(handle, found, desired)
         if desired is None:
             await self._networks.remove(handle.provider_id)
         return handle
+
+    async def _prepare_network(self, name: str, key: UUID, network: str) -> str | None:
+        if network == "off":
+            return None
+        if self._issue_egress is None:
+            raise DockerAdapterError("The sandbox egress broker is unavailable.")
+        try:
+            return await self._networks.ensure(name, key)
+        except NetworkError as failure:
+            raise DockerAdapterError(
+                "The sandbox egress network could not be prepared."
+            ) from failure
 
     async def _recreate_for_network(
         self,

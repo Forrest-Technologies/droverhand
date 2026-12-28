@@ -204,6 +204,13 @@ class SandboxReadiness(Protocol):
     async def problem(self) -> str | None: ...
 
 
+@runtime_checkable
+class SandboxWakeCheck(Protocol):
+    """Providers whose containers can stop independently of the recorded power state."""
+
+    async def needs_wake(self, handle: Handle) -> bool: ...
+
+
 class SandboxProvider(Protocol):
     kind: str
     capabilities: Capabilities

@@ -47,6 +47,7 @@ from drover.sandboxes.protocol import (
     SandboxGoneError,
     SandboxPathMissingError,
     SandboxProvider,
+    SandboxWakeCheck,
     SecretPayload,
     Spec,
 )
@@ -454,7 +455,7 @@ class SandboxRuntime:
         async with sandbox_operation(self._pool, self._space, row["id"]):
             if self._of_a_run:
                 await self._let_go_for_bot(row["id"])
-            if row["state"] == "paused":
+            if await self._needs_wake(row, handle):
                 if not wake:
                     raise SandboxRefusal(409, "The sandbox is paused.")
                 handle = await self._wake(row, handle, self._idle_for(row["id"]))
@@ -660,7 +661,7 @@ class SandboxRuntime:
                     await self._holds.release_due(self._space, row["id"], refuse=False)
                 return
             await self._let_go_for_bot(row["id"])
-            if row["state"] == "paused":
+            if await self._needs_wake(row, handle):
                 handle = await self._wake(row, handle, self._idle_for(row["id"]))
             let_go, _ = await asyncio.gather(
                 self._call(self._provider_required().input(replace(handle, for_bot=True), action)),
@@ -711,7 +712,7 @@ class SandboxRuntime:
                 raise HoldRefusal(TAKEN)
             holds.lifted(self._space, sandbox, button)
             holds.admit(self._space, sandbox, button, owner)
-        woken = row["state"] == "paused"
+        woken = await self._needs_wake(row, handle)
         if woken:
             handle = await self._wake(row, handle, self._idle_for(sandbox))
         await holds.release_due(self._space, sandbox, refuse=not lift)
@@ -946,7 +947,7 @@ class SandboxRuntime:
             async with sandbox_lock(self._space, row["id"]):
                 if self._of_a_run:
                     await self._let_go_for_bot(row["id"])
-                if row["state"] == "paused":
+                if await self._needs_wake(row, handle):
                     handle = await self._wake(row, handle, keep)
             sent = replace(handle, for_bot=True) if self._of_a_run else handle
             live = (
@@ -1093,7 +1094,7 @@ class SandboxRuntime:
                 await stack.enter_async_context(
                     sandbox_operation(self._pool, self._space, identifier, screen=False)
                 )
-            if row["state"] == "paused":
+            if await self._needs_wake(row, handle):
                 async with sandbox_lock(self._space, identifier):
                     handle = await self._wake(row, handle, idle)
             try:
@@ -1376,8 +1377,7 @@ class SandboxRuntime:
     ) -> tuple[asyncpg.Record, Handle]:
         provider = self._provider_required()
         spec = self._spec(row["id"], row["owner_bot_id"], settings)
-        if spec.network == "off":
-            handle = replace(handle, recovery_spec=spec)
+        handle = replace(handle, recovery_spec=spec)
         wanted = {"access": spec.network, "allowedHosts": list(spec.allowed_hosts)}
         current = row["applied_network"]
         if isinstance(current, str):
@@ -1496,7 +1496,7 @@ class SandboxRuntime:
             raise SandboxRefusal(
                 409, "This bot has no sandbox yet. Run a command in the terminal to start one."
             )
-        if wake and row["state"] == "paused":
+        if wake and await self._needs_wake(row, handle):
             handle = await self._wake(row, handle, self._idle_for(row["id"]))
         return row, handle
 
@@ -1652,6 +1652,16 @@ class SandboxRuntime:
 
     def _idle_for(self, identifier: UUID) -> int:
         return self._idles.get(identifier, 15 * 60)
+
+    async def _needs_wake(self, row: asyncpg.Record, handle: Handle) -> bool:
+        if row["state"] == "paused":
+            return True
+        provider = self._provider_required()
+        return (
+            handle.recovery_spec is not None
+            and isinstance(provider, SandboxWakeCheck)
+            and await self._call(provider.needs_wake(handle))
+        )
 
     async def _wake(self, row: asyncpg.Record, handle: Handle, keep: int) -> Handle:
         """A paused sandbox resumed for ``keep`` seconds, which sets the provider's deadline."""
