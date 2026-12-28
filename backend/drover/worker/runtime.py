@@ -71,6 +71,7 @@ from drover.worker.guardrails import (
     enabled,
     rule_on_reply,
 )
+from drover.worker.image_reader import ImageReader
 from drover.worker.ledger import Claim
 from drover.worker.mentions import Mentions, mention_sources
 from drover.worker.meter import (
@@ -563,6 +564,24 @@ class Runtime:
             messages=hydrated,
         )
         file_checks = FileChecks(document_check, image_check)
+        choice = json.loads(row["model_settings"] or "{}").get("image_reader")
+        reader = None
+        if not model_reads_images and choice and run["trigger"] == "message":
+            reader = ImageReader(
+                UUID(choice["connection_id"]),
+                choice["model"],
+                Meter(self.pool, claim, self.policy, selected),
+                self.vault,
+                settings,
+                self.prepared,
+                file_checks,
+                ImageBudget(),
+            )
+            for index, message in enumerate(messages):
+                if message.message_id == str(run["trigger_message_id"]) or message.run_id == str(
+                    claim.run
+                ):
+                    messages[index] = await reader.describe(message)
 
         async def open_files(steered: list[CanonicalMessage]) -> list[CanonicalMessage]:
             """OpenFiles for messages that steer the run, within the same call's image bounds.
@@ -602,7 +621,7 @@ class Runtime:
                     messages=opened,
                 ),
             )
-            return opened
+            return [await reader.describe(m) for m in opened] if reader else opened
 
         governor.browser_vision = model_reads_images and row["screen_reader"] is None
         tools, approvals = await governor.prepare()

@@ -335,3 +335,33 @@ async def test_a_removed_projects_files_are_all_deleted_and_a_repeat_finishes_th
         assert (await client.delete(path)).status_code == 404
         assert not list(folder.iterdir())
         assert await database.fetchval("SELECT count(*) FROM pending_file_deletions") == 0
+
+
+async def test_attachment_rules_follow_running_provider_and_chat_audience(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_sandbox_execution_postgres import ScriptedProvider
+
+    from drover.vault import Vault
+
+    owner, member, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    vault = Vault([secrets.token_bytes(32)])
+    monkeypatch.delenv("Sandbox__Available", raising=False)
+    provider = ScriptedProvider()
+    app = create_app(app_pool, tickets, vault=vault, sandbox_provider=provider)
+    prefix = f"/api/spaces/{space}"
+    async with await _client(app, tickets, owner) as client:
+        thread = (await client.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
+        path = f"{prefix}/threads/{thread}/attachment-rules"
+        assert not (await client.get(path)).json()["hasSandbox"]
+        await database.execute(
+            "DELETE FROM memberships WHERE space_id=$1 AND user_id=$2", space, member.user_id
+        )
+        assert (await client.get(path)).json()["hasSandbox"]
+    monkeypatch.setenv("Sandbox__Available", "true")
+    app = create_app(app_pool, tickets, vault=vault)
+    async with await _client(app, tickets, owner) as client:
+        assert not (await client.get(path)).json()["hasSandbox"]
