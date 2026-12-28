@@ -654,6 +654,7 @@ class DockerSandboxProvider:
             handle.group_id,
             handle.access_token,
             was_paused=not running,
+            stored_key=handle.stored_key,
         )
 
     @_changes_the_container
@@ -687,7 +688,12 @@ class DockerSandboxProvider:
         if home is None:
             raise DockerSandboxGoneError("The sandbox no longer exists.")
         labels = _labels(spec, handle.access_token)
-        if any(home["Labels"].get(key) != value for key, value in labels.items()):
+        # _home has checked the token when present or verified the legacy volume identity.
+        if any(
+            home["Labels"].get(key) != value
+            for key, value in labels.items()
+            if key != "drover.token"
+        ):
             raise _handle_mismatch()
         if spec.network not in self.capabilities.networks:
             raise _not_supported("This Docker adapter cannot provide that network setting.")
@@ -1281,11 +1287,13 @@ class DockerSandboxProvider:
     async def _home(self, handle: Handle) -> dict[str, Any] | None:
         """The volume of the sandbox's home folder, refused when it is another sandbox's."""
         volume = await self._inspect_volume(handle.provider_id)
-        if volume is not None and not _volume_matches(
-            volume, handle.space_id, handle.group_id, handle.access_token
-        ):
-            raise DockerAdapterError("The sandbox volume identity did not match its record.")
-        return volume
+        if volume is None:
+            return None
+        if _volume_matches(volume, handle.space_id, handle.group_id, handle.access_token):
+            return volume
+        if _legacy_home_matches(volume, handle):
+            return volume
+        raise DockerAdapterError("The sandbox volume identity did not match its record.")
 
     async def _ensure_volume(
         self,
@@ -1608,6 +1616,22 @@ def _container_key(container: Mapping[str, Any]) -> UUID:
         raise DockerAdapterError(
             "The sandbox identity did not match its provider record."
         ) from failure
+
+
+def _legacy_home_matches(volume: Mapping[str, Any], handle: Handle) -> bool:
+    """The .NET adapter put the token hash on the container only."""
+    labels = volume.get("Labels")
+    key = handle.stored_key
+    return (
+        key is not None
+        and _name(key) == handle.provider_id == volume.get("Name")
+        and isinstance(labels, dict)
+        and "drover.token" not in labels
+        and labels.get("drover.managed") == "true"
+        and labels.get("drover.key") == str(key)
+        and labels.get("drover.space") == str(handle.space_id)
+        and labels.get("drover.group") == str(handle.group_id)
+    )
 
 
 def _volume_matches(volume: Mapping[str, Any], space: UUID, group: UUID, token: str) -> bool:

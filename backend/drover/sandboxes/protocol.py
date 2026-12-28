@@ -38,6 +38,8 @@ class Handle:
     for_bot: bool = False
     # Recomputed from the owner's current policy when acquiring an existing sandbox.
     recovery_spec: Spec | None = field(default=None, repr=False, compare=False)
+    # Only populated when loading an existing sandbox and its token from tenant storage.
+    stored_key: UUID | None = field(default=None, repr=False, compare=False)
 
 
 Button = Literal["left", "middle", "right"]
