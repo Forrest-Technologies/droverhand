@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -272,6 +273,30 @@ class EngineTransport(Protocol):
     ) -> AsyncIterator[bytes]: ...
 
 
+_LOG = logging.getLogger(__name__)
+
+
+def _engine_failure_reason(body: bytearray) -> str:
+    # Engine responses may echo tenant data. Only emit fixed categories.
+    message = body[:4096].lower()
+    for marker, reason in (
+        (b"no such image", "image missing"),
+        (b"no such volume", "volume missing"),
+        (b"no such container", "container missing"),
+        (b"no space left", "storage full"),
+        (b"overlap", "subnet overlap"),
+        (b"already exists", "already exists"),
+        (b"already in use", "name in use"),
+        (b"not manually attachable", "network not attachable"),
+        (b"network", "network failure"),
+        (b"permission denied", "permission denied"),
+        (b"mount", "mount failure"),
+    ):
+        if marker in message:
+            return reason
+    return "refused"
+
+
 class EngineGateTransport:
     """HTTP and Docker-upgrade transport whose only endpoint is the engine gate."""
 
@@ -307,6 +332,8 @@ class EngineGateTransport:
                 status = response.status
         except (aiohttp.ClientError, OSError, TimeoutError) as error:
             raise DockerAdapterError("The sandbox engine is unavailable.") from error
+        if status >= 400 and not (status == 404 and method in {"GET", "DELETE"}):
+            _LOG.warning("Sandbox engine HTTP %d (%s)", status, _engine_failure_reason(content))
         return EngineReply(status, bytes(content))
 
     async def close(self) -> None:
@@ -432,6 +459,20 @@ def _changes_the_container[M: Callable[..., Awaitable[object]]](method: M) -> M:
         provider._forget(handle.provider_id)
         try:
             return await method(provider, handle, *rest, **named)
+        except Exception as error:
+            # Identify the failing check without logging exceptions, paths or request data.
+            cause = error.__cause__ or error
+            trace = cause.__traceback__
+            while trace and trace.tb_next:
+                trace = trace.tb_next
+            _LOG.warning(
+                "Sandbox %s failed (%s in %s at line %d)",
+                method.__name__,
+                type(cause).__name__,
+                trace.tb_frame.f_code.co_name if trace else "unknown",
+                trace.tb_lineno if trace else 0,
+            )
+            raise
         finally:
             provider._forget(handle.provider_id)
 
