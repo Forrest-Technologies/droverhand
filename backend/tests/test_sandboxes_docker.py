@@ -1438,3 +1438,64 @@ async def test_recovery_logs_only_the_failure_site_and_engine_category(
     assert "HTTP 404 (image missing)" in caplog.text
     assert "resume failed (DockerAdapterError in _home" in caplog.text
     assert private not in caplog.text and handle.provider_id not in caplog.text
+
+
+@pytest.mark.parametrize("desktop", [True, False])
+async def test_resume_verifies_legacy_volume_and_reissues_container_labels(desktop: bool) -> None:
+    gate = NetworkGate()
+    provider = DockerSandboxProvider(gate, DockerSettings(egress_port=8080), lambda _: uuid4().hex)
+    assert await provider.settle()
+    spec = Spec(uuid4(), uuid4(), uuid4(), "open", (), None, desktop, 2, 512, 300)
+    original = await provider.create(spec)
+    handle = replace(original, stored_key=spec.idempotency_key, recovery_spec=spec)
+    home = gate.volume
+    assert home is not None
+    home["Name"] = handle.provider_id
+    digest = home["Labels"].pop("drover.token")
+    if desktop:
+        home["Labels"].update(
+            {"drover.image": "old", "drover.memory": "123", "drover.nanocpus": "1"}
+        )
+    gate.container = None
+    gate.networks.clear()
+    assert await provider.describe(handle) == SandboxInfo("stopped")
+    await provider.set_network_policy(handle, "open", ())
+    resumed = await provider.resume(handle, 300)
+    assert resumed.was_paused and gate.volume is home
+    assert "drover.token" not in home["Labels"]
+    assert gate.container is not None
+    assert gate.container["Config"]["Labels"]["drover.token"] == digest
+    assert await provider.describe(resumed) == SandboxInfo("running")
+    result = [part async for part in provider.run(resumed, Command("pwd", (), 10))]
+    assert result[-1].exit_code == 0
+    await provider.destroy(resumed)
+    assert gate.container is None and gate.volume is None
+
+
+async def test_legacy_recovery_requires_stored_identity_and_never_ignores_bad_hash() -> None:
+    gate = FakeEngineGate()
+    provider = DockerSandboxProvider(gate, DockerSettings())
+    spec = Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+    handle = replace(
+        await provider.create(spec), stored_key=spec.idempotency_key, recovery_spec=spec
+    )
+    home = gate.volume
+    assert home is not None
+    home["Name"] = handle.provider_id
+    home["Labels"].pop("drover.token")
+    labels = home["Labels"]
+    gate.container = None
+    before = len(gate.requests)
+    for other in (replace(handle, stored_key=None), replace(handle, stored_key=uuid4())):
+        with pytest.raises(DockerAdapterError):
+            await provider.resume(other, 300)
+    home["Name"] = "drover-" + uuid4().hex
+    with pytest.raises(DockerAdapterError):
+        await provider.resume(handle, 300)
+    home["Name"] = handle.provider_id
+    for key in ("drover.space", "drover.group", "drover.managed", "drover.key", "drover.token"):
+        for value in (str(uuid4()), "", None):
+            home["Labels"] = {**labels, key: value}
+            with pytest.raises(DockerAdapterError):
+                await provider.resume(handle, 300)
+    assert all(method == "GET" for method, _, _ in gate.requests[before:])

@@ -1416,7 +1416,13 @@ class SandboxRuntime:
         if not row["access_secret_id"] or not row["provider_sandbox_id"]:
             raise SandboxRefusal(409, "The sandbox is still starting.")
         token = await self._vault.reveal(work, self._space, row["access_secret_id"], _TOKEN_KIND)
-        return Handle(row["provider_sandbox_id"], self._space, row["owner_bot_id"], token)
+        return Handle(
+            row["provider_sandbox_id"],
+            self._space,
+            row["owner_bot_id"],
+            token,
+            stored_key=row["id"],
+        )
 
     def _spec(self, identifier: UUID, owner: UUID, settings: Mapping[str, object]) -> Spec:
         provider = self._provider_required()
