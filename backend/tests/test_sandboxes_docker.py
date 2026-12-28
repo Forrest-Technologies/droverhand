@@ -1403,3 +1403,38 @@ async def test_wake_repairs_missing_network_before_first_command(pruned: bool) -
     gate.container = None
     restarted = await provider.restart(handle, 300)
     assert not await provider.needs_wake(restarted) and gate.volume is home
+
+
+async def test_recovery_logs_only_the_failure_site_and_engine_category(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    private = uuid4().hex
+
+    async def reject(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await _read_request(reader)
+        data = f"No such image: {private}".encode()
+        writer.write(
+            f"HTTP/1.1 404 Not Found\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data
+        )
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(reject, "127.0.0.1", 0)
+    port = cast(tuple[str, int], server.sockets[0].getsockname())[1]
+    transport = EngineGateTransport(f"http://127.0.0.1:{port}")
+    try:
+        await transport.request("POST", "/containers/create", {"Image": private})
+    finally:
+        await transport.close()
+        server.close()
+        await server.wait_closed()
+    gate = FakeEngineGate()
+    provider = DockerSandboxProvider(gate, DockerSettings())
+    spec = Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+    handle = await provider.create(spec)
+    gate.container = None
+    with pytest.raises(DockerAdapterError):
+        await provider.resume(replace(handle, recovery_spec=spec, access_token=private), 300)
+    assert "HTTP 404 (image missing)" in caplog.text
+    assert "resume failed (DockerAdapterError in _home" in caplog.text
+    assert private not in caplog.text and handle.provider_id not in caplog.text
