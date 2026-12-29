@@ -94,7 +94,10 @@ _FIELDS = _thread_query(recent=True)
 # Removed bots keep their history by thread id, but cannot answer from the inbox.
 _LIST = _thread_query(
     recent=False,
-    where=" AND EXISTS (SELECT 1 FROM bots b WHERE b.id=t.bot_id AND b.status<>'removed')",
+    # The inbox has neither a bot nor a project filter. Open delegated work from its caller.
+    where="""
+         AND ($2::uuid IS NOT NULL OR $3::uuid IS NOT NULL OR t.origin<>'delegation')
+         AND EXISTS (SELECT 1 FROM bots b WHERE b.id=t.bot_id AND b.status<>'removed')""",
 )
 # A bot's side chats, 30 to a page and one more to tell whether there are older ones.
 _SIDE_CHATS = _thread_query(

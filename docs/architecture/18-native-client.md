@@ -779,6 +779,10 @@ that opens beside the conversation; the item of what is open says so (its item s
 also have an icon button beside the menu where the width has the room; below the phone breakpoint it stands down
 and the menu is the way. On a phone the Paused badge sits below the name, which has a minimum width beside the picture.
 
+Chats lists only the conversations that need attention or are working in those sections. The bot roster
+stays together above ordinary side chats. Bot-to-bot delegations open from the handoff in the calling
+conversation and are omitted from the inbox.
+
 A side chat opened directly from the bot's main conversation closes back to that address. A side chat opened from
 the list goes back to the list.
 

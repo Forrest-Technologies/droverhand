@@ -45,13 +45,13 @@ test('starting, paging and opening your chats never uses a bot address', async (
     ])
 })
 
-test('attention rises above bots, side chats follow their bot, and your chats use titles alone', () => {
+test('attention rises above bots, side chats follow the whole crew, and your chats use titles alone', () => {
     const bots = ['First', 'Second'].map(name => ({ id: randomUUID(), name, handle: name, status: 'active' }))
     const side = { ...own, id: randomUUID(), isYours: false, botId: bots[0].id, title: 'Weekend' }
     const waiting = { ...own, id: randomUUID(), attention: { waitingForYou: true } }
     const empty = { ...own, id: randomUUID(), title: null, lastActivityAt: '2026-12-16T12:00:00Z' }
     const rows = chatSections(inbox(bots, [empty, side, own, waiting], ''), bots.map(bot => ({ bot, depth: 0 })))
-    assert.deepEqual(rows.map(r => r.id), [waiting.id, bots[0].id, side.id, bots[1].id, own.id, empty.id])
+    assert.deepEqual(rows.map(r => r.id), [waiting.id, bots[0].id, bots[1].id, side.id, own.id, empty.id])
     assert.equal(rows[0].heading, 'Needs attention')
     assert.equal(rows[4].heading, 'Your chats')
     assert.equal(rows[4].title, own.title)
@@ -107,25 +107,25 @@ test('personal alerts respect preview privacy without reading bot mute settings'
     assert.ok(!calls.includes('botNotify'))
 })
 
-test('a busy or waiting bot keeps its side chats ahead of the next bot', () => {
+test('a busy or waiting bot never promotes unrelated side chats', () => {
     const bots = ['First', 'Second'].map(name => ({ id: randomUUID(), name, handle: name, status: 'active' }))
     const side = { ...own, id: randomUUID(), isYours: false, botId: bots[0].id }
     for (const state of [{ activeRunId: randomUUID() }, { attention: { waitingForYou: true } }]) {
         const main = { ...side, id: randomUUID(), isMain: true, ...state }
         const rows = chatSections(inbox(bots, [main, side], ''), bots.map(bot => ({ bot, depth: 0 })))
-        assert.deepEqual(rows.map(row => row.id), [main.id, side.id, bots[1].id])
-        assert.equal(rows[1].heading, undefined)
-        assert.equal(rows[2].heading, 'Bots')
+        assert.deepEqual(rows.map(row => row.id), [main.id, bots[1].id, side.id])
+        assert.equal(rows[1].heading, 'Bots')
+        assert.equal(rows[2].heading, 'Side chats')
     }
 })
 
-test('each heading shows once when side chats sit between the rows of its section', () => {
+test('side chats have one section after all bots even when several bots need attention', () => {
     const bots = ['First', 'Second', 'Third'].map(name => ({ id: randomUUID(), name, handle: name, status: 'active' }))
     const side = bot => ({ ...own, id: randomUUID(), isYours: false, botId: bot.id })
     const headings = threads => chatSections(inbox(bots, threads, ''), bots.map(bot => ({ bot, depth: 0 })))
         .map(row => row.heading).filter(Boolean)
     const sides = [side(bots[0]), side(bots[1])]
-    assert.deepEqual(headings([...sides, own]), ['Bots', 'Your chats'])
+    assert.deepEqual(headings([...sides, own]), ['Bots', 'Side chats', 'Your chats'])
     const waiting = bots.slice(0, 2).map(bot => ({ ...side(bot), isMain: true, attention: { waitingForYou: true } }))
-    assert.deepEqual(headings([...waiting, ...sides, own]), ['Needs attention', 'Bots', 'Your chats'])
+    assert.deepEqual(headings([...waiting, ...sides, own]), ['Needs attention', 'Bots', 'Side chats', 'Your chats'])
 })

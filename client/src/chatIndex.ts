@@ -94,63 +94,23 @@ export function chatSections(rows: ChatRow[], tree: BotPosition[]): ListedChat[]
     const rank = (row: ChatRow) => positions.get(row.bot?.id ?? '')?.index ?? tree.length
     crew.sort((a, b) => rank(a) - rank(b))
     const result: ListedChat[] = []
-    const groups: [string, ChatRow[]][] = []
-    // Children precede their parent's side chats, keeping each subtree together.
-    const byBot = new Map<string, ChatRow[]>()
-    for (const row of side) {
-        const key = row.thread!.botId
-        const chats = byBot.get(key) ?? []
-        chats.push(row)
-        byBot.set(key, chats)
-    }
-    function append(group: string, row: ChatRow) {
-        const last = groups.at(-1)
-        if (last?.[0] === group) last[1].push(row)
-        else groups.push([group, [row]])
-    }
-    function sides(id: string) {
-        const chats = byBot.get(id)
-        if (chats) groups.push(['Side chats', chats])
-        byBot.delete(id)
-    }
-    function priority(group: string, rows: ChatRow[]) {
-        for (const row of rows) {
-            append(group, row)
-            if (row.thread?.isMain) sides(row.thread.botId)
-        }
-    }
-    priority('Needs attention', [...waiting, ...failed, ...unread])
-    priority('Working', working)
-    const parents: BotPosition[] = []
-    function close(depth: number) {
-        while (parents.length && parents[parents.length - 1].depth >= depth) {
-            sides(parents.pop()!.bot.id)
-        }
-    }
-    for (const row of crew) {
-        const position = tree[rank(row)]
-        close(position?.depth ?? 0)
-        append('Bots', row)
-        if (position) parents.push(position)
-    }
-    close(0)
-    for (const chats of byBot.values()) groups.push(['Side chats', chats])
-    groups.push(['Your chats', yours])
+    const groups: [string, ChatRow[]][] = [
+        ['Needs attention', [...waiting, ...failed, ...unread]],
+        ['Working', working],
+        ['Bots', crew],
+        ['Side chats', side],
+        ['Your chats', yours],
+    ]
     const multiple = groups.filter(([, items]) => items.length).length > 1
-    // Side chats sit inside a section, so the rows after them are not a new one.
-    let section: string | undefined
-    for (const [at, [group, items]] of groups.entries()) {
-        const inline = group === 'Side chats' && groups[at + 1]?.[0] !== 'Your chats'
-        const heading = !inline && group !== section && (multiple || group === 'Your chats' || group === 'Needs attention')
+    for (const [group, items] of groups) {
+        const heading = multiple || group === 'Your chats' || group === 'Needs attention' || group === 'Side chats'
             ? group : undefined
-        if (heading) section = heading
         items.forEach((row, index) => {
             const paused = row.bot?.status === 'paused'
             const state = row.status === 'Approval' ? 'Waiting for you' : row.status
             const statusText =
                 [state, paused ? 'Paused' : undefined].filter(Boolean).join(', ') || undefined
-            const depth = (group === 'Bots' || group === 'Side chats')
-                ? (positions.get(row.bot?.id ?? '')?.depth ?? 0) + Number(group === 'Side chats') : 0
+            const depth = group === 'Bots' ? positions.get(row.bot?.id ?? '')?.depth ?? 0 : 0
             const parent = group === 'Bots' && depth && row.bot?.parentBotId ? positions.get(row.bot.parentBotId) : undefined
             const detailText = parent ? 'Reports to ' + tree[parent.index].bot.name : row.detail
             result.push({
