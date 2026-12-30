@@ -869,6 +869,29 @@ class Bots:
                 else _json(row["model_settings"])
             )
             if request.modelSettings is not None:
+                if "imageReader" not in request.modelSettings.model_fields_set:
+                    previous_reader = _api_json(row["model_settings"], {}).get("imageReader")
+                    if previous_reader is not None:
+                        model_settings["imageReader"] = previous_reader
+                elif reader := request.modelSettings.imageReader:
+                    reader_model = reader.model.strip()
+                    kind = await work.connection.fetchval(
+                        """SELECT c.kind FROM model_connections c
+                           JOIN model_catalog m ON m.model_connection_id=c.id
+                           WHERE c.id=$1 AND m.model=$2 AND c.status='ready' AND m.state='available'
+                             AND coalesce((m.operator_capabilities->>'vision')::boolean,
+                                          (m.capabilities->>'vision')::boolean,false)""",
+                        reader.connectionId,
+                        reader_model,
+                    )
+                    if not kind or not self.policy.offers(kind):
+                        raise BotProblem(
+                            "Choose an available image reader with vision in this space."
+                        )
+                    model_settings["imageReader"] = {
+                        "connectionId": str(reader.connectionId),
+                        "model": reader_model,
+                    }
                 validated = await validate_fallbacks(
                     work, request.modelSettings.fallbacks or [], (connection_id, model)
                 )
