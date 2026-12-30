@@ -28,6 +28,8 @@ async function exercise(page, origin, width, scheme, shots) {
     const botId = randomUUID()
     const account = { id: randomUUID(), login: 'sample', hostName: 'Sample host', host: 'sample', kind: 'organization',
         usesPersonalAccess: false, isPersonal: false, bots: [{ botId, botName: 'Sample bot 1844', access: 'read', repositories: ['release'] }], connectedAt: new Date().toISOString(), connectedBy: null, label: null }
+    const installation = { accountId: randomUUID(), name: 'sample/installed' }
+    const installed = [installation]
     const source = { id: randomUUID(), name: 'sample/release', finishMerge: false }
     const change = { id: randomUUID(), kind: 'open', sourceId: source.id, key: '24', head: 'abcd123456', card: 1, confirmed: false }
     let connected = false
@@ -71,13 +73,18 @@ async function exercise(page, origin, width, scheme, shots) {
         }
         if (path === '/board/repositories') {
             if (request.method() === 'POST') {
+                if (request.postDataJSON().repository === 'installed') {
+                    assert.equal(request.postDataJSON().accountId, installation.accountId)
+                    assert.equal(request.postDataJSON().reviewBotId, null)
+                    return reply({ title: 'Repository unavailable.' }, 409)
+                }
                 assert.equal(request.postDataJSON().repository, 'release')
                 assert.equal(request.postDataJSON().reviewBotId, keyboard ? botId : null)
                 source.reviewBotId = request.postDataJSON().reviewBotId
                 connected = true
                 return reply(source)
             }
-            return reply(connected ? { sources: [source], activity: [change] } : { sources: [], activity: [] })
+            return reply(connected ? { installed, sources: [source], activity: [change] } : { installed, sources: [], activity: [] })
         }
         if (path === '/board/repositories/' + source.id + '/confirm/' + change.id) {
             change.confirmed = true
@@ -146,6 +153,11 @@ async function exercise(page, origin, width, scheme, shots) {
     await check('card')
     await act('View repositories')
     await page.getByText('No repositories connected.').waitFor()
+    await act('Server repositories, sample/installed')
+    await check('managed')
+    await act('Connect repository')
+    await page.getByText('Repository unavailable.').waitFor()
+    await check('unavailable')
     await act('Shared account, sample, Sample host')
     await act('Repository, release')
     if (keyboard) await act('Review new pull requests, Sample bot 1844')

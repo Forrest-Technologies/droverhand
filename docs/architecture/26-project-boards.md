@@ -71,7 +71,7 @@ Otherwise block for a person. Never retry a cancelled run.
 
 An admin explicitly shares metadata from a connected repository with every member. Verify the
 repository against the shared account outside the transaction and recheck the account and binding
-when saving. Only shared app installations qualify. Exclude every token account. Bind by stable host, account and repository identity.
+when saving. Use shared app installations or an operator-installed public project scoped to one space. Exclude every token account. Bind by stable host, account and repository identity.
 A repository can feed several projects. Resolve keys across all eligible bindings in the space. Skip ambiguous matches.
 A branch, pull request title or description can mention a whole card key. A mention suggests a link. A member must confirm the link to that repository and
 pull request before any automatic transition. A signed delivery alone cannot establish intent.
@@ -196,7 +196,7 @@ JSON, subscribe to pushes, pull requests, submitted reviews and check runs, and 
 same webhook secret in `DROVER__GIT__GITHUB__WEBHOOKSECRET` on the server. Without a secret,
 callbacks fail closed. The signed body digest identifies a delivery. Branch pushes come from
 callbacks. Polling samples default branch commits and pull requests in pages of 20 every five
-minutes per active binding. Each cycle rotates through pairs of heads for up to 30 reviews and
+minutes per active binding. Every poll reads the latest page. Deeper reconciliation rotates through up to ten pages. Each cycle rotates through pairs of heads for up to 30 reviews and
 30 checks each. Use callbacks for larger histories and low latency. Polling cannot recover every
 intermediate state. Both paths require the same installation and repository ids.
 
@@ -220,3 +220,28 @@ Every proposed report needs the consenting admin's approval. The bot cannot star
 publish to the host or inspect personal context. Disconnect to stop future reviews. Disabling the
 board, removing the admin or revoking required Git or board access withdraws the opt-in.
 Reconnecting requires a fresh choice and establishes a new baseline.
+
+## Public project installation
+
+An operator may install one public GitLab.com project for one space. Create a project webhook
+with a signing token and the endpoint `POST /api/forge/gitlab`. Enable push, merge request,
+comment and pipeline events. Set these values on the server and worker, then restart both.
+
+| Compose variable | Direct environment variable | Value |
+| --- | --- | --- |
+| `DROVER_GITLAB_SPACE_ID` | `DROVER__GIT__GITLAB__SPACEID` | Space UUID |
+| `DROVER_GITLAB_PROJECT_ID` | `DROVER__GIT__GITLAB__PROJECTID` | Numeric project id |
+| `DROVER_GITLAB_PROJECT_PATH` | `DROVER__GIT__GITLAB__PROJECTPATH` | Full namespace and project path without the domain |
+| `DROVER_GITLAB_SIGNING_TOKEN` | `DROVER__GIT__GITLAB__SIGNINGTOKEN` | Webhook signing token with its whsec_ prefix |
+
+Only admins in that space see the installation in Server repositories. They must explicitly
+connect it to a board. The server verifies the public API identity and signs no Git commands.
+The installation carries no account grant, so it cannot dispatch automatic bot reviews.
+Stop sharing by disconnecting the repository. Changing the project path or space requires a
+new binding. Stored activity remains with the space until disconnected.
+
+The receiver authenticates the delivery id, timestamp and raw bytes together and allows five
+minutes of clock skew. It checks the project id, public visibility and path. Polling covers
+merge requests and default branch commits. The adapter requires the recorded merge time
+before applying a merge. Pipeline results, pushes and merge request comments require signed
+delivery. Unrelated comments are acknowledged without creating a board event.

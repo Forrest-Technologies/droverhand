@@ -290,3 +290,150 @@ async def test_board_upgrade_window(
             await migrate(database)
     finally:
         await database.execute("RESET ROLE")
+
+
+async def test_boards_expand_a_populated_database_without_activating_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from isolation_harness import open_app_pool
+    from test_crew_postgres import _seed
+
+    from drover.data import DatabasePool, TenantContext, TenantScope
+    from drover.data.migrations import BOARD_ADDITIONS
+    from drover.worker.ledger import claim_next
+
+    previous = tuple(step for step in schema._PYTHON_STEPS if step.name not in BOARD_ADDITIONS)
+    assert BOARD_ADDITIONS <= set(PYTHON_MIGRATIONS)
+    async with _empty_database() as db:
+        with monkeypatch.context() as before:
+            before.setattr(schema, "_PYTHON_STEPS", previous)
+            await migrate(db)
+        await db.execute("RESET ROLE")
+        seed = await _seed(db)
+        project, run, thread = uuid4(), uuid4(), uuid4()
+        await db.execute(
+            "INSERT INTO projects(id,space_id,name,instructions) VALUES($1,$2,'Existing','Keep')",
+            project,
+            seed.space,
+        )
+        await db.execute(
+            """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,project_id,last_activity_at)
+                VALUES($1,$2,$3,$4,$3,'chat',$5,now())""",
+            thread,
+            seed.space,
+            seed.owner,
+            seed.caller,
+            project,
+        )
+        await db.execute(
+            """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+                depth,status,tainted,attempt,last_event_seq)
+                VALUES($1,$2,$3,$4,$5,'message',$1,0,'queued',false,0,0)""",
+            run,
+            seed.space,
+            thread,
+            seed.caller,
+            seed.owner,
+        )
+        await db.execute("SET ROLE drover_owner")
+        await migrate(db)
+        await migrate(db)
+        await db.execute("RESET ROLE")
+        with monkeypatch.context() as window:
+            window.setenv("DROVER_BOARD_UPGRADE", "1")
+            bridge = await read_migration_state(
+                db, MIGRATION_IDS[-1], python=tuple(step.name for step in previous)
+            )
+            assert bridge.verdict is MigrationVerdict.UP_TO_DATE
+        state = await read_migration_state(db, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS)
+        assert state.verdict is MigrationVerdict.UP_TO_DATE
+        assert await db.fetchval(
+            """SELECT instructions='Keep' AND board_enabled IS NULL AND board_number=0
+                FROM projects WHERE id=$1""",
+            project,
+        )
+        assert await db.fetchval("SELECT bool_and(NOT show_project_boards) FROM memberships")
+        assert not await db.fetchval("SELECT EXISTS(SELECT FROM tools WHERE name LIKE 'board.%')")
+        assert not await db.fetchval("SELECT EXISTS(SELECT FROM board_sources)")
+        pool = DatabasePool(await open_app_pool(await db.fetchval("SELECT current_database()")))
+        try:
+            async with db.transaction():
+                await db.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1,2176))", str(seed.space)
+                )
+                async with TenantScope(
+                    pool.raw_pool, TenantContext(seed.space, seed.owner)
+                ).begin() as work:
+                    await work.connection.execute("SET LOCAL lock_timeout = '500ms'")
+                    await work.connection.execute(
+                        "UPDATE bots SET instructions='Changed' WHERE id=$1", seed.caller
+                    )
+                    await work.commit()
+            claim = await claim_next(pool)
+            assert claim and claim.thread == thread and claim.run == run and not claim.board_work
+        finally:
+            await pool.close()
+        assert await db.fetchval(
+            """SELECT status='running' AND board_number IS NULL AND NOT board_review
+                AND cancel_requested_at IS NULL FROM runs WHERE id=$1""",
+            run,
+        )
+        assert await db.fetchval(
+            "SELECT convalidated FROM pg_constraint WHERE conname='fk_runs_board_card'"
+        )
+
+
+async def test_preview_keeps_board_data_without_opting_members_in(
+    database: asyncpg.Connection,
+) -> None:
+    from test_crew_postgres import _seed
+
+    seed = await _seed(database)
+    project, source = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO projects(id,space_id,name,instructions,board_enabled,board_number)
+           VALUES($1,$2,'Preview','',true,1)""",
+        project,
+        seed.space,
+    )
+    await database.execute(
+        """INSERT INTO board_cards(space_id,project_id,number,request_id,creator,title)
+           VALUES($1,$2,1,$3,$4,'Keep')""",
+        seed.space,
+        project,
+        uuid4(),
+        seed.owner,
+    )
+    await database.execute(
+        """INSERT INTO board_sources(space_id,id,project_id,host,installation,repository,name)
+           VALUES($1,$2,$3,'managed','existing','42','Keep')""",
+        seed.space,
+        source,
+        project,
+    )
+    # Recreate the preview's schema and history in this test's disposable database.
+    await database.execute("ALTER TABLE memberships DROP COLUMN show_project_boards")
+    await database.execute(
+        "DELETE FROM sys.python_migrations WHERE migration_id=ANY($1::text[])",
+        [
+            "20261226115000_BoardMemberIndex",
+            "20261226131000_BoardRunIndexes",
+            "20261226132000_BoardWorkGuards",
+            "20261226151000_BoardReviewGuards",
+        ],
+    )
+    await database.execute("SET ROLE drover_owner")
+    try:
+        await migrate(database)
+        await migrate(database)
+    finally:
+        await database.execute("RESET ROLE")
+    assert await database.fetchval("SELECT bool_and(NOT show_project_boards) FROM memberships")
+    assert await database.fetchval(
+        """SELECT p.board_enabled AND p.board_number=1 AND c.title='Keep' AND s.repository='42'
+           FROM projects p JOIN board_cards c ON (p.space_id,p.id)=(c.space_id,c.project_id)
+           JOIN board_sources s ON (p.space_id,p.id)=(s.space_id,s.project_id)
+           WHERE p.id=$1 AND c.number=1 AND s.id=$2""",
+        project,
+        source,
+    )

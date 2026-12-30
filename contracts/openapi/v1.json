@@ -533,11 +533,33 @@
         ],
         "type": "object"
       },
+      "BoardGitInstalledRepository": {
+        "properties": {
+          "accountId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "name"
+        ],
+        "type": "object"
+      },
       "BoardGitRepositories": {
         "properties": {
           "activity": {
             "items": {
               "$ref": "#/components/schemas/BoardGitActivity"
+            },
+            "type": "array"
+          },
+          "installed": {
+            "items": {
+              "$ref": "#/components/schemas/BoardGitInstalledRepository"
             },
             "type": "array"
           },
@@ -549,6 +571,7 @@
           }
         },
         "required": [
+          "installed",
           "sources",
           "activity"
         ],

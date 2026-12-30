@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from forge_samples import pull, signed
+from forge_samples import install, merge_request, pull, signed, webhook
 
 from drover import board_runs
 from drover.accounts.credentials import Tickets
@@ -20,6 +20,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.git.board import Feeds
 from drover.git.forge import Page
 from drover.git.github_forge import GitHubForge
+from drover.git.gitlab_forge import GitLabForge
 from drover.policy import Policy
 from drover.worker.ledger import claim_next
 from drover.worker.tools import Governor
@@ -320,10 +321,74 @@ async def test_bound_reactions(
         assert (await c.get(repos)).json() == view
         (await c.delete(repos + "/" + source)).raise_for_status()
         await send()
-        assert (await c.get(repos)).json() == {"activity": [], "sources": []}
+        assert (await c.get(repos)).json() == {"activity": [], "sources": [], "installed": []}
         async with scope.begin() as work:
             await work.connection.execute(
                 "UPDATE git_accounts SET token_secret_id=$2 WHERE id=$1", account, uuid4()
             )
             await work.commit()
         assert (await c.post(repos, json=binding)).status_code == 404
+
+
+async def test_managed_repository(app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = await Accounts(app_pool).create_first(
+        "owner@managed.test", "Owner", secrets.token_urlsafe(24)
+    )
+    tickets = Tickets([Fernet.generate_key()])
+    auth = {"authorization": "Bearer " + tickets.issue("access", owner)}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets, policy=EVENTS)),
+        base_url="https://localhost",
+        headers=auth,
+    ) as c:
+        space = UUID((await c.get("/api/session")).json()["spaces"][0]["id"])
+        root = f"/api/spaces/{space}/projects"
+        board = root + "/" + (await c.post(root, json={"name": "Sample"})).json()["id"] + "/board"
+        (await c.put(root + "/board-preference", json={"enabled": True})).raise_for_status()
+        (await c.put(board, json={"enabled": True})).raise_for_status()
+        repos = board + "/repositories"
+    key = install(monkeypatch, space)
+    project = {"id": 52, "visibility": "public", "path_with_namespace": "owner/sample"}
+    fetch = AsyncMock(return_value=project)
+    monkeypatch.setattr(GitLabForge, "_get", fetch)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets, policy=EVENTS)),
+        base_url="https://localhost",
+        headers=auth,
+    ) as c:
+        installed = (await c.get(repos)).raise_for_status().json()["installed"]
+        assert len(installed) == 1
+        bind = {"accountId": installed[0]["accountId"], "repository": "sample"}
+        assert (await c.post(repos, json=bind | {"reviewBotId": str(uuid4())})).status_code == 404
+        assert (await c.post(repos, json=bind | {"repository": "other"})).status_code == 404
+        source = (await c.post(repos, json=bind)).raise_for_status().json()["id"]
+        (
+            await c.post(board + "/cards", json={"requestId": str(uuid4()), "title": "Change"})
+        ).raise_for_status()
+        payload = merge_request()
+        row = payload["object_attributes"]
+        row["created_at"] = row["updated_at"] = datetime.now(UTC).isoformat()
+        body = json.dumps(payload).encode()
+        headers = webhook(key, body)
+        for _ in range(2):
+            assert (
+                await c.post("/api/forge/gitlab", content=body, headers=headers)
+            ).status_code == 204
+        fetch.side_effect = [project, [row | {"sha": row["last_commit"]["id"]}], []]
+        host = GitLabForge.configured()
+        assert host
+        await Feeds(app_pool, EVENTS, {"gitlab": host}).poll()
+        events = (await c.get(repos)).json()["activity"]
+        assert len(events) == 1 and events[0]["card"] == 1 and fetch.await_count == 4
+        install(monkeypatch, uuid4())
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app_pool, tickets, policy=EVENTS)),
+            base_url="https://localhost",
+            headers=auth,
+        ) as changed:
+            assert (await changed.get(repos)).json()["installed"] == []
+            assert (await changed.post(repos, json=bind)).status_code == 404
+            assert (
+                await changed.post(f"{repos}/{source}/confirm/{events[0]['id']}")
+            ).status_code == 404
+        (await c.delete(repos + "/" + source)).raise_for_status()
