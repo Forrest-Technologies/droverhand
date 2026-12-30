@@ -246,15 +246,35 @@ class GitAccounts:
                 values.append(
                     (access.space, account_id, entry.botId, entry.access, repositories, access.user)
                 )
-            await work.connection.execute(
-                "DELETE FROM git_access WHERE git_account_id=$1", account_id
-            )
-            if values:
-                await work.connection.executemany(
-                    """INSERT INTO git_access(space_id,git_account_id,bot_id,access,repositories,
-                           granted_by_user_id,granted_at) VALUES($1,$2,$3,$4,$5,$6,now())""",
-                    values,
+            if self._policy.enabled("AllowProjectBoards") and self._policy.enabled(
+                "AllowGitHostEvents"
+            ):
+                # Preserve retained grants so an unrelated edit cannot revoke an active reviewer.
+                await work.connection.execute(
+                    "DELETE FROM git_access WHERE git_account_id=$1 AND NOT (bot_id=ANY($2::uuid[]))",
+                    account_id,
+                    identifiers,
                 )
+                if values:
+                    await work.connection.executemany(
+                        """INSERT INTO git_access(space_id,git_account_id,bot_id,access,repositories,
+                               granted_by_user_id,granted_at) VALUES($1,$2,$3,$4,$5,$6,now())
+                               ON CONFLICT(space_id,git_account_id,bot_id) DO UPDATE SET
+                                 access=excluded.access,repositories=excluded.repositories,
+                                 granted_by_user_id=excluded.granted_by_user_id,granted_at=excluded.granted_at
+                               WHERE git_access.access<>excluded.access OR git_access.repositories<>excluded.repositories""",
+                        values,
+                    )
+            else:
+                await work.connection.execute(
+                    "DELETE FROM git_access WHERE git_account_id=$1", account_id
+                )
+                if values:
+                    await work.connection.executemany(
+                        """INSERT INTO git_access(space_id,git_account_id,bot_id,access,repositories,
+                               granted_by_user_id,granted_at) VALUES($1,$2,$3,$4,$5,$6,now())""",
+                        values,
+                    )
             await self._audit(
                 work.connection,
                 access,

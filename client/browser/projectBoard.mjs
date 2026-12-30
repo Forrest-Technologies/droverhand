@@ -25,8 +25,9 @@ async function exercise(page, origin, width, scheme, shots) {
     const act = name => keyboard ? button(name).press('Enter') : button(name).click()
     const project = { id: randomUUID(), name: 'Sample release plan', instructions: '', boardsAllowed: true, showProjectBoards: false, boardEnabled: true }
     const base = '/projects/' + project.id
+    const botId = randomUUID()
     const account = { id: randomUUID(), login: 'sample', hostName: 'Sample host', host: 'sample', kind: 'organization',
-        usesPersonalAccess: false, isPersonal: false, bots: [], connectedAt: new Date().toISOString(), connectedBy: null, label: null }
+        usesPersonalAccess: false, isPersonal: false, bots: [{ botId, botName: 'Sample bot 1844', access: 'read', repositories: ['release'] }], connectedAt: new Date().toISOString(), connectedBy: null, label: null }
     const source = { id: randomUUID(), name: 'sample/release', finishMerge: false }
     const change = { id: randomUUID(), kind: 'open', sourceId: source.id, key: '24', head: 'abcd123456', card: 1, confirmed: false }
     let connected = false
@@ -38,7 +39,7 @@ async function exercise(page, origin, width, scheme, shots) {
     let reads = 0
     const title = 'Sample review of release notes for a change that affects every supported device'
     await page.route('**/api/spaces/*/bots', route => route.fulfill({ json: [
-        { id: 'bot-sample-1844', name: 'Sample bot 1844', handle: 'sample-bot-1844', status: 'active', model: 'sample' },
+        { id: botId, name: 'Sample bot 1844', handle: 'sample-bot-1844', status: 'active', model: 'sample' },
     ] }))
     await page.route('**/api/spaces/*/projects**', async route => {
         const request = route.request()
@@ -71,6 +72,8 @@ async function exercise(page, origin, width, scheme, shots) {
         if (path === '/board/repositories') {
             if (request.method() === 'POST') {
                 assert.equal(request.postDataJSON().repository, 'release')
+                assert.equal(request.postDataJSON().reviewBotId, keyboard ? botId : null)
+                source.reviewBotId = request.postDataJSON().reviewBotId
                 connected = true
                 return reply(source)
             }
@@ -145,6 +148,7 @@ async function exercise(page, origin, width, scheme, shots) {
     await page.getByText('No repositories connected.').waitFor()
     await act('Shared account, sample, Sample host')
     await act('Repository, release')
+    if (keyboard) await act('Review new pull requests, Sample bot 1844')
     await check('connect')
     await act('Connect repository')
     await act('Link pull request #24 to P-1')
@@ -174,7 +178,7 @@ async function exercise(page, origin, width, scheme, shots) {
     await button('Save card').waitFor({ state: 'detached' })
     await button('P-1 ' + title).waitFor()
     assert.equal(cards[0].stage, 'ready')
-    cards[0].botId = 'bot-sample-1844'
+    cards[0].botId = botId
     await act('P-1 ' + title)
     await button('Start bot').waitFor()
     await check('dispatch')

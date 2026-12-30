@@ -230,6 +230,7 @@ class GitHubForge(GitHubHost):
             )
         # The body is signed, the transport's delivery-id header is not.
         return Delivery(
+            str(payload["repository"]["full_name"]).lower(),
             _id(payload["installation"]["id"]),
             _id(payload["repository"]["id"]),
             hashlib.sha256(body).hexdigest(),

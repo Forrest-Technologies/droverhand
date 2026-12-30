@@ -414,6 +414,8 @@ SEEDERS: Mapping[str, Seeder] = {
             "project_id": seed.parent("projects"),
             "account_id": seed.parent("git_accounts"),
             "host": "fixture",
+            "review_member": seed.parent("memberships"),
+            "review_bot": seed.parent("bots"),
             "installation": unique("account"),
             "repository": unique("repository"),
             "name": "sample",

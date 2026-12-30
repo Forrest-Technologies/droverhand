@@ -1,6 +1,6 @@
 {
   "installation": {"id": 81},
-  "repository": {"id": 52},
+  "repository": {"id": 52, "full_name": "owner/sample"},
   "pull_request": {
     "number": 31,
     "head": {"ref": "work/P-1", "sha": "a3bc49075ff486888d390577a19a44157c395a3a"},

@@ -369,7 +369,7 @@ def board_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
                         project_id,
                     )
                     await db.execute(
-                        "UPDATE board_sources SET finish_merge=false WHERE project_id=$1",
+                        "UPDATE board_sources SET finish_merge=false,review_bot=NULL,review_member=NULL WHERE project_id=$1",
                         project_id,
                     )
                 elif row["board_enabled"] is False:

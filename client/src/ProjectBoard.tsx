@@ -97,7 +97,7 @@ export default function ProjectBoard({ request, project, bots, manage }: Props &
                         })}
                     </View>}
             </ScrollView>
-            {repositories && <BoardRepositories {...{ request, project, manage }}
+            {repositories && <BoardRepositories {...{ request, project, manage, bots }}
                 close={() => { connect(false); refresh(n => n + 1) }} />}
             {selected !== undefined && <CardEditor {...{ request, project, bots, board }} number={selected}
                 close={saved => {
