@@ -121,7 +121,11 @@ test('bounds, wire mapping, and preview origin are decided without a request', (
         localAttachmentRefusal({ name: 'photo.png', size: 12, count: 0, contentType: 'image/png', rules: limited })?.refusal,
         'model_cannot_read_images',
     )
-    assert.equal(localAttachmentRefusal({ name: 'photo.png', size: 12, count: 0, contentType: 'image/png', rules: rules({ hasSandbox: true }) }), null)
+    const photo = { name: 'photo.png', size: 12, count: 0, contentType: 'image/png' }
+    const missing = localAttachmentRefusal({ ...photo, rules: rules({ hasSandbox: true }) })
+    assert.equal(missing?.refusal, 'model_cannot_read_images')
+    assert.match(missing.problem, /Chat image reader/)
+    assert.equal(localAttachmentRefusal({ ...photo, rules: rules({ modelReadsImages: true }) }), null)
     assert.equal(
         localAttachmentRefusal({ name: 'bundle.zip', size: 12, count: 0, contentType: 'application/zip', rules: limited })?.refusal,
         'nothing_can_open_it',

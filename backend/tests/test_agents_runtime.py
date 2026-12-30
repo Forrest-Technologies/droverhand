@@ -40,7 +40,9 @@ from drover.agents import (
     ToolOutcome,
     UsageRecorded,
 )
+from drover.agents.fitting import RunBudget
 from drover.data import database_was_away
+from drover.policy import UNLIMITED
 from drover.redaction import Secrets
 
 
@@ -53,6 +55,7 @@ class _ScriptedChatClient(
         super().__init__()
         self._turns = list(turns)
         self.requests: list[list[Message]] = []
+        self.offered_tools: list[bool] = []
 
     def _inner_get_response(
         self,
@@ -62,7 +65,8 @@ class _ScriptedChatClient(
         options: Mapping[str, Any],
         **kwargs: Any,
     ) -> Awaitable[ChatResponse[Any]] | ResponseStream[ChatResponseUpdate, ChatResponse[Any]]:
-        del options, kwargs
+        del kwargs
+        self.offered_tools.append(bool(options.get("tools")))
         self.requests.append(list(messages))
         if not self._turns:
             raise AssertionError("The scripted client received an unexpected model call.")
@@ -186,6 +190,62 @@ async def test_usage_is_translated_without_framework_types() -> None:
     events = await _collect(AgentRuntime(), _request(), client, _Governor(), MemorySessionStore())
 
     assert UsageRecorded(10, 4, 5, 1) in events
+
+
+async def test_budget_is_current_only_on_the_outgoing_call_and_reserves_the_last_reply() -> None:
+    client = _ScriptedChatClient(
+        [
+            [Content.from_function_call("call-1", "lookup", arguments={"query": "answer"})],
+            [Content.from_text("It is 42.")],
+        ]
+    )
+    history = MemoryCanonicalHistory()
+    budgets = iter([RunBudget(0, 2, 0, 5000, 0, 8), RunBudget(1, 2, 450, 5000, 1, 8)])
+    request = replace(_request(tools=[_tool()]), budget=lambda: next(budgets))
+    events = await _collect(
+        AgentRuntime(), request, client, _Governor(), MemorySessionStore(), history
+    )
+    assert client.offered_tools == [True, False]
+    assert "model turns: 2 of 2" in client.requests[0][-2].text
+    assert [m.role for m in client.requests[1][-3:]] == ["system", "assistant", "tool"]
+    last = client.requests[1][-3].text
+    assert "model turns: 1 of 2" in last
+    assert "tokens: 4550 of 5000" in last
+    assert "calls without usage reports: 7 of 8" in last
+    assert "Answer now" in last
+    assert sum("Run budget" in m.text for m in client.requests[1]) == 1
+    assert "Run budget" not in repr(history.messages)
+    assert events[-2:] == [TextDelta("It is 42.", None), RunFinished("completed")]
+
+
+def test_token_and_unmetered_warnings_do_not_invent_a_turn_limit() -> None:
+    unlimited = RunBudget(41, UNLIMITED, 800, UNLIMITED, 3, UNLIMITED)
+    assert unlimited.notice(100) == ""
+    metered = replace(unlimited, unmetered=0, unmetered_limit=200)
+    assert metered.notice(100) == ""
+    assert "199 of 200" in replace(metered, unmetered=1).notice(100)
+    assert "1 of 1" in replace(metered, unmetered_limit=1).notice(100)
+    for budget in (replace(unlimited, token_limit=1000), replace(unlimited, unmetered_limit=4)):
+        assert "Answer now" in budget.notice(100)
+        assert "model turns" not in budget.notice(100)
+
+
+async def test_unlimited_run_answers_after_more_than_forty_tool_rounds() -> None:
+    client = _ScriptedChatClient(
+        [
+            *[
+                [Content.from_function_call(f"call-{i}", "lookup", arguments={"query": str(i)})]
+                for i in range(41)
+            ],
+            [Content.from_text("All results collected.")],
+        ]
+    )
+    governor = _Governor()
+    events = await _collect(
+        AgentRuntime(), _request(tools=[_tool()]), client, governor, MemorySessionStore()
+    )
+    assert len(governor.invoked) == 41
+    assert events[-2:] == [TextDelta("All results collected.", None), RunFinished("completed")]
 
 
 async def test_allowed_tool_is_gated_invoked_and_returned_to_the_model() -> None:

@@ -15,7 +15,7 @@ import { readerRows } from './modelChoice'
 import ModelPicker from './ModelPicker'
 import { useTheme } from './theme'
 
-export type Tuning = Partial<Pick<ModelSettings, 'reasoningEffort' | 'structuredOutput' | 'webSearch'>> & {
+export type Tuning = Partial<Pick<ModelSettings, 'reasoningEffort' | 'structuredOutput' | 'webSearch' | 'imageReader'>> & {
     screenReader?: ScreenReader | null
 }
 
@@ -37,7 +37,7 @@ export default function ModelEditor({
     retry: () => void
 }) {
     const c = useTheme()
-    const { reasoningEffort, webSearch, structuredOutput, screenReader, followsSpaceDefault } = projection
+    const { reasoningEffort, webSearch, structuredOutput, imageReader, screenReader, followsSpaceDefault } = projection
     const defaults = context.spaceDefault
     return (
         <>
@@ -97,6 +97,30 @@ export default function ModelEditor({
                         onValueChange={(value) => change({ structuredOutput: value })}
                     />
                 </View>
+            )}
+            {imageReader.shown && (
+                <>
+                    <T kind="sub">
+                        {context.readers == null
+                            ? 'Couldn’t load chat image readers.'
+                            : imageReader.options.length === 1
+                              ? 'Connect a model that can read images to describe pictures in chat.'
+                              : 'When the bot can’t see pictures, each new chat picture goes to this model for a description. Each call may cost extra.'}
+                    </T>
+                    {imageReader.options.length > 1 && (
+                        <ModelPicker
+                            label="Chat image reader"
+                            request={request}
+                            rows={readerRows(imageReader.options, context.readers, 'Off')}
+                            value={imageReader.valueKey}
+                            disabled={disabled}
+                            choose={(value) => {
+                                const reader = readReaderValue(value)
+                                change({ imageReader: reader && { connectionId: reader.modelConnectionId, model: reader.model } })
+                            }}
+                        />
+                    )}
+                </>
             )}
             {screenReader.shown &&
                 (!projection.unknownModel || screenReader.value) &&

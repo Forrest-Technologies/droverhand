@@ -68,6 +68,7 @@ class CallLog:
     # The execution's step while its step.started is not in the log: answers that event once
     # (RunSession.BeginStep writes it before the model call, so it comes before anything the
     # call writes). None when there is no step to begin.
+    step_number: Callable[[], int] = field(default=lambda: 1, repr=False)
     begin_step: Callable[[], dict[str, object] | None] | None = None
     # Told each model call's estimate before the call, for that step.started.
     estimated: Callable[[int, bool], None] | None = None

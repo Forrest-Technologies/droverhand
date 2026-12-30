@@ -12,6 +12,10 @@ Closes #
 
 <!-- Report what you observed and which checks passed. For UI, include the affected states and any keyboard or touch checks. Use labeled sample data for any PR images. Keep private reference images out of the PR. -->
 
+## Visual changes
+
+<!-- Every visible change requires annotated screenshots before review, including copy, ordering, visibility and server-driven states. Embed screenshots from the running app with labeled sample data. Mark each change directly with a box, circle, arrow or numbered marker. Caption what changed and why. Include the relevant states and layouts, with before and after views for moves, removals or subtle changes. Refresh stale images. If blocked, explain here and keep the PR in draft. For a nonvisual PR, write "No visible change". -->
+
 ## Still open in this area
 
 <!-- Paste the output of `scripts/area-status.sh <area>` for the area this change belongs to. If nothing is open, write "none" and the command that showed it. Do not call the area finished while any issue with its label is open. -->
@@ -25,6 +29,7 @@ Closes #
 - [ ] New adapter or adapter behavior: conformance suite covers it
 - [ ] New or changed `sys` function: manifest updated, reason given above
 - [ ] No secret, no vendor type outside its adapter, no query outside a tenant scope
+- [ ] Every visible change is marked on a current screenshot above and explained, or this PR has no visible change.
 - [ ] Interface change: named the user task, audited duplicate controls and content, and reported what worked in the running app at phone and desktop widths, in both themes
 - [ ] `docs/architecture` still describes what the code does
 - [ ] `README.md`, `docs/roadmap.md` and any doc this touches match the change: shipped work is shown as shipped, a new limit or setting is documented, and nothing is claimed that the code does not do

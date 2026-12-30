@@ -50,6 +50,9 @@ export function tuneModel(
         draft.modelSettings = keepWhatModelSupports(before, knownCapabilities(context.catalog, draft.model))
     const { reasoningEffort, webSearch, structuredOutput } = draft.modelSettings
     const edits: Tuning = {}
+    if (tuning.imageReader !== undefined &&
+        JSON.stringify(tuning.imageReader) !== JSON.stringify(saved.modelSettings.imageReader ?? null))
+        edits.imageReader = tuning.imageReader
     if (reasoningEffort !== saved.modelSettings.reasoningEffort) edits.reasoningEffort = reasoningEffort
     if (webSearch !== saved.modelSettings.webSearch) edits.webSearch = webSearch
     if (structuredOutput !== saved.modelSettings.structuredOutput) edits.structuredOutput = structuredOutput
