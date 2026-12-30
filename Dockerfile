@@ -5,7 +5,7 @@
 # CapRover through captain-definition, gets the last stage, platform: the API and the worker in one container, after
 # the one-time upgrade of an older install (docs/platform-deploy.md). The Claude runner and the engine gate have their
 # own files beside the backend: backend/claude-runner.Dockerfile and backend/engine-gate.Dockerfile.
-FROM astral/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb AS uv
+FROM astral/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 # The PostgreSQL image compose.yaml runs. Only its package source and signing key are used, so the platform image's
 # backup tools are the same major version as the database (17).
 FROM pgvector/pgvector:0.8.2-pg17-bookworm@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966 AS postgres
