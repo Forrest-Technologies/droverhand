@@ -23,10 +23,15 @@ async def summarize(
     prompt: str,
     max_tokens: int,
     effort: str | None = None,
+    *,
+    picture: tuple[bytes, str] | None = None,
 ) -> SummaryAnswer:
+    contents = [Content.from_text(prompt)]
+    if picture is not None:
+        contents.append(Content.from_data(*picture))
     messages = [
         Message(role="system", contents=[Content.from_text(instruction)]),
-        Message(role="user", contents=[Content.from_text(prompt)]),
+        Message(role="user", contents=contents),
     ]
     options = InferenceOptions(max_tokens=max_tokens, tools=[])
     if effort:

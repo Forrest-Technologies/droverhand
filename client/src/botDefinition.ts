@@ -48,6 +48,7 @@ export class StaleDefinition extends Error {
 export type ModelFallback = { connectionId: string; model: string }
 
 export type ModelSettings = {
+    imageReader?: ModelFallback | null
     temperature: number | null
     maxOutputTokens: number | null
     reasoningEffort: string | null
@@ -169,6 +170,7 @@ export type DefinitionLocks = {
 }
 
 export type ModelSettingsEdit = Partial<{
+    imageReader: ModelFallback | null
     temperature: number | string | null
     maxOutputTokens: number | string | null
     reasoningEffort: string | null
@@ -790,12 +792,14 @@ function modelEdit(args: Record<string, unknown>): ModelSettingsEdit | undefined
     if ('reasoningEffort' in args) model.reasoningEffort = args.reasoningEffort == null ? null : String(args.reasoningEffort)
     if ('webSearch' in args) model.webSearch = args.webSearch == null || args.webSearch === '' ? 'off' : String(args.webSearch)
     if (typeof args.structuredOutput === 'boolean') model.structuredOutput = args.structuredOutput
+    if ('imageReader' in args) model.imageReader = args.imageReader == null ? null : readImageReader(args.imageReader)
     if (isRecord(args.modelSettings)) Object.assign(model, args.modelSettings)
     return Object.keys(model).length > 0 ? model : undefined
 }
 
 function mergeModel(saved: ModelSettings, edit: ModelSettingsEdit): ModelSettings {
     return {
+        ...('imageReader' in edit ? { imageReader: edit.imageReader } : saved.imageReader && { imageReader: saved.imageReader }),
         temperature: 'temperature' in edit ? editedDecimal(edit.temperature) : saved.temperature,
         maxOutputTokens: 'maxOutputTokens' in edit ? editedWhole(edit.maxOutputTokens) : saved.maxOutputTokens,
         reasoningEffort: 'reasoningEffort' in edit ? emptyToNull(edit.reasoningEffort?.trim() ?? '') : saved.reasoningEffort,
@@ -1214,10 +1218,16 @@ function readSheet(value: unknown): SpriteSheet {
     return { frameWidth: requiredWhole(record, 'frameWidth'), frameHeight: requiredWhole(record, 'frameHeight'), states }
 }
 
+function readImageReader(value: unknown): ModelFallback {
+    const reader = objectOf(value, 'imageReader')
+    return { connectionId: text(reader, 'connectionId'), model: text(reader, 'model') }
+}
+
 function readModel(value: unknown): ModelSettings {
     const record = objectOf(value, 'modelSettings')
     const fallbacks = Array.isArray(record.fallbacks) ? record.fallbacks : []
     return {
+        ...(record.imageReader != null && { imageReader: readImageReader(record.imageReader) }),
         temperature: record.temperature == null ? null : decimal(record.temperature),
         maxOutputTokens: optionalWhole(record, 'maxOutputTokens'),
         reasoningEffort: optionalText(record, 'reasoningEffort'),
