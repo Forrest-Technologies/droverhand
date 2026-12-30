@@ -259,3 +259,34 @@ def test_the_python_history_is_compared_on_its_own(
     assert state.verdict is verdict
     behind = MigrationState(MIGRATION_IDS[-2], MIGRATION_IDS[-1], python, PYTHON_MIGRATIONS)
     assert behind.verdict is MigrationVerdict.BEHIND
+
+
+async def test_board_upgrade_window(
+    database: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from drover.data.migrations import BOARD_ADDITIONS, MigrationState
+
+    baseline = tuple(name for name in PYTHON_MIGRATIONS if name not in BOARD_ADDITIONS)
+    applied = frozenset(baseline) | BOARD_ADDITIONS
+
+    def verdict(ids: frozenset[str]) -> MigrationVerdict:
+        return MigrationState(MIGRATION_IDS[-1], MIGRATION_IDS[-1], ids, baseline).verdict
+
+    monkeypatch.delenv("DROVER_BOARD_UPGRADE", raising=False)
+    assert verdict(applied) == MigrationVerdict.AHEAD
+    monkeypatch.setenv("DROVER_BOARD_UPGRADE", "1")
+    assert verdict(applied) == MigrationVerdict.UP_TO_DATE
+    assert verdict(applied - {baseline[-1]}) == MigrationVerdict.BEHIND
+    assert verdict(applied | {"20990101000000_Future"}) == MigrationVerdict.AHEAD
+    await database.execute("SET ROLE drover_owner")
+    try:
+        await database.executemany(
+            "INSERT INTO sys.python_migrations VALUES ($1) ON CONFLICT DO NOTHING",
+            [(name,) for name in BOARD_ADDITIONS],
+        )
+        await migrate(database)
+        await database.execute("INSERT INTO sys.python_migrations VALUES ('20990101000000_Future')")
+        with pytest.raises(RuntimeError, match="Unknown Python"):
+            await migrate(database)
+    finally:
+        await database.execute("RESET ROLE")
