@@ -55,7 +55,7 @@ from drover.sandboxes import (
 from drover.schedules.initiative import Gate, find_gate
 from drover.skills import proposals
 from drover.skills.service import MAY_PROPOSE, RUN_SCRIPT
-from drover.threads.handoff import dotnet_json, find_note
+from drover.threads.handoff import dotnet_json, find_note, reported_note
 from drover.threads.host import CHAT_TOOLS
 from drover.voice.tools import PhoneToolError
 from drover.websearch.tool import configured as web_search_configured
@@ -1898,7 +1898,9 @@ class Governor:
                             "childBotId": child.bot,
                             "outcome": child_status,
                             "summary": preview(bot_lookup.answer_of(result.result), self.secrets),
-                            "handoffMessageId": await find_note(work, child.run),
+                            "handoffMessageId": await find_note(work, child.run)
+                            if request.tool_name == bot_lookup.NAME
+                            else await reported_note(work, child.run, c.bot, c.thread),
                         },
                     )
                 done = await self._complete(work, call, request, result)

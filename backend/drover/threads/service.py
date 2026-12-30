@@ -17,6 +17,7 @@ from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import USER_CHANNEL, signal_users, user_signal_payload
 from drover.schedules.initiative import first_brief
+from drover.threads import exchanges as bot_exchanges
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
 from drover.threads.host import CHAT_TOOLS, chat_host
@@ -68,7 +69,8 @@ SELECT t.id, t.bot_id, t.bot_id=t.space_id AS is_yours, t.audience_user_id, t.ti
               WHERE m.thread_id=t.id AND m.shelved_at IS NULL AND m.role='assistant'
               AND m.position>coalesce(seen.seen_through_position,0)
               AND ((r.principal_user_id=sys.current_user_id() AND r.parent_run_id IS NULL)
-                   OR (m.run_id IS NULL AND m.author_bot_id<>t.bot_id)
+                   OR (m.run_id IS NULL AND m.author_bot_id<>t.bot_id
+                       AND m.parts->0->>'exchange' IS DISTINCT FROM 'true')
                    OR m.mark='initiative'
                    OR (m.run_id IS NULL AND m.schedule_id IS NOT NULL))) has_new
 FROM (SELECT * FROM threads t
@@ -329,9 +331,12 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
                 "answer": item.get("answer"),
                 "answerCut": item.get("answer_cut", False),
             }
+            if row.get("split_note"):
+                part["separateRequest"] = True
             # RunViews.ToResponses: the note's plain words follow, for a client that does not know it.
             parts.append(part)
             part = dict.fromkeys(part) | {"kind": "text", "isError": False}
+            part.pop("separateRequest", None)
             part["text"] = handoff.plain_text(item)
         elif kind == "call_body":
             part["text"] = item["text"]
@@ -380,6 +385,10 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
                 about = item["result"].get("aboutYou")
                 if isinstance(about, dict):
                     about["undone"] = True
+            if kind == "tool_call" and item.get("tool_call_id") in (
+                row.get("exchange_calls") or ()
+            ):
+                part["separateRequest"] = True
             part.update(
                 toolCallId=item.get("tool_call_id"),
                 toolName=item.get("tool_name"),
@@ -603,9 +612,18 @@ class Threads:
         from_id: UUID | None,
         around: UUID | None,
         limit: int,
+        exchanges: bool = False,
     ) -> dict[str, object]:
-        messages, earlier = await self._window(thread, before, from_id, around, limit)
-        return {"messages": messages, "hasEarlier": earlier}
+        if not exchanges:
+            messages, earlier = await self._window(thread, before, from_id, around, limit)
+            return {"messages": messages, "hasEarlier": earlier}
+        entries: list[dict[str, object]] = []
+        messages, earlier = await self._window(thread, before, from_id, around, limit, entries)
+        return {
+            "messages": messages,
+            "hasEarlier": earlier,
+            "exchanges": entries,
+        }
 
     async def _window(
         self,
@@ -614,6 +632,7 @@ class Threads:
         from_id: UUID | None = None,
         around: UUID | None = None,
         limit: int | None = None,
+        entries: list[dict[str, object]] | None = None,
     ) -> tuple[list[dict[str, object]], bool]:
         from drover.threads.activity import reactions
         from drover.threads.outreach import attach
@@ -623,7 +642,14 @@ class Threads:
             cursor = before or from_id or around
             end = start = position = None
             earlier: bool | None = None
-            if cursor:
+            selection = None
+            if entries is not None and limit:
+                selection = await bot_exchanges.window(
+                    work, thread, self.user, before, from_id, around, limit, _WINDOW
+                )
+                entries.extend(selection.entries)
+                earlier = selection.earlier
+            elif cursor:
                 position = await db.fetchval(
                     "SELECT position FROM messages WHERE thread_id=$1 AND id=$2 AND shelved_at IS NULL",
                     thread,
@@ -633,9 +659,9 @@ class Threads:
                     raise Problem(404)
             if before:
                 end = position
-            if from_id:
+            if selection is None and from_id:
                 start = position
-            elif limit:
+            elif selection is None and limit:
                 window = await db.fetch(
                     """SELECT role,position FROM messages WHERE thread_id=$1 AND position IS NOT NULL
                      AND shelved_at IS NULL AND ($2::int IS NULL OR position<$2) AND ($3::int IS NULL OR position<=$3)
@@ -657,6 +683,21 @@ class Threads:
                     earlier = bool(earlier)
             rows = await db.fetch(
                 """SELECT m.*,r.principal_user_id,
+                  CASE WHEN $4::uuid[] IS NOT NULL AND m.parts->0->>'type'='handoff'
+                    THEN EXISTS(SELECT FROM runs child JOIN tool_calls c ON c.id=child.parent_tool_call_id
+                       JOIN messages q ON q.id=child.trigger_message_id
+                       JOIN threads t ON t.id=m.thread_id
+                       WHERE child.id=(m.parts->0->>'child_run_id')::uuid AND child.bot_id=t.bot_id
+                         AND child.principal_user_id=sys.current_user_id() AND t.is_main
+                         AND t.audience_user_id=sys.current_user_id() AND t.owner_user_id=sys.current_user_id()
+                         AND c.tool_name IN ('delegate','message_bot') AND c.child_run_id=child.id
+                         AND c.started_at IS NOT NULL AND NOT q.withheld AND q.deleted_at IS NULL
+                         AND q.shelved_at IS NULL)
+                  END AS split_note,
+                  CASE WHEN $4::uuid[] IS NOT NULL AND m.role='assistant' THEN
+                    ARRAY(SELECT c.id::text FROM tool_calls c WHERE c.run_id=m.run_id
+                      AND c.tool_name IN ('delegate','message_bot') AND c.child_run_id IS NOT NULL)
+                  END AS exchange_calls,
                   CASE WHEN r.bot_id=r.space_id AND m.role='tool' THEN
                     ARRAY(SELECT c.id::text FROM tool_calls c
                           WHERE c.space_id=r.space_id AND c.run_id=r.id AND c.chat_note->>'undone'='true')
@@ -682,18 +723,27 @@ class Threads:
                   END AS steerable_run_id
                FROM messages m LEFT JOIN runs r ON m.run_id=r.id
                WHERE m.thread_id=$1 AND m.shelved_at IS NULL AND
-                 ((m.position IS NULL AND $2::int IS NULL) OR (m.position>=coalesce($3::int,0) AND ($2 IS NULL OR m.position<$2)))
+                 ((m.position IS NULL AND $2::int IS NULL AND NOT $5::boolean) OR
+                  (m.position IS NOT NULL AND CASE WHEN $4::uuid[] IS NULL
+                   THEN m.position>=coalesce($3::int,0) AND ($2 IS NULL OR m.position<$2)
+                   ELSE m.id=ANY($4) END))
                ORDER BY m.position NULLS LAST,m.created_at,m.id""",
                 thread,
                 end,
                 start,
+                selection.ids if selection else None,
+                before is not None,
             )
             # A message is only ever in a thread its reader can see, so only an empty page asks.
-            if not rows and not await db.fetchval("SELECT true FROM threads WHERE id=$1", thread):
+            if (
+                not rows
+                and not entries
+                and not await db.fetchval("SELECT true FROM threads WHERE id=$1", thread)
+            ):
                 raise Problem(404)
             if not rows:
-                return [], False
-            if not rows[0]["position"] or not start:
+                return [], bool(earlier)
+            if selection is None and (not rows[0]["position"] or not start):
                 earlier = False
             ids = [r["id"] for r in rows]
             placed = [r["parent_id"] for r in rows if r["position"] is not None]

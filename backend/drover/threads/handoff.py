@@ -16,6 +16,7 @@ from uuid import UUID
 from drover.data import TenantWork
 from drover.ids import uuid7
 from drover.memory.service import flatten
+from drover.runs.signals import USER_CHANNEL
 
 MAX_MESSAGE_LENGTH = 100_000
 _OUTCOMES = {"completed": "done", "failed": "failed"}
@@ -155,6 +156,34 @@ def clip(text: str) -> tuple[str, bool]:
     return encoded[: end * 2].decode("utf-16-le"), True
 
 
+# Reuse the surrounding write. PostgreSQL delivers these invalidations only on commit,
+# and coalesces identical payloads in one transaction. No push or additional run.
+WAKE_CHATS = """
+SELECT pg_notify($1,json_build_object('spaceId',sys.current_space(),'userId',sys.current_user_id(),
+       'kind','thread.changed','threadId',t.id)::text)
+FROM threads t WHERE t.owner_user_id=sys.current_user_id() AND
+    ((t.is_main AND t.audience_user_id=sys.current_user_id() AND t.bot_id=ANY($2::uuid[]))
+      OR t.id=$3)
+"""
+
+
+async def reported_note(work: TenantWork, child: UUID, sender: UUID, origin: UUID) -> UUID | None:
+    """Invalidate the sender only after the parent gate has decided what may be shown."""
+    note: UUID | None = await work.connection.fetchval(
+        """WITH wake AS MATERIALIZED ("""  # noqa: S608 - only the fixed WAKE_CHATS statement follows.
+        + WAKE_CHATS
+        + """)
+        SELECT (SELECT id FROM messages WHERE parts->0->>'type'='handoff'
+                AND (parts->0->>'child_run_id')::uuid=$4 AND shelved_at IS NULL)
+        FROM (SELECT count(*) FROM wake) sent""",
+        USER_CHANNEL,
+        [sender],
+        origin,
+        child,
+    )
+    return note
+
+
 async def find_note(work: TenantWork, child: UUID) -> UUID | None:
     """The note for a child run, by the unique index on the note's child run id."""
     found: UUID | None = await work.connection.fetchval(
@@ -173,7 +202,9 @@ async def append_note(work: TenantWork, child: UUID) -> UUID | None:
     db = work.connection
     run = await db.fetchrow(
         """SELECT r.id,r.status,r.trigger,r.bot_id,r.thread_id,r.principal_user_id,r.trigger_message_id,
-           p.bot_id asking_id,b.is_chat_host,CASE WHEN b.is_chat_host THEN 'You' ELSE b.name END asking_name
+           p.bot_id asking_id,p.thread_id origin,b.is_chat_host,
+           EXISTS(SELECT FROM tool_calls c WHERE c.id=r.parent_tool_call_id
+               AND c.tool_name IN ('delegate','message_bot')) AS exchange,CASE WHEN b.is_chat_host THEN 'You' ELSE b.name END asking_name
            FROM runs r JOIN runs p ON p.id=r.parent_run_id JOIN bots b ON b.id=p.bot_id
            WHERE r.id=$1 AND NOT (p.trigger='initiative' AND EXISTS (
              SELECT FROM tool_calls c WHERE c.id=r.parent_tool_call_id
@@ -186,6 +217,7 @@ async def append_note(work: TenantWork, child: UUID) -> UUID | None:
         or run["status"] not in {"completed", "failed", "cancelled"}
     ):
         return None
+    exchange = run["exchange"] and not run["is_chat_host"]
     existing = await find_note(work, child)
     if existing is not None:
         return existing
@@ -200,7 +232,7 @@ async def append_note(work: TenantWork, child: UUID) -> UUID | None:
     )
     reply = await db.fetchval(
         """SELECT parts::text FROM messages WHERE thread_id=$1 AND run_id=$2 AND role='assistant'
-           AND position IS NOT NULL AND shelved_at IS NULL AND NOT withheld
+           AND position IS NOT NULL AND shelved_at IS NULL AND NOT withheld AND deleted_at IS NULL
            ORDER BY position DESC,created_at DESC,id DESC LIMIT 1""",
         run["thread_id"],
         child,
@@ -229,7 +261,10 @@ async def append_note(work: TenantWork, child: UUID) -> UUID | None:
     )
     if main is None:
         raise RuntimeError(f"The main thread for child run {child} could not be made.")
+    if main["audience_user_id"] != user:
+        return None
     part = {
+        **({"exchange": True} if exchange else {}),
         "type": "handoff",
         "child_run_id": str(child),
         "from_bot_id": str(run["asking_id"]),
@@ -255,5 +290,12 @@ async def append_note(work: TenantWork, child: UUID) -> UUID | None:
         run["asking_id"],
         json.dumps([part]),
     )
-    await db.execute("UPDATE threads SET last_activity_at=now() WHERE id=$1", main["id"])
+    stopped = exchange and run["status"] in {"cancelled", "failed"}
+    await db.execute(
+        "WITH touched AS (UPDATE threads SET last_activity_at=now() WHERE id=$4) " + WAKE_CHATS,  # noqa: S608 - constant SQL only.
+        USER_CHANNEL,
+        [run["bot_id"], run["asking_id"]] if stopped else [run["bot_id"]],
+        run["origin"] if stopped else None,
+        main["id"],
+    )
     return note

@@ -810,6 +810,83 @@
         ],
         "type": "object"
       },
+      "BotExchangeResponse": {
+        "description": "A read-only request or result. Insert after the given message position (zero precedes all messages), in array order. The id is a history cursor only. A recipient reply uses its existing handoff message. Outcome is running, waiting, done, failed or stopped.",
+        "properties": {
+          "afterPosition": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "childRunId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cut": {
+            "type": "boolean"
+          },
+          "delegationThreadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "fromBotId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "incoming": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "parentRunId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "peerName": {
+            "type": "string"
+          },
+          "reply": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "toBotId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "toolCallId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "parentRunId",
+          "childRunId",
+          "toolCallId",
+          "fromBotId",
+          "toBotId",
+          "delegationThreadId",
+          "incoming",
+          "reply",
+          "cut",
+          "text",
+          "outcome",
+          "peerName",
+          "createdAt",
+          "afterPosition"
+        ],
+        "type": "object"
+      },
       "BotFile": {
         "description": "A bot as a file: one JSON document a person shares so someone else can copy the bot into their space. These are\nall the fields a file has: a bot's sandbox, limits, schedules, memory, picture, rules, and grants are never part\nof one. string BotFile.Instructions is a stranger's text until a person has read it. string? BotFile.SuggestedModel\nis advice: the server chooses a model the space has.",
         "properties": {
@@ -6541,6 +6618,12 @@
       "MessagePageResponse": {
         "description": "One page of a conversation's messages, oldest first, as `GET threads/{id}/messages/page` returns it. A page\nstarts with the person's message that opens a turn, or with the conversation's first message, so a turn is never\ncut. bool MessagePageResponse.HasEarlier says whether messages come before the page: ask for them with the position of its\nfirst message as `before`.",
         "properties": {
+          "exchanges": {
+            "items": {
+              "$ref": "#/components/schemas/BotExchangeResponse"
+            },
+            "type": "array"
+          },
           "hasEarlier": {
             "type": "boolean"
           },
@@ -6664,6 +6747,10 @@
               "null",
               "string"
             ]
+          },
+          "separateRequest": {
+            "description": "The request has its own history entry. Keep only the reply on this handoff, or omit the duplicate tool card.",
+            "type": "boolean"
           },
           "skillReference": {
             "oneOf": [
@@ -26644,6 +26731,14 @@
                 "integer",
                 "string"
               ]
+            }
+          },
+          {
+            "description": "Include bot exchange entries in the page and cursor window. Defaults to false.",
+            "in": "query",
+            "name": "exchanges",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

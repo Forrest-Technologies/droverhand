@@ -237,6 +237,7 @@ def activity_routes(auth: Authentication, pool: DatabasePool, policy: Policy) ->
         from_id: Annotated[UUID | None, Query(alias="from")] = None,
         around: UUID | None = None,
         limit: int = 50,
+        exchanges: bool = False,
     ) -> dict[str, object]:
         threads = await service(request, space_id)
         if sum(i is not None for i in (before, from_id, around)) > 1:
@@ -244,7 +245,12 @@ def activity_routes(auth: Authentication, pool: DatabasePool, policy: Policy) ->
         if limit < 1:
             raise Problem(400, "Ask for at least one message.")
         return await threads.page(
-            thread_id, before=before, from_id=from_id, around=around, limit=min(limit, 200)
+            thread_id,
+            before=before,
+            from_id=from_id,
+            around=around,
+            limit=min(limit, 200),
+            exchanges=exchanges,
         )
 
     @router.get("/tool-events")
