@@ -114,7 +114,16 @@ async function exercise(page, origin, width, scheme, shots) {
     await act('Move to, Backlog')
     await act('Ready')
     await check('edit')
-    await act('Save card')
+    // The old card can still be visible while the editor closes. Wait for the board
+    // reload before checking that hiding the board makes no further requests.
+    async function refreshesBoard(action) {
+        await Promise.all([
+            page.waitForResponse(response => response.request().method() === 'GET' &&
+                new URL(response.url()).pathname.endsWith(base + '/board')),
+            act(action),
+        ])
+    }
+    await refreshesBoard('Save card')
     await button('P-1 ' + title).waitFor()
     assert.equal(cards[0].stage, 'ready')
     const previous = reads
