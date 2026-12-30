@@ -457,6 +457,116 @@
         ],
         "type": "object"
       },
+      "BoardGitActivity": {
+        "properties": {
+          "card": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "followup": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "head": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "sourceId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sourceId",
+          "kind",
+          "key",
+          "head",
+          "card",
+          "confirmed",
+          "followup"
+        ],
+        "type": "object"
+      },
+      "BoardGitBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "finishMerge": {
+            "default": false,
+            "type": "boolean"
+          },
+          "repository": {
+            "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "repository"
+        ],
+        "type": "object"
+      },
+      "BoardGitRepositories": {
+        "properties": {
+          "activity": {
+            "items": {
+              "$ref": "#/components/schemas/BoardGitActivity"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/BoardGitSource"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "activity"
+        ],
+        "type": "object"
+      },
+      "BoardGitSource": {
+        "properties": {
+          "finishMerge": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "finishMerge"
+        ],
+        "type": "object"
+      },
       "BotAvatarBody": {
         "description": "A bot's picture and animated sheet: a file, a short symbol, or neither. With neither, the bot's drawn character is\nshown. bool BotAvatarBody.LiveFace says the bot has a live video face to call with; the server sets it and ignores it in a request.",
         "properties": {
@@ -9040,11 +9150,15 @@
               "$ref": "#/components/schemas/ProjectBoardPerson"
             },
             "type": "array"
+          },
+          "repositoriesAllowed": {
+            "type": "boolean"
           }
         },
         "required": [
           "members",
-          "cards"
+          "cards",
+          "repositoriesAllowed"
         ],
         "type": "object"
       },
@@ -16016,6 +16130,41 @@
         },
         "tags": [
           "ConnectorEndpoints"
+        ]
+      }
+    },
+    "/api/forge/{host}": {
+      "post": {
+        "operationId": "DeliverRepositoryEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "host",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
         ]
       }
     },
@@ -25037,6 +25186,235 @@
               }
             },
             "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/projects/{projectId}/board/repositories": {
+      "get": {
+        "operationId": "ReadBoardRepositories",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardGitRepositories"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "ConnectBoardRepository",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardGitBinding"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardGitSource"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/projects/{projectId}/board/repositories/{sourceId}": {
+      "delete": {
+        "operationId": "RemoveBoardRepository",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sourceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/projects/{projectId}/board/repositories/{sourceId}/confirm/{eventId}": {
+      "post": {
+        "operationId": "ConfirmBoardPull",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sourceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "eventId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
           },
           "400": {
             "description": "Bad Request"

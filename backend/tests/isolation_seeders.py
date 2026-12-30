@@ -407,6 +407,29 @@ SEEDERS: Mapping[str, Seeder] = {
             "knowledge_base_id": seed.parent("knowledge_bases"),
         },
     ),
+    "board_sources": Seeder(
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "project_id": seed.parent("projects"),
+            "account_id": seed.parent("git_accounts"),
+            "host": "fixture",
+            "installation": unique("account"),
+            "repository": unique("repository"),
+            "name": "sample",
+        },
+    ),
+    "board_events": Seeder(
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "source_id": seed.parent("board_sources"),
+            "kind": "commit",
+            "object_key": unique("object"),
+            "head": unique("revision"),
+            "happened": datetime.now(UTC),
+        },
+    ),
     "board_cards": Seeder(
         S,
         board_card,

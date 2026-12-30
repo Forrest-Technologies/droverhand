@@ -12,6 +12,7 @@ x-postgres-image: &postgres-image pgvector/pgvector:0.8.2-pg17-bookworm@sha256:f
 
 # What the API and the worker both read. Each lists only what it needs beyond this.
 x-server-environment: &server-environment
+  Drover__Policy__Rules__AllowGitHostEvents: ${DROVER_GIT_HOST_EVENTS:-false}
   Drover__Policy__Rules__AllowProjectBoards: ${DROVER_PROJECT_BOARDS:-false}
   DROVER_BOARD_UPGRADE: ${DROVER_BOARD_UPGRADE:-0}
   Database__Host: db

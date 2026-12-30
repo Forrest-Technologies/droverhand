@@ -23,12 +23,15 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 146
+    assert len(overrides) == 149
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
 # One row per rule: its setting under each preset. From tests/Drover.Server.Tests/PolicyMatrix.cs.
 MATRIX = (
+    ("AllowGitHostEvents", "false", "false"),
+    ("MaxBoardRepositories", "25", "5"),
+    ("MaxBoardEvents", "25000", "2500"),
     ("AllowProjectBoards", "false", "false"),
     ("MaxBoardCardsPerProject", "500", "100"),
     ("AllowPrivateAddresses", "true", "false"),
@@ -300,6 +303,7 @@ def test_hosted_without_a_list_offers_no_kind_of_model_provider() -> None:
         ("LoosestApprovalLevel", "NeverAsk"),
         ("SandboxAdapters", "All"),
         ("AllowProjectBoards", "true"),
+        ("AllowGitHostEvents", "true"),
         ("AllowWrittenRulePatterns", "true"),
         # Raised card limits.
         ("MaxCardsPerReply", "4"),

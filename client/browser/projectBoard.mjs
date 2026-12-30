@@ -25,6 +25,14 @@ async function exercise(page, origin, width, scheme, shots) {
     const act = name => keyboard ? button(name).press('Enter') : button(name).click()
     const project = { id: randomUUID(), name: 'Sample release plan', instructions: '', boardsAllowed: true, showProjectBoards: false, boardEnabled: true }
     const base = '/projects/' + project.id
+    const account = { id: randomUUID(), login: 'sample', hostName: 'Sample host', host: 'sample', kind: 'organization',
+        usesPersonalAccess: false, isPersonal: false, bots: [], connectedAt: new Date().toISOString(), connectedBy: null, label: null }
+    const source = { id: randomUUID(), name: 'sample/release', finishMerge: false }
+    const change = { id: randomUUID(), kind: 'open', sourceId: source.id, key: '24', head: 'abcd123456', card: 1, confirmed: false }
+    let connected = false
+    await page.route('**/api/spaces/*/git', route => route.fulfill({ json: { hosts: [], accounts: [account] } }))
+    await page.route('**/api/spaces/*/git/accounts/*/repositories', route =>
+        route.fulfill({ json: [{ name: 'release', isPrivate: true }] }))
     const pending = Promise.withResolvers()
     const cards = []
     let reads = 0
@@ -58,7 +66,23 @@ async function exercise(page, origin, width, scheme, shots) {
                 await pending.promise
                 return reply({ title: 'Sample board unavailable.' }, 503)
             }
-            return reply({ cards, members: [] })
+            return reply({ cards, members: [], repositoriesAllowed: true })
+        }
+        if (path === '/board/repositories') {
+            if (request.method() === 'POST') {
+                assert.equal(request.postDataJSON().repository, 'release')
+                connected = true
+                return reply(source)
+            }
+            return reply(connected ? { sources: [source], activity: [change] } : { sources: [], activity: [] })
+        }
+        if (path === '/board/repositories/' + source.id + '/confirm/' + change.id) {
+            change.confirmed = true
+            return route.fulfill({ status: 204 })
+        }
+        if (path === '/board/repositories/' + source.id && request.method() === 'DELETE') {
+            connected = false
+            return route.fulfill({ status: 204 })
         }
         if (path === '/board/cards') {
             const { title, body } = request.postDataJSON()
@@ -117,6 +141,22 @@ async function exercise(page, origin, width, scheme, shots) {
     await act('Create card')
     await button('P-1 ' + title).waitFor()
     await check('card')
+    await act('View repositories')
+    await page.getByText('No repositories connected.').waitFor()
+    await act('Shared account, sample, Sample host')
+    await act('Repository, release')
+    await check('connect')
+    await act('Connect repository')
+    await act('Link pull request #24 to P-1')
+    await page.getByText('Confirmed card P-1').waitFor()
+    await check('confirmed')
+    await act('Disconnect sample/release')
+    await act('Keep repository')
+    await act('Disconnect sample/release')
+    await act('Disconnect repository')
+    await page.getByText('No repositories connected.').waitFor()
+    await act('Close repositories')
+    assert.equal(connected, false)
     await act('P-1 ' + title)
     await act('Move to, Backlog')
     await act('Ready')

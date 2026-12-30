@@ -521,7 +521,7 @@ export default function ProjectView({
                                 }
                             />
                         ) : tab === 'Board' && boardOn ? (
-                            <ProjectBoard key={loaded.retry} project={item.id} bots={available} request={request} />
+                            <ProjectBoard manage={manage} key={loaded.retry} project={item.id} bots={available} request={request} />
                         ) : tab === 'Files' ? (
                             <FlatList
                                 {...list}

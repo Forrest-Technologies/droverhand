@@ -1197,5 +1197,29 @@
     "selfHostedMayLoosen": false,
     "choices": [],
     "type": "Limit"
+  },
+  {
+    "name": "AllowGitHostEvents",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": true,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxBoardRepositories",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxBoardEvents",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
   }
 ]

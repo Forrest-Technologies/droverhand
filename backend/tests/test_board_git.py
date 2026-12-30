@@ -1,0 +1,175 @@
+"""Exercise project bindings with authenticated deliveries and a second polling observation."""
+
+import json
+import secrets
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+from forge_samples import pull, signed
+
+from drover.accounts.credentials import Tickets
+from drover.accounts.service import Accounts
+from drover.app import create_app
+from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.git.board import Feeds
+from drover.git.forge import Page
+from drover.git.github_forge import GitHubForge
+from drover.policy import Policy
+
+EVENTS = Policy.resolve(overrides={"AllowProjectBoards": "true", "AllowGitHostEvents": "true"})
+
+
+async def test_disabled_feeds_do_not_initialize_adapters(
+    app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected() -> None:
+        pytest.fail("Disabled feeds must not load provider settings")
+
+    monkeypatch.setattr("drover.git.board.adapters", unexpected)
+    for policy in (Policy.resolve(), Policy.resolve(overrides={"AllowProjectBoards": "true"})):
+        app = create_app(app_pool, Tickets([Fernet.generate_key()]), policy=policy)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+        ) as client:
+            assert (await client.post("/api/forge/github")).status_code == 404
+
+
+async def test_bound_reactions(app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = await Accounts(app_pool).create_first(
+        "owner@forge.test", "Owner", secrets.token_urlsafe(24)
+    )
+    secret = secrets.token_hex()
+    monkeypatch.setenv("DROVER__GIT__GITHUB__WEBHOOKSECRET", secret)
+    tickets = Tickets([Fernet.generate_key()])
+    host = GitHubForge()
+    monkeypatch.setattr(host, "resolve", AsyncMock(return_value="52"))
+    monkeypatch.setattr("drover.git.board.adapters", lambda: {"github": host})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets, policy=EVENTS)),
+        base_url="https://localhost",
+        headers={"authorization": "Bearer " + tickets.issue("access", owner)},
+    ) as c:
+        space = UUID((await c.get("/api/session")).json()["spaces"][0]["id"])
+        account = uuid4()
+        scope = TenantScope(app_pool.raw_pool, TenantContext(space, owner.user_id))
+        async with scope.begin() as work:
+            await work.connection.execute(
+                """INSERT INTO git_accounts(id,space_id,host,external_id,login,kind,connected_by_user_id)
+                VALUES($1,$2,'github','81','owner','organization',$3)""",
+                account,
+                space,
+                owner.user_id,
+            )
+            await work.commit()
+        root = f"/api/spaces/{space}/projects"
+        board = root + "/" + (await c.post(root, json={"name": "Sample"})).json()["id"] + "/board"
+        (await c.put(root + "/board-preference", json={"enabled": True})).raise_for_status()
+        (await c.put(board, json={"enabled": True})).raise_for_status()
+        repos = board + "/repositories"
+        binding = {"accountId": str(account), "repository": "sample", "finishMerge": True}
+        source = (await c.post(repos, json=binding)).raise_for_status().json()["id"]
+        assert (await c.post(repos, json=binding)).status_code == 409
+        cards = board + "/cards"
+        card = (await c.post(cards, json={"requestId": str(uuid4()), "title": "Change"})).json()
+        fields = {k: v for k, v in card.items() if k not in {"number", "comments", "more"}}
+        (await c.put(cards + "/1", json=fields | {"stage": "working"})).raise_for_status()
+        payload = pull()
+        pr = payload["pull_request"]
+        pr["updated_at"] = pr["created_at"] = datetime.now(UTC).isoformat()
+        path = "/api/forge/github"
+
+        async def send() -> None:
+            body = json.dumps(payload).encode()
+            assert (
+                await c.post(path, content=body, headers=signed(secret, body))
+            ).status_code == 204
+
+        assert (await c.post(path, content=b"{}")).status_code == 404
+        await send()
+        await send()
+        body = json.dumps(payload).encode()
+        monkeypatch.setattr(
+            host,
+            "poll",
+            AsyncMock(return_value=Page(host.verify(signed(secret, body), body).changes, 2)),
+        )
+        await Feeds(app_pool, EVENTS, {"github": host}).poll()
+        events = (await c.get(repos)).raise_for_status().json()["activity"]
+        assert len(events) == 1 and events[0]["card"] == 1
+        assert (await c.get(cards + "/1")).json()["stage"] == "working"
+        old = events[0]["id"]
+        pr["head"]["ref"] = "work"
+        pr["title"] = "Change"
+        pr["updated_at"] = datetime.now(UTC).isoformat()
+        await send()
+        assert (await c.get(repos)).json()["activity"][0]["card"] is None
+        assert (await c.post(f"{repos}/{source}/confirm/{old}")).status_code == 409
+        pr["title"] = "P-1"
+        pr["updated_at"] = datetime.now(UTC).isoformat()
+        await send()
+        key = (await c.get(repos)).json()["activity"][0]["id"]
+        payload["review"] = {
+            "id": 15,
+            "commit_id": pr["head"]["sha"],
+            "submitted_at": datetime.now(UTC).isoformat(),
+        }
+        await send()
+        assert (await c.get(repos)).json()["activity"][0]["card"] is None
+        del payload["review"]
+        (await c.post(f"{repos}/{source}/confirm/{key}")).raise_for_status()
+        assert (await c.get(repos)).json()["activity"][0]["card"] == 1
+        assert (await c.get(cards + "/1")).json()["stage"] == "review"
+        pr["state"] = "closed"
+        pr["merged_at"] = pr["updated_at"] = datetime.now(UTC).isoformat()
+        await send()
+        assert (await c.get(cards + "/1")).json()["stage"] == "done"
+        del payload["pull_request"]
+        payload["check_run"] = {
+            "id": 7,
+            "conclusion": "failure",
+            "head_sha": pr["head"]["sha"],
+            "completed_at": datetime.now(UTC).isoformat(),
+        }
+        await send()
+        await send()
+        assert len((await c.get(board)).json()["cards"]) == 2
+        assert (await c.get(repos)).json()["activity"][0]["followup"] == 2
+        for enabled in [False, True]:
+            (await c.put(board, json={"enabled": enabled})).raise_for_status()
+        view = (await c.get(repos)).json()
+        assert not view["sources"][0]["finishMerge"] and not any(
+            e["confirmed"] for e in view["activity"]
+        )
+        assert (await c.post(f"{repos}/{source}/confirm/{key}")).status_code == 409
+        async with scope.begin() as work:
+            await work.connection.execute(
+                """UPDATE spaces SET settings=settings||'{"max_board_events":5}'::jsonb"""
+            )
+            await work.commit()
+        when = datetime.now(UTC).isoformat()
+        sha = "b" * 40
+        push = json.dumps(
+            {
+                "repository": payload["repository"],
+                "installation": payload["installation"],
+                "commits": [{"id": sha, "timestamp": when, "message": "P-1"}],
+                "ref": "refs/heads/P-1",
+                "after": sha,
+                "head_commit": {"timestamp": when},
+            }
+        ).encode()
+        assert (await c.post(path, content=push, headers=signed(secret, push))).status_code == 409
+        assert (await c.get(repos)).json() == view
+        (await c.delete(repos + "/" + source)).raise_for_status()
+        await send()
+        assert (await c.get(repos)).json() == {"activity": [], "sources": []}
+        async with scope.begin() as work:
+            await work.connection.execute(
+                "UPDATE git_accounts SET token_secret_id=$2 WHERE id=$1", account, uuid4()
+            )
+            await work.commit()
+        assert (await c.post(repos, json=binding)).status_code == 404

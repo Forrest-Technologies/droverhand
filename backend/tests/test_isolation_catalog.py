@@ -396,6 +396,8 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
     | _columns("__EFMigrationsHistory", "SELECT", "migration_id")
     | _columns("server_owner", "SELECT", "user_id")
     # Never the model or its connection: the relay reads those under the space's policy.
+    | _columns("board_sources", "SELECT", "space_id id host installation repository next_poll")
+    | _columns("board_sources", "UPDATE", "next_poll")
     | _columns("memory_models", "SELECT", "space_id use chosen_by_user_id chosen_at")
 )
 

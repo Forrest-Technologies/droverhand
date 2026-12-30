@@ -10,7 +10,10 @@ A space owner or admin enables a board on a project within the deployment and sp
 Both AllowProjectBoards and AllowGitHostEvents start off. Hosted deployments keep them off.
 After all replicas are upgraded, self-hosted operators can set
 `Drover__Policy__Rules__AllowProjectBoards=true` on workers first and then APIs
-(`DROVER_PROJECT_BOARDS=true` in Compose). Repository events require a separate opt-in.
+(`DROVER_PROJECT_BOARDS=true` in Compose). Repository events require a separate opt-in
+with `Drover__Policy__Rules__AllowGitHostEvents=true` (`DROVER_GIT_HOST_EVENTS=true`
+in Compose). Leave both off throughout the rolling upgrade. With either off, the server
+does not initialize forge adapters or schedule repository polling.
 Each project starts without a board. Disabling one freezes its data and prevents reads, writes and
 new attempts. Re-enabling requires fresh automation consent. Project deletion must explicitly include
 the board even when disabled. Conversations survive. Shared cards never expose private thread or run
@@ -177,3 +180,27 @@ An accepted report consumes permission to write. The worker can finish a private
 Changing the assignee, instructions, hierarchy, grants or project can stop a pending run.
 The queue reclaims stopped runs even when waiting for approval. It retries transient failures
 only before the first tool call. No attempt grants or selects a tool for another run.
+
+## Repository setup
+
+The board response carries `repositoriesAllowed`. View repositories shows the latest 100 facts.
+An admin chooses a shared app installation in Git accounts and a repository, then decides
+whether merging a confirmed head should finish a reviewed card. Disconnecting removes its
+local links and activity. Disabling a board keeps the history but clears confirmations and merge
+consent. Reconnect to change the merge policy. The server accepts a link only for a current open
+pull request. Confirming it moves In progress to Review. An older merge cannot supersede a newer edit.
+
+The first adapter uses the configured GitHub app. Give it read access to metadata, contents,
+pull requests and checks. For prompt delivery point the app at `POST /api/forge/github`, select
+JSON, subscribe to pushes, pull requests, submitted reviews and check runs, and configure the
+same webhook secret in `DROVER__GIT__GITHUB__WEBHOOKSECRET` on the server. Without a secret,
+callbacks fail closed. The signed body digest identifies a delivery. Branch pushes come from
+callbacks. Polling samples default branch commits and pull requests in pages of 20 every five
+minutes per active binding. Each cycle rotates through pairs of heads for up to 30 reviews and
+30 checks each. Use callbacks for larger histories and low latency. Polling cannot recover every
+intermediate state. Both paths require the same installation and repository ids.
+
+MaxBoardRepositories and MaxBoardEvents default to 25 and 25,000 for self-hosting, 5 and
+2,500 for hosted deployments. Space settings can narrow them with `max_board_repositories`
+and `max_board_events`, or disable the feature with `allow_git_host_events`. At capacity a new
+batch rolls back, including its cursor. Disconnect an unused repository to release its history.

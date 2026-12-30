@@ -12,6 +12,8 @@
  "ConfigureProjectBoard": 403,
  "ConfirmToolReview": 403,
  "ConfirmToolReviews": 403,
+ "ConnectBoardRepository": 403,
+ "RemoveBoardRepository": 403,
  "ConnectExtension": 403,
  "ConnectGitAccount": 403,
  "ConnectPhoneConnection": 403,

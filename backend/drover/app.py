@@ -39,6 +39,7 @@ from drover.decisions.routes import decision_routes
 from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
 from drover.git import git_routes
+from drover.git.board import routes as repository_routes
 from drover.git.command import GitCommands
 from drover.http import Boundary, Problem, Stopping, problem_reply
 from drover.knowledge.routes import knowledge_routes
@@ -194,6 +195,7 @@ def create_app(
     app.add_middleware(
         Boundary,
         rate_limit_pool=pool,
+        forge_events=policy.enabled("AllowProjectBoards") and policy.enabled("AllowGitHostEvents"),
         max_native_refreshes=policy.limit("MaxNativeRefreshesPerMinute"),
         max_voice_bytes=policy.limit("MaxVoiceRecordingBytes"),
         max_file_bytes=files.max_file_bytes,
@@ -346,6 +348,7 @@ def create_app(
     app.include_router(look_routes(auth, pool, files, policy, vault))
     app.include_router(project_routes(auth, pool, files, policy))
     app.include_router(board_routes(auth, pool, policy))
+    app.include_router(repository_routes(auth, pool, policy))
     app.include_router(skill_routes(auth, pool, policy, files))
     app.include_router(skill_decision_routes(auth, pool, policy))
     app.include_router(skill_import_routes(auth, pool, policy, files))
