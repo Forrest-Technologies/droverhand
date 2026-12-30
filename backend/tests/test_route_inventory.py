@@ -104,7 +104,7 @@ def test_request_contracts() -> None:
                 missing.append(
                     (route["path"], sorted(required - actual), sorted(actual - required))
                 )
-    assert (checked, queries) == (149, 43)
+    assert (checked, queries) == (154, 45)
     for item in missing:
         print(item)
     assert not missing
@@ -230,7 +230,11 @@ async def test_a_stranger_is_refused_before_the_body_is_judged(app_pool: Databas
                     continue
                 name = names[method.upper(), shape(path)]
                 expected = 400 if name in _OPEN else 401
-                url = re.sub(r"\{[^}]+\}", lambda _: str(uuid4()), path)
+                url = re.sub(
+                    r"\{[^}]+\}",
+                    lambda _: str(uuid4()),
+                    path.replace("{number}", "1"),
+                )
                 for body in (b"{", b"[1]"):
                     response = await client.request(
                         method.upper(),
@@ -241,7 +245,7 @@ async def test_a_stranger_is_refused_before_the_body_is_judged(app_pool: Databas
                     checked += 1
                     if response.status_code != expected:
                         wrong.append((name, method.upper(), path, body, response.status_code))
-    assert checked == 306
+    assert checked == 316
     assert not wrong, wrong
 
 

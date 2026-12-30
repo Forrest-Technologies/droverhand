@@ -8,6 +8,9 @@ This is the design for optional shared work in Projects. The [tracker](../capabi
 
 A space owner or admin enables a board on a project within the deployment and space limits.
 Both AllowProjectBoards and AllowGitHostEvents start off. Hosted deployments keep them off.
+After all replicas are upgraded, self-hosted operators can set
+`Drover__Policy__Rules__AllowProjectBoards=true` on workers first and then APIs
+(`DROVER_PROJECT_BOARDS=true` in Compose). Repository events require a separate opt-in.
 Each project starts without a board. Disabling one freezes its data and prevents reads, writes and
 new attempts. Re-enabling requires fresh automation consent. Project deletion must explicitly include
 the board even when disabled. Conversations survive. Shared cards never expose private thread or run
@@ -91,14 +94,6 @@ delegation and personal context from automated review. Only supply bounded metad
 bound repository. Initialize a baseline at opt-in and reject events created before consent, including
 redeliveries after a rebind. Disconnecting revokes consent and cancels pending automation.
 
-## Delivery order
-
-Each [tracking issue](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+label:%22area:+boards%22)
-has one branch. Stack the human board on the decisions, bot work on the human board, repository
-events on bot work and optional review on repository events. Exercise the same offline conformance
-suite on a second host after the first passes. Merge from the base and retarget each dependent
-change to develop after its prerequisite lands.
-
 ## Rolling out on an existing server
 
 The first change in the stack is a compatibility release. Build and retain it separately
@@ -134,3 +129,34 @@ repository bindings and prior automation consent before reactivation.
 
 A single process restart cannot provide continuous availability. Use overlapping healthy
 replicas with draining, or schedule a maintenance window for a single-instance installation.
+
+## Delivery order
+
+Each [tracking issue](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+label:%22area:+boards%22)
+has one branch. Stack the human board on the decisions, bot work on the human board, repository
+events on bot work and optional review on repository events. Exercise the same offline conformance
+suite on a second host after the first passes. Merge from the base and retarget each dependent
+change to develop after its prerequisite lands.
+
+## Human board API
+
+In Projects → Details → Show optional tools, choose Show project boards. This personal
+preference starts off for every membership, including existing owners. PUT
+`/api/spaces/{spaceId}/projects/board-preference` saves the choice for this space across devices.
+Hiding boards changes visibility only. It leaves shared data, access rights and previously
+authorized automation intact. Project removal always warns about existing history.
+
+Project summaries carry `showProjectBoards`, `boardsAllowed` and nullable `boardEnabled`. Null means there is no
+board. The switch lives on the project row so a project read needs no extra database trip.
+A manager uses Details to enable or disable the board. Deleting a project that has ever had
+one requires `includeBoard=true` after confirmation.
+
+Under `/api/spaces/{spaceId}/projects/{projectId}/board`, PUT sets the switch and GET returns
+the member choices and card summaries. POST to `cards` takes a request UUID scoped to this
+creator and project. Read or replace a card at `cards/{number}` with GET or PUT. A replacement
+requires the current revision. POST to `cards/{number}/comments` appends a shared comment.
+GET returns the newest 50 comments. Pass the last comment id as `before` to read older ones.
+
+The project counter counts history too. MaxBoardCardsPerProject defaults to 500 for self-hosting
+and 100 on the hosted preset, where boards are disabled. The space can lower the limit through
+`max_board_cards_per_project` or deny access with `allow_project_boards` in space settings.

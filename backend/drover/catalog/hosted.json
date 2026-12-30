@@ -864,6 +864,18 @@
       "setting": "20",
       "isEnforced": true,
       "enforcedBy": "Keeping a recent search, which removes the oldest"
+    },
+    {
+      "rule": "AllowProjectBoards",
+      "setting": "false",
+      "isEnforced": true,
+      "enforcedBy": "Project board access and card creation"
+    },
+    {
+      "rule": "MaxBoardCardsPerProject",
+      "setting": "100",
+      "isEnforced": true,
+      "enforcedBy": "Project board access and card creation"
     }
   ]
 }

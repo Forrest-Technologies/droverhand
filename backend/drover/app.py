@@ -20,6 +20,7 @@ from drover.accounts.preferences import preference_routes
 from drover.accounts.routes import Authentication, account_routes
 from drover.accounts.service import Accounts
 from drover.approvals import approval_routes
+from drover.boards import board_routes
 from drover.bots import bot_routes
 from drover.bots.defaults import default_routes
 from drover.bots.looks import look_routes
@@ -343,7 +344,8 @@ def create_app(
     app.include_router(default_routes(auth, pool, policy))
     app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider, memory))
     app.include_router(look_routes(auth, pool, files, policy, vault))
-    app.include_router(project_routes(auth, pool, files))
+    app.include_router(project_routes(auth, pool, files, policy))
+    app.include_router(board_routes(auth, pool, policy))
     app.include_router(skill_routes(auth, pool, policy, files))
     app.include_router(skill_decision_routes(auth, pool, policy))
     app.include_router(skill_import_routes(auth, pool, policy, files))

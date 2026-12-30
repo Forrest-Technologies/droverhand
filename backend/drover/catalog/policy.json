@@ -1181,5 +1181,21 @@
     "selfHostedMayLoosen": false,
     "choices": [],
     "type": "Limit"
+  },
+  {
+    "name": "AllowProjectBoards",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": true,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxBoardCardsPerProject",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
   }
 ]

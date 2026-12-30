@@ -82,6 +82,10 @@ export function readProject(value: unknown): Project {
         description: typeof record.description === 'string' ? record.description : '',
         instructions: requiredText(record.instructions, 'instructions', true),
     }
+    if (typeof record.showProjectBoards === 'boolean') project.showProjectBoards = record.showProjectBoards
+    if (typeof record.boardsAllowed === 'boolean') project.boardsAllowed = record.boardsAllowed
+    if (typeof record.boardEnabled === 'boolean' || record.boardEnabled === null)
+        project.boardEnabled = record.boardEnabled
     const botIds = readBotIds(record.botIds)
     if (botIds) project.botIds = botIds
     if (record.knowledgeBaseId !== undefined)
