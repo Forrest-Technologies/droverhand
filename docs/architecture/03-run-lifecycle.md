@@ -248,6 +248,14 @@ A **step** is one model call. The engine hands the runtime a model client of its
 
 **Run limits.** Four limits bound a run that runs away before it spends a person's model credit. Each is a deployment ceiling ([16-deployment-policies.md](16-deployment-policies.md)) that the space may lower in its settings; no level raises the one above (`PolicyService.Runs`, then `RunCeilings.NarrowedBy`). Model calls and tokens can be lowered again by the bot's own `run_limits` (the editor's Limits section); the unmetered-call bound has no bot setting, because a bot already has its own model-call limit. Handoffs are counted from the run's child calls. They are read when a run is loaded and held by its `RunSession`.
 
+The built-in agent loop uses the run meter instead of the framework's default 40 round trips.
+One model turn may request several tools. There is no separate tool count ceiling. Each outgoing
+request carries the remaining finite model and token allowances, including the current call,
+outside stored history. The unmetered allowance appears once usage goes unreported or when
+only one such call is allowed. The last allowed model turn offers no tools. Low token headroom
+(about two estimated inputs or less) or one remaining unmetered call after missing usage prompts
+an immediate answer. Token usage is known only after the provider responds.
+
 | Limit | Deployment rule | Space | Bot | When it is reached |
 | --- | --- | --- | --- | --- |
 | Model calls | `MaxStepsPerRun` (self-hosted: no limit; hosted: 50) | `max_steps_per_run` | `max_steps` | Checked before every model call, including a tool's own model call. Self-hosted has no ceiling unless an operator, space, or bot sets one; hosted starts at 50. When reached, the run fails with `step_limit`. |

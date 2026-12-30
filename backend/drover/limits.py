@@ -30,12 +30,15 @@ class Limits:
     cents: int
     judged: int = UNLIMITED
 
-    def unmetered_exhausted(self, usage: dict[str, Any]) -> bool:
+    @staticmethod
+    def unmetered_used(usage: dict[str, Any]) -> int:
         calls = int(usage.get("model_calls", 0))
         unknown = int(usage.get("unmetered_decisions", 0))
-        return (
-            bool(calls or unknown)
-            and max(0, calls - int(usage.get("metered_calls", 0))) + unknown >= self.unmetered
+        return max(0, calls - int(usage.get("metered_calls", 0))) + unknown
+
+    def unmetered_exhausted(self, usage: dict[str, Any]) -> bool:
+        return bool(usage.get("model_calls") or usage.get("unmetered_decisions")) and (
+            self.unmetered_used(usage) >= self.unmetered
         )
 
     @classmethod

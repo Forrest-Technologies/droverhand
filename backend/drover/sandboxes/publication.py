@@ -201,7 +201,7 @@ async def _attach(
 
 
 def _settings(policy: Policy) -> FileSettings:
-    settings = FileSettings.from_environment()
+    settings = FileSettings.from_environment(sandbox_available=True)
 
     def maximum(name: str, current: int) -> int:
         raw = policy.values[name]
