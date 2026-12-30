@@ -974,7 +974,7 @@ export function createDroverClient(options: DroverClientOptions) {
             const result = await session.request('PUT', spacePath(`/bots/${encodeURIComponent(botId)}/main-thread`))
             return projectThread(result.value)
         },
-        async history(threadId: string, cursor: { before?: string; around?: string; from?: string } = {}): Promise<History> {
+        async history(threadId: string, cursor: { before?: string; around?: string; from?: string; exchanges?: boolean } = {}): Promise<History> {
             const check = holdSession()
             const chosen = [cursor.before, cursor.around, cursor.from].filter((item) => item)
             if (chosen.length > 1) throw new Error('Ask for a page by one of before, around, and from.')
@@ -988,7 +988,7 @@ export function createDroverClient(options: DroverClientOptions) {
                     : `?limit=${messagePageLimit}`
             const [thread, page] = await Promise.all([
                 session.request('GET', root),
-                session.request('GET', `${root}/messages/page${query}`),
+                session.request('GET', `${root}/messages/page${query}${cursor.exchanges ? '&exchanges=true' : ''}`),
             ])
             check()
             const summary = projectThread(thread.value)

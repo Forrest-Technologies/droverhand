@@ -403,6 +403,7 @@ async function dispatch(
             before: optional(args, 'before'),
             around: optional(args, 'around'),
             from: optional(args, 'from'),
+            exchanges: args.exchanges === true && args.delegated !== true,
         })
     }
     if (action === 'send' && 'answer' in args) {

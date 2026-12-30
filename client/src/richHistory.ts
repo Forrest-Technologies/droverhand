@@ -3,6 +3,10 @@ import type { History, Message, Thread } from './client.ts'
 
 export type Work = { run: string; bot: string; thread: string }
 export type Handoff = {
+    step?: 'request' | 'reply'
+    peer?: string
+    started?: { seq: number; at?: string }
+    ended?: { seq: number; at?: string }
     task: string
     outcome: string
     answer?: string
@@ -10,7 +14,7 @@ export type Handoff = {
     from?: string
     bot?: string
     target?: Work
-    // Only the parent run's event log can supply the destination for an outgoing call.
+    // Correlate only with the stored call or the parent run's delegation event.
     source?: { run: string; call: string }
 }
 
@@ -123,14 +127,21 @@ export function attachCards(thread: Thread, messages: Message[], raw: unknown[])
                 const note = noteFor(part.handoff, thread)
                 if (note) {
                     message.handoffs ??= []
-                    message.handoffs.push(note)
                     if (message.text === plainNote(note)) message.text = ''
+                    message.handoffs.push(part.separateRequest === true
+                        ? { ...note, task: '', step: 'reply' } : note)
                 }
                 continue
             }
             const { toolName, toolCallId } = part
             if (part.kind !== 'tool_call' || !validId(toolCallId) || duplicates.has(toolCallId) ||
                 (!isCard(toolName) && !isHandoff(toolName))) continue
+            if (part.separateRequest === true && isHandoff(toolName)) {
+                const at = message.tools.indexOf(toolName)
+                if (at >= 0) message.tools.splice(at, 1)
+                message.toolCalls = message.toolCalls?.filter(call => call.id !== toolCallId)
+                continue
+            }
             const result = results.get(toolCallId)
             if (result && (result.run !== message.runId || result.index <= index)) continue
             if (isCard(toolName)) {

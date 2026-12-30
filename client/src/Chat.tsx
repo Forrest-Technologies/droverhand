@@ -696,13 +696,13 @@ export default function Chat({
             let page: History
             const started = inboxVersion?.()
             try {
-                page = await request<History>('history', { thread: id, around, ...at })
+                page = await request<History>('history', { thread: id, around, ...at, exchanges: true })
             } catch (e) {
                 if (before || !(at.from || at.before) || (e as { status?: number })?.status !== 404)
                     throw e
                 if (!live.current || revision !== counter.current) return
                 at = {}
-                page = await request<History>('history', { thread: id })
+                page = await request<History>('history', { thread: id, exchanges: true })
             }
             if (!live.current || revision !== counter.current) return
             const rows = holds ? joinPage(messages, page.messages, at.before) : page.messages
@@ -847,8 +847,7 @@ export default function Chat({
     const reactionReads = useRef(new Map<string, number>())
     const applyChange = React.useEffectEvent(() => {
         if (change.history) {
-            if (!run && !loading && !pending.current && !sending && !error)
-                void load(cursor.current.at(-1), 'signal')
+            if (!pending.current && !error) void load(cursor.current.at(-1), 'signal')
             return
         }
         for (const messageId of change.reactions) {
@@ -875,10 +874,11 @@ export default function Chat({
         }
     })
     useEffect(() => {
-        if (lastChange.current === change || !ready || paused) return
+        // A child may finish during the initial read or a send. Keep the invalidation until it can be read.
+        if (lastChange.current === change || !ready || paused || loading || sending) return
         lastChange.current = change
         applyChange()
-    }, [change, ready, paused])
+    }, [change, ready, paused, loading, sending])
 
     const onReturn = React.useEffectEvent(() => {
         if (refreshOnReturn('background', 'active', draftReadyRef.current, pending.current))
