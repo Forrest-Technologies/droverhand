@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from drover.agents.events import UsageRecorded
+from drover.agents.fitting import RunBudget
 from drover.data import DatabasePool
 from drover.limits import Limits, RunLimit, Selection
 from drover.policy import Policy
@@ -70,6 +71,7 @@ class Meter:
         self.policy = policy
         self.selected = selected
         self.steering = False
+        self.budget: RunBudget | None = None
 
     async def before_inference(self) -> None:
         c = self.claim
@@ -141,10 +143,8 @@ class Meter:
                     used=tokens,
                     cap=limits.tokens,
                 )
+            unmetered = limits.unmetered_used(usage)
             if limits.unmetered_exhausted(usage):
-                unmetered = max(0, made - int(usage.get("metered_calls", 0))) + int(
-                    usage.get("unmetered_decisions", 0)
-                )
                 raise Refused(
                     "unmetered_call_limit",
                     f"This work stopped after {unmetered} model calls that reported no token "
@@ -173,6 +173,9 @@ class Meter:
             # (PostgresChatHistoryProvider.ListSteering). It rides on the read above through
             # ix_messages_space_id_thread_id_position, where waiting messages have no position.
             self.steering = bool(row["steering"])
+            self.budget = RunBudget(
+                made, limits.steps, tokens, limits.tokens, unmetered, limits.unmetered
+            )
             await db.execute(
                 "UPDATE runs SET usage=usage||jsonb_build_object('model_calls',$2::int) WHERE id=$1",
                 c.run,

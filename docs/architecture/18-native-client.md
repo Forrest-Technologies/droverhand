@@ -1078,6 +1078,14 @@ from the field, or from anywhere with Ctrl+Shift+F or Cmd+Shift+F, and takes the
   and the rows. `Close search` is not a Tab stop, because Escape does the same.
 - **Refusals.** The server's sentence shows as it is, also for words that are too long: the client has no limit of its own.
 
+### Pasting a picture on iOS
+
+The focused chat composer accepts a single PNG, JPEG, GIF or WebP through the system Paste action.
+UIKit handles text normally. For a picture, the Apple host sends the active composer a one-use ticket.
+Only an accepted ticket loads the file. The host copies the provider’s temporary file without rendering
+the image and discards the copy if the composer changes during loading. The usual attachment path
+checks the file against the conversation’s rules, reads it in chunks and releases the staged copy.
+
 ### Find in a conversation
 
 This part describes the current React client, in the browser and in the Apple, Android and Windows apps.
