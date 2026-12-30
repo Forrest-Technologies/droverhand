@@ -917,9 +917,9 @@ def _refusal(kind: str, abilities: FileAbilities) -> str | None:
         return None
     if kind == "image" and abilities.accepts_images:
         return None
-    if abilities.accepts_sandbox_files:
+    if kind != "image" and abilities.accepts_sandbox_files:
         return None
-    if abilities.has_sandbox:
+    if abilities.has_sandbox and not abilities.audience_covers_sandbox:
         return "private_conversation"
     return "model_cannot_read_images" if kind == "image" else "nothing_can_open_it"
 

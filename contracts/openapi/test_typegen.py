@@ -26,7 +26,7 @@ class TypegenTests(unittest.TestCase):
         self.assertEqual(439, stats["schema_count"])
         self.assertGreater(stats["type_arrays"], 500)
         self.assertGreater(stats["numeric_string_unions"], 100)
-        self.assertEqual(94, stats["nullable_oneof_refs"])
+        self.assertEqual(95, stats["nullable_oneof_refs"])
         self.assertEqual(8, stats["ref_siblings"])
         self.assertEqual(1, stats["empty_schemas"])
 

@@ -7765,7 +7765,7 @@
           },
           "imageReader": {
             "description": "Optional vision model for new image attachments when the chat model lacks vision. Omit to preserve the choice or send null to clear it.",
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/ModelFallbackBody"
               },

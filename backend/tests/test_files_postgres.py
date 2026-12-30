@@ -338,10 +338,14 @@ async def test_a_removed_projects_files_are_all_deleted_and_a_repeat_finishes_th
 
 
 async def test_attachment_rules_follow_running_provider_and_chat_audience(
+    tmp_path: Path,
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from io import BytesIO
+
+    from PIL import Image
     from test_sandbox_execution_postgres import ScriptedProvider
 
     from drover.vault import Vault
@@ -349,6 +353,7 @@ async def test_attachment_rules_follow_running_provider_and_chat_audience(
     owner, member, space, bot = await _seed(database, app_pool)
     tickets = Tickets([Fernet.generate_key()])
     vault = Vault([secrets.token_bytes(32)])
+    monkeypatch.setenv("Files__Root", str(tmp_path))
     monkeypatch.delenv("Sandbox__Available", raising=False)
     provider = ScriptedProvider()
     app = create_app(app_pool, tickets, vault=vault, sandbox_provider=provider)
@@ -361,6 +366,12 @@ async def test_attachment_rules_follow_running_provider_and_chat_audience(
             "DELETE FROM memberships WHERE space_id=$1 AND user_id=$2", space, member.user_id
         )
         assert (await client.get(path)).json()["hasSandbox"]
+        photo = BytesIO()
+        Image.new("RGB", (8, 8), "blue").save(photo, format="PNG")
+        upload = f"{prefix}/threads/{thread}/files?name=photo.png"
+        refused = await client.post(upload, content=photo.getvalue())
+        assert refused.status_code == 422
+        assert refused.json()["refusal"] == "model_cannot_read_images"
     monkeypatch.setenv("Sandbox__Available", "true")
     app = create_app(app_pool, tickets, vault=vault)
     async with await _client(app, tickets, owner) as client:

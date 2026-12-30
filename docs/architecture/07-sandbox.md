@@ -457,6 +457,8 @@ It is untrusted content. Reading it marks the sharing run tainted only as a reco
 
 In the Python server, file handling uses the sandbox provider registered by the host. There is no separate file-service enable switch. Set `Drover__Sandbox__Provider=none` to disable sandbox providers. Leaving it unset allows the existing E2B or Docker settings to select a provider under deployment policy. The optional [chat image reader](15-model-providers.md#reading-chat-pictures-with-a-text-only-model) needs no sandbox access.
 
+Sandbox access alone cannot read chat pictures. The Python server requires native vision or an explicitly selected chat image reader for those uploads.
+
 The following describes the original sandbox file-copy behavior.
 
 A file a person attaches that the bot's model cannot read directly (anything but text and documents, and a picture for a model that does not read images) is copied into the bot's own sandbox by the server, at `attachments/{file id}/{name}` in the home folder, and the model is told the path. A PDF or office document is read out as text for the model and copied the same way when the bot may use its sandbox, so its tools can work on the original. It is copied only for a run that was given a sandbox tool, through the broker like any write, under `MaxSandboxFileBytes`, and once a run ([14-agent-framework.md](14-agent-framework.md)).
