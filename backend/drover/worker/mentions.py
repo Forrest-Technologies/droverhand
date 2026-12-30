@@ -154,6 +154,8 @@ class Mentions:
         here, with ``mention_sources``, when not given.
         """
         c = self.claim
+        if c.board_work:
+            return Mentioned()
         if sources is None:
             async with c.begin(self.pool) as work:
                 sources = await mention_sources(work, c)

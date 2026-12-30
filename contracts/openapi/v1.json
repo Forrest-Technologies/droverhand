@@ -9091,6 +9091,10 @@
             ],
             "type": "string"
           },
+          "startBot": {
+            "default": false,
+            "type": "boolean"
+          },
           "summary": {
             "type": "string"
           },

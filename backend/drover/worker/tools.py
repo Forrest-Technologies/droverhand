@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import asyncpg
 
+from drover import board_runs
 from drover.agents import (
     ApprovalRequested,
     ApprovalResponse,
@@ -96,6 +97,7 @@ ENABLED = (
         "conversation.read",
         "time.now",
         "crew.list",
+        *board_runs.NAMES,
         "plan.read",
         "plan.update",
         "plan.look_again",
@@ -105,7 +107,7 @@ ENABLED = (
 )
 # A skill proposal is held here and answered by its own handler (drover.skills.decisions), so it
 # is offered and is not in the names the general decision takes.
-_CATALOG = {t.name: t for t in builtins() if t.name in ENABLED | proposals.NAMES}
+_CATALOG = {t.name: t for t in builtins(boards=True) if t.name in ENABLED | proposals.NAMES}
 _PROPOSALS = frozenset(name.replace(".", "_") for name in proposals.NAMES)
 _SANDBOX_MODEL_NAMES = frozenset(
     name.replace(".", "_") for name in (*ALL_SANDBOX_NAMES, RUN_SCRIPT)
@@ -373,6 +375,11 @@ class Governor:
         # A missing parent call must never turn a restricted lookup into a normal run.
         if run["parent_tool_call_id"] is not None and run["started_by_tool"] is None:
             return {}
+        board = run["board_number"] is not None
+        if board and (
+            run["board_reported"] or not await board_runs.current(work, run, self.policy)
+        ):
+            return {}
         self.looks_up = run["started_by_tool"] == bot_lookup.NAME
         level = await bot_limit(work, c.bot, self.policy)
         if run["trigger"] in {"schedule", "initiative"} and await work.connection.fetchval(
@@ -452,6 +459,8 @@ class Governor:
         )
         for row in rows:
             tool = self.catalog[row["name"]]
+            if board != (tool.name in board_runs.NAMES):
+                continue
             if tool.name in ALL_SANDBOX_NAMES and (
                 row["sandbox_policy"] == "none"
                 or not row["reviewed"]
@@ -591,7 +600,7 @@ class Governor:
             pilot = grants["local_pilot"]
             if look is None or look.effect != "allow" or pilot.effect != "allow":
                 del grants["local_pilot"]
-        if self.policy.enabled("AllowToolConnections"):
+        if not board and self.policy.enabled("AllowToolConnections"):
             for key, label, tool, granted, connection in await connected(work, c):
                 current = "ask" if run["requires_call_approval"] else granted
                 later = False
@@ -1485,6 +1494,10 @@ class Governor:
                 result = await crew_change(
                     work, self.pool, c, self.policy, grant.tool.name, dict(request.arguments)
                 )
+            elif grant.tool.name in board_runs.NAMES:
+                from drover.worker.board_tools import call_board
+
+                result = await call_board(work, c, self.policy, grant.tool.name, request, row)
             elif grant.tool.name.startswith("plan."):
                 result = await plan(work, c, self.policy, request, source, self.secrets)
             elif grant.tool.name in ROUTINES:
@@ -2045,7 +2058,9 @@ INTERRUPTED_END: dict[str, object] = {
 }
 # RunTool.MayRunAgain: a built-in tool known to only read, or to do the same run twice as once.
 # A tool server's word that its tool only reads is not enough (ToolDefinition.DefinedByServer).
-RUNS_AGAIN = frozenset(t.name for t in builtins() if t.sensitivity == "Read" or t.isIdempotent)
+RUNS_AGAIN = frozenset(
+    t.name for t in builtins(boards=True) if t.sensitivity == "Read" or t.isIdempotent
+)
 
 
 async def interrupt(work: TenantWork, c: Claim, calls: Sequence[tuple[UUID, str | None]]) -> None:

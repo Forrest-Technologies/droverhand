@@ -99,6 +99,7 @@ class Claim:
     bot: UUID
     audience: UUID
     root: UUID | None = None
+    board_work: bool = field(default=False, kw_only=True)
     # The tree's event writer while a runner executes it. Not part of the claim's identity.
     stream: "RunStream | None" = field(default=None, compare=False, repr=False)
     # RunExecutor.Arrived: once the run has taken a step, only the messages this execution
@@ -216,7 +217,7 @@ async def load_claim(pool: DatabasePool, claimed: Claimed, owner: str) -> Claim:
         pool.raw_pool, TenantContext(claimed.space, claimed.user)
     ).begin() as work:
         row = await work.connection.fetchrow(
-            """SELECT r.thread_id,r.bot_id,r.attempt,t.audience_user_id FROM runs r
+            """SELECT r.thread_id,r.bot_id,r.attempt,t.audience_user_id,r.board_number FROM runs r
                JOIN threads t ON t.id=r.thread_id WHERE r.id=$1 AND r.lease_owner=$2
                AND r.status='running'""",
             claimed.run,
@@ -233,6 +234,7 @@ async def load_claim(pool: DatabasePool, claimed: Claimed, owner: str) -> Claim:
         row["thread_id"],
         row["bot_id"],
         row["audience_user_id"],
+        board_work=row["board_number"] is not None,
     )
 
 

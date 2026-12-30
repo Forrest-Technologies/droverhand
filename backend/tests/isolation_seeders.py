@@ -217,13 +217,16 @@ def _run(seed: SeedRow) -> Row:
     run_id = uuid7()
     return {
         "id": run_id,
+        "board_project_id": seed.parent("board_cards", "project_id"),
+        "board_number": seed.parent("board_cards", "number"),
+        "board_revision": 1,
         "thread_id": uuid7(),
         "bot_id": seed.parent("bots"),
         "principal_user_id": seed.user,
         "trigger": "message",
         "root_run_id": run_id,
         "depth": 0,
-        "status": "queued",
+        "status": "completed",
         "tainted": False,
         "attempt": 0,
         "last_event_seq": 0,

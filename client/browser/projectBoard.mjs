@@ -29,6 +29,9 @@ async function exercise(page, origin, width, scheme, shots) {
     const cards = []
     let reads = 0
     const title = 'Sample review of release notes for a change that affects every supported device'
+    await page.route('**/api/spaces/*/bots', route => route.fulfill({ json: [
+        { id: 'bot-sample-1844', name: 'Sample bot 1844', handle: 'sample-bot-1844', status: 'active', model: 'sample' },
+    ] }))
     await page.route('**/api/spaces/*/projects**', async route => {
         const request = route.request()
         const path = new URL(request.url()).pathname.split('/').slice(4).join('/')
@@ -64,7 +67,11 @@ async function exercise(page, origin, width, scheme, shots) {
             return reply(cards[0])
         }
         if (path === '/board/cards/1') {
-            if (request.method() === 'PUT') Object.assign(cards[0], request.postDataJSON(), { revision: 2 })
+            if (request.method() === 'PUT') {
+                const { startBot, ...fields } = request.postDataJSON()
+                Object.assign(cards[0], fields, { revision: cards[0].revision + 1 })
+                if (startBot) cards[0].stage = 'working'
+            }
             return reply(cards[0])
         }
         return route.continue()
@@ -124,8 +131,16 @@ async function exercise(page, origin, width, scheme, shots) {
         ])
     }
     await refreshesBoard('Save card')
+    await button('Save card').waitFor({ state: 'detached' })
     await button('P-1 ' + title).waitFor()
     assert.equal(cards[0].stage, 'ready')
+    cards[0].botId = 'bot-sample-1844'
+    await act('P-1 ' + title)
+    await button('Start bot').waitFor()
+    await check('dispatch')
+    await refreshesBoard('Start bot')
+    await button('Start bot').waitFor({ state: 'detached' })
+    assert.equal(cards[0].stage, 'working')
     const previous = reads
     project.showProjectBoards = false
     await act('Refresh project')

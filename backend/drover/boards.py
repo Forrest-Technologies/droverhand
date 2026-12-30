@@ -11,7 +11,9 @@ import asyncpg
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from drover import board_runs
 from drover.accounts.routes import Authentication
+from drover.catalog import sync_builtins_if_changed
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.ids import uuid7
@@ -41,6 +43,7 @@ class NewCard(Input):
 
 
 class CardEdit(Input):
+    startBot: bool = Field(default=False, strict=True)
     revision: Number
     title: str = Field(max_length=200)
     body: str = Field(min_length=0, max_length=8000)
@@ -203,7 +206,7 @@ class Board:
         )
         return await self.detail(number)
 
-    async def edit(self, number: int, body: CardEdit) -> CardView:
+    async def edit(self, number: int, body: CardEdit, *, reporting: bool = False) -> CardView:
         project = await self.lock(write=True)
         db = self.work.connection
         old = await db.fetchrow(
@@ -266,6 +269,16 @@ class Board:
                     409,
                     "Check for missing, repeated or circular prerequisites. Finish them before advancing.",
                 )
+        if body.startBot:
+            expected = (await self.detail(number)).model_dump(
+                exclude={"number", "comments", "more"}
+            )
+            if body.model_dump(exclude={"startBot"}) != expected:
+                raise Problem(409, "Save changes before starting a bot.")
+            await board_runs.request_work(self.work, self.project, old)
+            return await self.detail(number)
+        if not reporting:
+            await board_runs.revoke(self.work, self.project, number)
         await db.execute(
             """DELETE FROM board_links WHERE project_id=$1 AND child=$2""", self.project, number
         )
@@ -342,7 +355,11 @@ def board_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
             )
             if not row:
                 raise Problem(404)
+            if body.enabled:
+                await sync_builtins_if_changed(board.work, space_id, boards=True)
             if bool(row["board_enabled"]) != body.enabled:
+                if not body.enabled:
+                    await board_runs.revoke(board.work, project_id)
                 await db.execute(
                     "UPDATE projects SET board_enabled=$2 WHERE id=$1", project_id, body.enabled
                 )

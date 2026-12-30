@@ -160,3 +160,20 @@ GET returns the newest 50 comments. Pass the last comment id as `before` to read
 The project counter counts history too. MaxBoardCardsPerProject defaults to 500 for self-hosting
 and 100 on the hosted preset, where boards are disabled. The space can lower the limit through
 `max_board_cards_per_project` or deny access with `allow_project_boards` in space settings.
+
+## Dispatch contract
+
+A member presses Start bot on a saved Ready card. The normal card PUT accepts `startBot=true`
+only when every submitted field still matches the stored revision. Queueing writes a private
+thread, a run, its first event and an audit entry in the same transaction as the move. The run
+carries the project, number, consent revision and retry count. A unique partial index admits
+one active run per card. No message is attributed to the person. The worker supplies a reference
+to the card and keeps the project, bot and space instructions.
+
+These runs offer only granted board tools. Both `board.read` and `board.report` are required.
+Optional `board.plan` proposes a new backlog card, which may name a strict descendant.
+A report asks the requesting member to share a blocker, review comment or completion summary.
+An accepted report consumes permission to write. The worker can finish a private reply.
+Changing the assignee, instructions, hierarchy, grants or project can stop a pending run.
+The queue reclaims stopped runs even when waiting for approval. It retries transient failures
+only before the first tool call. No attempt grants or selects a tool for another run.

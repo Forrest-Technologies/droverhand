@@ -142,7 +142,7 @@ function CardEditor({ request, project, bots, board, number, close }: Props & {
         catch (reason) { report(failure(reason)) }
         finally { active.current = false; working(false) }
     }
-    function save() {
+    function save(startBot = false) {
         run(async () => {
             if (!card) {
                 const result = await request<Detail>('createBoardCard', { project, body: { requestId, title, body } })
@@ -153,7 +153,7 @@ function CardEditor({ request, project, bots, board, number, close }: Props & {
                 return close(result)
             }
             const { number: id, comments, more, ...fields } = card
-            close(await request<Detail>('editBoardCard', { ...scope, body: fields }))
+            close(await request<Detail>('editBoardCard', { ...scope, body: startBot ? { ...fields, startBot } : fields }))
         })
     }
     function discuss(older: boolean) {
@@ -225,8 +225,12 @@ function CardEditor({ request, project, bots, board, number, close }: Props & {
                             value={card.parents.map(String)} choose={id => change({ ...card, parents: card.parents.includes(+id)
                                 ? card.parents.filter(n => n !== +id) : [...card.parents, +id] })} />}
                     </>)}
-                    {editing && !closed && <Button title={number ? 'Save card' : 'Create card'} primary press={save}
+                    {editing && !closed && <Button title={number ? 'Save card' : 'Create card'} primary press={() => save()}
                         disabled={busy || !dirty || !!comment || !(card?.title ?? title).trim()} />}
+                    {card?.stage === 'ready' && bots.some(bot => bot.id === card.botId) && !card.blocked && !dirty && <>
+                        <T>Start a private run with the assigned bot. You approve each update it shares.</T>
+                        <Button title="Start bot" disabled={busy || !!comment} press={() => save(true)} />
+                    </>}
                     {card && <>
                         <T kind="name">Comments</T>
                         <Input label="Shared comment" multiline editable={!busy} maxLength={4000} value={comment} onChangeText={write} />

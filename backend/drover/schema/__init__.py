@@ -83,6 +83,9 @@ _PYTHON = (
     ("20261227100000_PlanDueDates", True),
     ("20261226115000_BoardMemberIndex", False),
     ("20261226120000_ProjectBoards", True),
+    ("20261226130000_BoardWork", True),
+    ("20261226131000_BoardRunIndexes", False),
+    ("20261226132000_BoardWorkGuards", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 
