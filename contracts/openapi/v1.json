@@ -7763,6 +7763,17 @@
               "array"
             ]
           },
+          "imageReader": {
+            "description": "Optional vision model for new image attachments when the chat model lacks vision. Omit to preserve the choice or send null to clear it.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelFallbackBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "maxOutputTokens": {
             "format": "int32",
             "pattern": "^-?(?:0|[1-9]\\d*)$",

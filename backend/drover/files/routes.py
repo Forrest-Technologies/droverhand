@@ -128,7 +128,7 @@ def file_routes(
         return {
             "maxFileBytes": settings.max_file_bytes,
             "maxFilesPerMessage": settings.max_files_per_message,
-            "modelReadsImages": abilities.model_reads_images,
+            "modelReadsImages": abilities.accepts_images,
             "hasSandbox": abilities.accepts_sandbox_files,
         }
 

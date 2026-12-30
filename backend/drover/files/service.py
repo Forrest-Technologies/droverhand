@@ -165,6 +165,11 @@ class FileAbilities:
     model_reads_images: bool
     has_sandbox: bool
     audience_covers_sandbox: bool
+    has_image_reader: bool = False
+
+    @property
+    def accepts_images(self) -> bool:
+        return self.model_reads_images or self.has_image_reader
 
     @property
     def accepts_sandbox_files(self) -> bool:
@@ -845,8 +850,15 @@ async def _abilities(
 ) -> FileAbilities | None:
     row = await connection.fetchrow(
         """SELECT b.id bot_id,b.sandbox_policy,t.audience_user_id,s.kind space_kind,
-                  coalesce((c.capabilities->>'vision')::boolean,false)
-                    OR coalesce((c.operator_capabilities->>'vision')::boolean,false) vision,
+                  coalesce((c.operator_capabilities->>'vision')::boolean,
+                           (c.capabilities->>'vision')::boolean,false) vision,
+                  (SELECT mc.kind FROM model_catalog v JOIN model_connections mc ON mc.id=v.model_connection_id
+                      WHERE mc.id::text=b.model_settings#>>'{image_reader,connection_id}'
+                        AND v.model=b.model_settings#>>'{image_reader,model}'
+                        AND mc.status='ready' AND v.state='available'
+                        AND coalesce((v.operator_capabilities->>'vision')::boolean,
+                                     (v.capabilities->>'vision')::boolean,false)
+                    ) reader_kind,
                   (SELECT count(*)=1 FROM memberships m WHERE m.space_id=t.space_id) one_member,
                   EXISTS (
                     SELECT 1 FROM effective_grants(b.id) g JOIN tools x ON x.id=g.tool_id
@@ -875,7 +887,13 @@ async def _abilities(
     audience_covers = row["audience_user_id"] == EVERYONE or (
         row["space_kind"] == "personal" and row["one_member"]
     )
-    return FileAbilities(row["vision"], has_sandbox, audience_covers)
+    reader = row["reader_kind"]
+    return FileAbilities(
+        row["vision"],
+        has_sandbox,
+        audience_covers,
+        reader is not None and settings.policy.offers(reader),
+    )
 
 
 def _kind(content_type: str) -> str:
@@ -897,7 +915,7 @@ def _kind(content_type: str) -> str:
 def _refusal(kind: str, abilities: FileAbilities) -> str | None:
     if kind in {"text", "document"}:
         return None
-    if kind == "image" and abilities.model_reads_images:
+    if kind == "image" and abilities.accepts_images:
         return None
     if abilities.accepts_sandbox_files:
         return None
