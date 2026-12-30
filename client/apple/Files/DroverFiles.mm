@@ -3,6 +3,7 @@
 
 #import <React/RCTBridgeModule.h>
 #import <React/RCTUtils.h>
+#import <React/RCTEventEmitter.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
@@ -10,11 +11,16 @@
 static NSString *const DroverFilesError = @"DroverFiles";
 static const NSUInteger DroverFilesChunk = 64 * 1024;
 
-@interface DroverFiles : NSObject <RCTBridgeModule, UIDocumentPickerDelegate>
+extern "C" UITextView *DroverComposerField(UIView *root, BOOL focused);
+
+@interface DroverFiles : RCTEventEmitter <UIDocumentPickerDelegate, UITextPasteDelegate>
 @end
 
 @implementation DroverFiles {
     NSMutableDictionary<NSString *, NSURL *> *held;
+    NSNumber *pasteSession;
+    NSUInteger pasteTicket;
+    NSItemProvider *pasteProvider;
     RCTPromiseResolveBlock pendingResolve;
     RCTPromiseRejectBlock pendingReject;
 }
@@ -31,6 +37,8 @@ RCT_EXPORT_MODULE();
     self = [super init];
     if (self) {
         held = [NSMutableDictionary new];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(editing:)
+            name:UITextViewTextDidBeginEditingNotification object:nil];
     }
     return self;
 }
@@ -38,6 +46,100 @@ RCT_EXPORT_MODULE();
 - (dispatch_queue_t)methodQueue
 {
     return dispatch_get_main_queue();
+}
+
+- (NSArray<NSString *> *)supportedEvents
+{
+    return @[ @"composerPaste" ];
+}
+
+RCT_EXPORT_METHOD(setPasteSession:(nonnull NSNumber *)session)
+{
+    pasteSession = session;
+    pasteProvider = nil;
+}
+
+- (void)editing:(NSNotification *)notification
+{
+    UITextView *field = notification.object;
+    if (!DroverComposerField(field, NO)) return;
+    UIPasteConfiguration *configuration = [[UIPasteConfiguration alloc] initWithTypeIdentifiersForAcceptingClass:NSString.class];
+    [configuration addAcceptableTypeIdentifiers:@[ UTTypeImage.identifier ]];
+    field.pasteConfiguration = configuration;
+    field.pasteDelegate = self;
+}
+
+- (void)textPasteConfigurationSupporting:(id<UITextPasteConfigurationSupporting>)target
+                      transformPasteItem:(id<UITextPasteItem>)item
+{
+    NSItemProvider *provider = item.itemProvider;
+    if (![provider hasItemConformingToTypeIdentifier:UTTypeImage.identifier]) {
+        [item setDefaultResult];
+        return;
+    }
+    [item setNoResult];
+    if (!pasteSession.integerValue || !DroverComposerField((UITextView *)target, YES)) return;
+    if (pasteProvider) {
+        [self sendEventWithName:@"composerPaste" body:@{ @"session": pasteSession,
+            @"problem": @"Paste one image at a time." }];
+        return;
+    }
+    // Keep only the provider until the active composer accepts the transfer.
+    pasteProvider = provider;
+    NSUInteger ticket = ++pasteTicket;
+    [self sendEventWithName:@"composerPaste" body:@{ @"session": pasteSession, @"ticket": @(ticket) }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (ticket == self->pasteTicket) self->pasteProvider = nil;
+    });
+}
+
+RCT_EXPORT_METHOD(takePaste:(nonnull NSNumber *)ticket
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+{
+    if (ticket.unsignedIntegerValue != pasteTicket || !pasteProvider) {
+        reject(DroverFilesError, @"Paste the image again.", nil);
+        return;
+    }
+    NSItemProvider *provider = pasteProvider;
+    pasteProvider = nil;
+    NSNumber *session = pasteSession;
+    UTType *format = nil;
+    for (UTType *type in @[ UTTypePNG, UTTypeJPEG, UTTypeGIF, UTTypeWebP ]) {
+        if ([provider hasItemConformingToTypeIdentifier:type.identifier]) {
+            format = type;
+            break;
+        }
+    }
+    if (!format) {
+        reject(DroverFilesError, @"Paste a PNG, JPEG, GIF or WebP image.", nil);
+        return;
+    }
+    [provider loadFileRepresentationForTypeIdentifier:format.identifier completionHandler:^(NSURL *url, NSError *error) {
+        // The provider removes its temporary file when this block returns.
+        NSString *localId = NSUUID.UUID.UUIDString;
+        NSURL *staged = [[self stagingFolder] URLByAppendingPathComponent:localId];
+        NSNumber *size = nil;
+        NSNumber *regular = nil;
+        [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
+        [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+        CGSize pixels = !error && regular.boolValue && size.longLongValue > 0 ? [self pixelSize:url] : CGSizeZero;
+        BOOL copied = pixels.width > 0 && pixels.height > 0 &&
+            [NSFileManager.defaultManager copyItemAtURL:url toURL:staged error:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!copied || ![session isEqual:self->pasteSession]) {
+                [NSFileManager.defaultManager removeItemAtURL:staged error:nil];
+                if (![session isEqual:self->pasteSession]) resolve(nil);
+                else reject(DroverFilesError, @"The pasted image could not be read.", nil);
+                return;
+            }
+            NSString *name = [@"Pasted image" stringByAppendingPathExtension:format.preferredFilenameExtension];
+            self->held[localId] = staged;
+            resolve(@{ @"localId": localId, @"name": name,
+                       @"contentType": format.preferredMIMEType, @"size": size,
+                       @"width": @(pixels.width), @"height": @(pixels.height) });
+        });
+    }];
 }
 
 RCT_EXPORT_METHOD(pick:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
