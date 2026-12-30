@@ -22,6 +22,7 @@ from agent_framework import (
     ChatOptions,
     ChatResponse,
     Content,
+    FunctionInvocationLayer,
     FunctionTool,
     Message,
     MiddlewareFailure,
@@ -40,7 +41,7 @@ from drover.agents.events import (
     ToolCallRequested,
     UsageRecorded,
 )
-from drover.agents.fitting import FitOptions, RequestShaper, ShaperProvider
+from drover.agents.fitting import FitOptions, RequestShaper, RunBudget, ShaperProvider
 from drover.agents.governance import (
     ERROR_PROPERTY,
     JsonValue,
@@ -88,6 +89,7 @@ from drover.agents.lookup import (
     read_result,
 )
 from drover.agents.sessions import SessionKey, SessionStore
+from drover.policy import UNLIMITED
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +199,7 @@ class RunRequest:
     # resumed, or declined), by model call id: each result as its row keeps it, and whether it
     # failed. Every model call is given these, whatever the framework made for them.
     settled: Mapping[str, tuple[JsonValue, bool]] = field(default_factory=dict)
+    budget: Callable[[], RunBudget | None] | None = None
 
 
 class SettledResults(ChatMiddleware):
@@ -350,6 +353,10 @@ class AgentRuntime:
         history: CanonicalHistory | None = None,
     ) -> AsyncIterator[AgentEvent]:
         session = await self._load_session(request.session_key, sessions)
+        # The framework otherwise silently returns after 40 round trips, even mid-tool loop.
+        # The live meter owns the ceiling across calls, approvals and restarts.
+        if isinstance(client, FunctionInvocationLayer):
+            client.function_invocation_configuration["max_iterations"] = UNLIMITED
         canonical = history or MemoryCanonicalHistory()
         # The request holds the whole conversation, read from DroverHand's own messages, the
         # answer that asked for a held call included. An approval run carries on from it and
@@ -376,8 +383,9 @@ class AgentRuntime:
                 refusals=request.refusals,
                 outcomes=outcomes,
                 estimated=request.estimated,
+                budget=request.budget,
             )
-            if request.fit is not None or lookup is not None
+            if request.fit is not None or lookup is not None or request.budget is not None
             else None
         )
         estimated = 0

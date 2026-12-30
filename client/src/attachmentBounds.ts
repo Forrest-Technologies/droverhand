@@ -301,9 +301,9 @@ export function sizeWords(bytes: number): string {
 function typeRefusal(kind: DeclaredKind, rules: AttachmentRules): AttachmentRefusal | null {
     if (kind === 'unknown' || kind === 'text' || kind === 'document') return null
     if (kind === 'image') {
-        if (rules.modelReadsImages || rules.hasSandbox) return null
+        if (rules.modelReadsImages) return null
         return {
-            problem: "This bot's model cannot read pictures, and this bot has no sandbox to put this one in.",
+            problem: "To read pictures, choose a Chat image reader in Edit bot → Model or use a model that can see images.",
             refusal: 'model_cannot_read_images',
         }
     }

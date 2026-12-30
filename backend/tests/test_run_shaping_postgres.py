@@ -212,6 +212,9 @@ async def test_a_run_records_what_it_was_given(
     ):
         world.reply[0] = answer
         client, prefix, called = world.client, world.prefix, world.called
+        await database.execute(
+            """UPDATE bots SET run_limits='{"max_steps":2}' WHERE id=$1""", UUID(str(world.bot))
+        )
         saved = await client.put(
             prefix + "/instructions",
             json={
@@ -251,6 +254,9 @@ async def test_a_run_records_what_it_was_given(
         # The first call was answered by tool_result_read, which no governor sees: it has no
         # tool_calls row, and its activity is requested (allow) then completed, no started.
         assert len(called) == 2
+        assert "model turns: 2 of 2" in json.dumps(called[0]["messages"])
+        assert "model turns: 1 of 2" in json.dumps(called[1]["messages"])
+        assert not called[1].get("tools")
         assert await database.fetchval("SELECT count(*) FROM tool_calls WHERE run_id=$1", run) == 0
         requested = await _events(database, run, "tool.requested")
         completed = await _events(database, run, "tool.completed")

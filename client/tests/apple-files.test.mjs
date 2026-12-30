@@ -68,3 +68,33 @@ test('apple files treat a cancelled picker as no file and fail closed without a 
     const missing = createAppleFileOperations(null)
     await assert.rejects(missing.pick({ purpose: 'attachment' }), /unavailable/)
 })
+
+test('a composer paste consumes its ticket once and releases the image without opening the picker', async () => {
+    const bytes = new Uint8Array([1, 2, 3])
+    const native = nativeFor(bytes, { name: 'Pasted image.png', contentType: 'image/png', width: 3, height: 1 })
+    const stage = native.pick
+    native.pick = () => assert.fail('Unexpected picker')
+    let available = true
+    native.takePaste = async ticket => {
+        assert.equal(ticket, 42)
+        if (!available) throw new Error('Paste the image again.')
+        available = false
+        return stage()
+    }
+    const files = createAppleFileOperations(native)
+    const request = { purpose: 'attachment', ticket: 42 }
+    await assert.rejects(files.pick({ ...request, purpose: 'portrait' }), /Paste/)
+    const image = await files.pick(request)
+    assert.equal(image.contentType, 'image/png')
+    assert.equal(image.width, 3)
+    const chunks = []
+    for await (const chunk of image.read(new AbortController().signal)) chunks.push(chunk)
+    assert.deepEqual(chunks, [bytes])
+    await image.release()
+    assert.deepEqual(native.released, ['apple-1'])
+    await assert.rejects(files.pick(request), /Paste/)
+    native.takePaste = async () => null
+    assert.equal(await files.pick(request), null)
+    delete native.takePaste
+    await assert.rejects(files.pick(request), /Paste/)
+})

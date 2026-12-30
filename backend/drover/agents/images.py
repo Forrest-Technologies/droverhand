@@ -53,6 +53,7 @@ class ImagePermissionCheck:
     connection_id: UUID
     model: str
     bindings: tuple[tuple[UUID, UUID, bool], ...]
+    reader: bool = False
 
     @classmethod
     def for_messages(
@@ -96,17 +97,22 @@ class ImagePermissionCheck:
                 """SELECT true FROM threads t
                    JOIN bots b ON b.id=t.bot_id AND b.status='active'
                    JOIN model_connections mc
-                     ON mc.id=coalesce(t.model_connection_id,b.model_connection_id)
+                     ON mc.id=$3 AND (
+                       ($5 AND mc.status='ready'
+                           AND mc.id::text=b.model_settings#>>'{image_reader,connection_id}'
+                           AND $4=b.model_settings#>>'{image_reader,model}')
+                       OR (NOT $5 AND mc.id=coalesce(t.model_connection_id,b.model_connection_id)
+                           AND coalesce(t.model,b.model)=$4))
                    JOIN model_catalog c ON c.model_connection_id=mc.id
-                    AND c.model=coalesce(t.model,b.model) AND c.state='available'
-                  WHERE t.id=$1 AND b.id=$2 AND mc.id=$3
-                    AND coalesce(t.model,b.model)=$4
+                    AND c.model=$4 AND c.state='available'
+                  WHERE t.id=$1 AND b.id=$2
                     AND coalesce((c.operator_capabilities->>'vision')::boolean,
                                  (c.capabilities->>'vision')::boolean,false)""",
                 self.thread_id,
                 self.bot_id,
                 self.connection_id,
                 self.model,
+                self.reader,
             )
             if not allowed:
                 raise PermissionError("Image input is no longer authorized.")

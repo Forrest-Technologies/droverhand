@@ -15,6 +15,7 @@ export type ApplePickedFile = {
 
 export type AppleFilesNative = {
     pick(): Promise<ApplePickedFile | null>
+    takePaste?(ticket: number): Promise<ApplePickedFile | null>
     read(localId: string, offset: number, length: number): Promise<string>
     release(localId: string): Promise<void>
     save?(name: string, bytesBase64: string): Promise<void>
@@ -24,9 +25,14 @@ const unavailable = 'The file picker is unavailable on this device.'
 
 export function createAppleFileOperations(native: AppleFilesNative | null | undefined): HostFileOperations {
     return {
-        async pick() {
+        async pick({ ticket, purpose }) {
             if (!native) throw new Error(unavailable)
-            const picked = await native.pick()
+            let picked: ApplePickedFile | null
+            if (ticket === undefined) picked = await native.pick()
+            else {
+                if (purpose !== 'attachment' || !native.takePaste) throw new Error('Paste the image again.')
+                picked = await native.takePaste(ticket)
+            }
             if (!picked) return null
             return appleHandle(native, picked)
         },

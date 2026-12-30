@@ -84,6 +84,30 @@ async def test_a_call_within_every_limit_is_counted(
     )
 
 
+async def test_meter_refreshes_budget_from_recorded_usage_before_each_call(
+    database: asyncpg.Connection[asyncpg.Record], app_pool: DatabasePool
+) -> None:
+    meter, claim = await _meter(database, app_pool)
+    await _limit(database, claim, max_steps=3, max_tokens=1500)
+    await meter.before_inference()
+    first = meter.budget
+    assert first is not None and first.calls == 0 and not first.final
+    await _usage(
+        database, claim, model_calls=2, metered_calls=1, input_tokens=500, output_tokens=50
+    )
+    await meter.before_inference()
+    last = meter.budget
+    assert last is not None and last.final
+    assert (last.calls, last.steps, last.tokens, last.token_limit, last.unmetered) == (
+        2,
+        3,
+        550,
+        1500,
+        1,
+    )
+    assert (await _refusal(meter)).code == "step_limit"
+
+
 async def test_the_step_and_token_limits_say_what_was_used_and_what_is_allowed(
     database: asyncpg.Connection[asyncpg.Record], app_pool: DatabasePool
 ) -> None:
