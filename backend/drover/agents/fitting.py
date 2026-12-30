@@ -41,6 +41,7 @@ from agent_framework import (
 from drover.agents.context import ContextPart, ContextUse, shared_out
 from drover.agents.governance import ToolOutcomes, tool_result
 from drover.agents.lookup import READ_RESULT_NAME, USE_NAME, ToolLookup, result_text
+from drover.policy import UNLIMITED
 
 # How much of a long result's opening and end the model reads at once (ToolResultSpill.cs).
 SPILL_HEAD = 6_000
@@ -445,6 +446,47 @@ class StepEstimate:
     parts: Mapping[ContextPart, int]
 
 
+@dataclass(frozen=True, slots=True)
+class RunBudget:
+    calls: int
+    steps: int
+    tokens: int
+    token_limit: int
+    unmetered: int
+    unmetered_limit: int
+
+    @property
+    def final(self) -> bool:
+        return self.steps != UNLIMITED and self.steps - self.calls == 1
+
+    def notice(self, estimated_input: int) -> str:
+        remaining = [
+            f"{name}: {cap - used} of {cap}"
+            for name, used, cap in (
+                ("model turns", self.calls, self.steps),
+                ("input + output tokens", self.tokens, self.token_limit),
+            )
+            if cap != UNLIMITED
+        ]
+        # This allowance only applies if a provider omits usage. Avoid adding a system
+        # message to ordinary unlimited runs before that happens.
+        if self.unmetered_limit != UNLIMITED and (self.unmetered or self.unmetered_limit == 1):
+            left = self.unmetered_limit - self.unmetered
+            remaining.append(f"calls without usage reports: {left} of {self.unmetered_limit}")
+        if not remaining:
+            return ""
+        counts = ", ".join(remaining)
+        low_tokens = (
+            self.token_limit != UNLIMITED and self.token_limit - self.tokens <= 2 * estimated_input
+        )
+        last_unmetered = self.unmetered > 0 and self.unmetered_limit - self.unmetered == 1
+        if self.final or low_tokens or last_unmetered:
+            action = "Answer now without tools. Summarize progress and any unfinished work."
+        else:
+            action = "Reserve a turn and enough tokens for your final answer."
+        return f"Run budget remaining before this call (including it): {counts}. {action}"
+
+
 class RequestShaper(ChatMiddleware):
     """Shapes every model call of one run: spill, lookup, fold, estimate and fit."""
 
@@ -458,8 +500,10 @@ class RequestShaper(ChatMiddleware):
         refusals: tuple[type[BaseException], ...] = (),
         outcomes: ToolOutcomes | None = None,
         estimated: Callable[[int, bool], None] | None = None,
+        budget: Callable[[], RunBudget | None] | None = None,
     ) -> None:
         self.options = options
+        self.budget = budget
         # Told each call's estimate as it is made, before the call: the step that begins
         # before the call (RunSession.BeginStep) carries it, whatever the call writes first.
         self.estimated = estimated
@@ -486,6 +530,12 @@ class RequestShaper(ChatMiddleware):
         context.messages = [self._shape(message) for message in context.messages]
         options = dict(context.options or {})
         tools = list(options.get("tools") or [])
+        live = self.budget() if self.budget else None
+        if live and live.final:
+            tools = []
+            options["tools"] = tools
+            options.pop("tool_choice", None)
+            context.options = options
         if self.lookup is not None and any(
             self.lookup.holds(getattr(t, "name", None)) for t in tools
         ):
@@ -518,6 +568,11 @@ class RequestShaper(ChatMiddleware):
         tool_size = self._tool_size(tools)
         instructions = text_tokens(len(str(options.get("instructions") or "")))
         raw = sum(estimates) + tool_size + instructions
+        # Keep changing counts off the cached prefix and out of the stored conversation.
+        notice = live.notice(math.ceil(self.calibration * raw)) if live else ""
+        if notice:
+            reminder = Message(role="system", contents=[Content.from_text(notice)])
+            raw += message_tokens(reminder)
         reserve = _int(options.get("max_tokens")) or self.options.output_tokens or _DEFAULT_RESERVE
 
         def prepare(refused: int | None) -> int:
@@ -543,9 +598,15 @@ class RequestShaper(ChatMiddleware):
                 except ContextTooLong as error:
                     raise self._too_long(str(error)) from None
             context.messages = given
+            if notice:
+                # Keep the last input last and never split parallel results from their calls.
+                at = max(0, len(given) - 1)
+                while at > 0 and given[at].role == "tool":
+                    at -= 1
+                context.messages = [*given[:at], reminder, *given[at:]]
             estimate = math.ceil(self.calibration * given_raw)
             shortened = changed or given is not messages
-            parts = self._parts(given, tool_size, instructions)
+            parts = self._parts(context.messages, tool_size, instructions)
             self.estimates.append(StepEstimate(estimate, shortened, given_raw, parts))
             if self.estimated is not None:
                 self.estimated(estimate, shortened)

@@ -103,6 +103,11 @@ export type ModelProjection = {
     reasoningEffort: ModelField<string | null> & { options: { value: string; label: string }[] }
     webSearch: ModelField<string> & { options: { value: string; label: string }[] }
     structuredOutput: ModelField<boolean>
+    imageReader: {
+        shown: boolean
+        valueKey: string
+        options: { value: string; label: string; detail?: string }[]
+    }
     screenReader: ModelField<ScreenReader | null> & {
         valueKey: string
         options: { value: string; label: string; detail?: string }[]
@@ -289,6 +294,11 @@ export function projectModel(bot: BotDefinition, context: ModelContext = {}): Mo
     const unknownModel = catalog != null && known == null
     const sees = modelSeesImages(catalog, bot.model)
     const readers = context.readers
+    const image = bot.modelSettings.imageReader
+    const imageOptions = readerOptions(
+        image ? { modelConnectionId: image.connectionId, model: image.model } : null, readers, sees,
+    )
+    imageOptions[0] = { value: '', label: 'Off' }
     const reader = bot.sandboxSettings.screenReader
     const locked = readerLocked(context.locks, context.spaceDefault)
     const shownReader =
@@ -335,6 +345,11 @@ export function projectModel(bot: BotDefinition, context: ModelContext = {}): Mo
             value: bot.modelSettings.structuredOutput,
             inherited: bot.modelSettings.structuredOutput === false,
             shown: known?.structuredOutput === true,
+        },
+        imageReader: {
+            shown: sees !== true || !!image,
+            valueKey: image ? readerValue(image.connectionId, image.model) : '',
+            options: imageOptions,
         },
         screenReader: {
             value: reader,

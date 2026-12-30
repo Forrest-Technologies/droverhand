@@ -592,6 +592,7 @@ class Runner:
                 on_rollback(claim, step.unbegin)
             return started
 
+        claim.calls.step_number = lambda: step.number
         claim.calls.begin_step = begin
 
         async def store(reply: list[dict[str, object]]) -> None:
@@ -720,6 +721,18 @@ class Runner:
             if row is None:
                 raise LeaseLost()
             selected = Selection.create(row["model_connection_id"], row["model"], {})
+        await Runner.record_model_usage(work, claim, run, selected, event, step.number)
+
+    @staticmethod
+    async def record_model_usage(
+        work: TenantWork,
+        claim: Claim,
+        run: asyncpg.Record,
+        selected: Selection,
+        event: UsageRecorded,
+        number: int,
+    ) -> None:
+        db = work.connection
         cost = selected.cost(event)
         # A connection deleted while the model answered leaves its usage without one, as deleting
         # it does to the usage recorded before.
@@ -764,7 +777,7 @@ class Runner:
             claim,
             "usage.recorded",
             {
-                "step": step.number,
+                "step": number,
                 "input": event.input_tokens,
                 "output": event.output_tokens,
                 "cached": event.cached_input_tokens,
