@@ -13,7 +13,7 @@ Each package can go to one person. To take one, assign yourself on its issue. Wh
 | [Sandbox page](#sandbox) | Nothing | 4 | 2 of 4 |
 | [Computers and takeover](#computers-page) | Nothing | 2 | 2 of 2 |
 | [Conversation cards](#chat-cards) | Nothing | 5 | 5 of 5 |
-| [Space rules, routines, defaults and initiative](#space-automation) | Nothing | 6 | 6 of 6 |
+| [Space rules, routines, defaults and initiative](#space-automation) | Nothing | 7 | 7 of 7 |
 | [Remaining bot editor jobs](#bot-extras) | Nothing | 6 | 2 of 6 |
 | [File previews, saving and project cleanup](#files-projects) | Nothing | 2 | 2 of 2 |
 | [Paste, drop and share](#sharing) | Nothing | 3 | 3 of 3 |
@@ -202,6 +202,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): implemented. Verify paging and member turn-off with multiple live accounts and on native devices.
 - [Defaults for new and existing bots](capabilities.md#spacebot-defaults): implemented. Bot defaults and impact previews are in Settings. Verify live changes and conflict recovery.
 - [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): implemented. Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
+- [Choose and test a destination for new space files](capabilities.md#spacefile-storage): missing. The server supports local, S3, Azure Blob and WebDAV storage. DROVER-107 tracks the space settings screen and connection test.
 
 Check before closing:
 
