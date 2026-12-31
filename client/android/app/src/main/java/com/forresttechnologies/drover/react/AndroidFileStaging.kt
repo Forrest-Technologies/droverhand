@@ -111,10 +111,7 @@ object AndroidFileStaging {
                     val read = stream.read(chunk)
                     if (read <= 0) break
                     totalBytes += read
-                    if (totalBytes > effectiveLimit) {
-                        targetFile.delete()
-                        return problemResult("This file is larger than the ${effectiveLimit / (1024 * 1024)} MB limit.")
-                    }
+                    if (totalBytes > effectiveLimit) break
                     out.write(chunk, 0, read)
                     if (purpose == "share") continue
                     if (kind == "image" && totalBytes <= MAX_IMAGE_PREVIEW_BYTES) {
@@ -127,6 +124,11 @@ object AndroidFileStaging {
         } catch (_: Exception) {
             targetFile.delete()
             return problemResult("Couldn’t read the selected file.")
+        }
+
+        if (totalBytes > effectiveLimit) {
+            targetFile.delete()
+            return problemResult("This file is larger than the ${effectiveLimit / (1024 * 1024)} MB limit.")
         }
 
         var previewDataUri: String? = null
