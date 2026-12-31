@@ -7,6 +7,7 @@ import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -1362,7 +1363,7 @@ async def test_navigation_repeat_and_queue_behavior() -> None:
     assert no_steps.result["ran"] == 0 and no_steps.result["stop"] == "refused"
 
 
-async def test_queue_wait_touch_picture_and_time_budget() -> None:
+async def test_queue_wait_touch_picture_and_time_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     screen = FakeScreen()
     jobs = _jobs(screen)
     await _listed(jobs)
@@ -1443,6 +1444,18 @@ async def test_queue_wait_touch_picture_and_time_budget() -> None:
 
     # Queue steps together taking too long time out and keep the executed prefix.
     budget = _jobs(screen, max_queue_time=0.001, watch_every=0.01)
+    # Charge only the wait to the queue budget, keeping asyncio's own clock real.
+    elapsed = 0.0
+    sleep = budget._sleep
+
+    async def measured_sleep(seconds: float) -> None:
+        nonlocal elapsed
+        await sleep(seconds)
+        elapsed += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: elapsed)
+    monkeypatch.setattr("drover.desktop_screen.jobs.time", clock)
+    monkeypatch.setattr(budget, "_sleep", measured_sleep)
     await _listed(budget)
     timed = await budget.do(
         "screen_queue",
@@ -1457,6 +1470,7 @@ async def test_queue_wait_touch_picture_and_time_budget() -> None:
     )
     assert timed.result["stop"] == "timeout"
     assert timed.result["ran"] == 1
+    assert elapsed == 0.001
     assert timed.result["note"] == "The steps took too long together, so the rest were not done."
 
 
