@@ -151,7 +151,7 @@ export function createProjectRemovalHandlers(
         const input = removeProjectInputOf(args)
         if (input.signal?.aborted) throw cancelled(input.signal, 'removeProject')
         return runScoped('removeProject', scope, input.signal, async (signal) => {
-            const path = projectPath(scope.spaceId, input.projectId, '')
+            const path = projectPath(scope.spaceId, input.projectId, '') + (args.includeBoard === true ? '?includeBoard=true' : '')
             const response = await send(gateway, scope, 'DELETE', path, 'application/json', signal)
             ensureScope(gateway, scope)
             if (!response.ok) throw await refused(response, 'removeProject', 'project', signal)

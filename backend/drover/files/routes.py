@@ -128,7 +128,7 @@ def file_routes(
         return {
             "maxFileBytes": settings.max_file_bytes,
             "maxFilesPerMessage": settings.max_files_per_message,
-            "modelReadsImages": abilities.model_reads_images,
+            "modelReadsImages": abilities.accepts_images,
             "hasSandbox": abilities.accepts_sandbox_files,
         }
 
@@ -351,7 +351,7 @@ def _upload_problem(problem: str | None, settings: FileSettings) -> Response:
             "This upload took longer than 15 minutes and expired before it finished."
         ),
         "private_conversation": "This private conversation cannot share files with the sandbox.",
-        "model_cannot_read_images": "This bot cannot read images.",
+        "model_cannot_read_images": "To read pictures, choose a Chat image reader in Edit bot → Model or use a model that can see images.",
         "nothing_can_open_it": "This bot has no way to open this file.",
     }
     return JSONResponse(

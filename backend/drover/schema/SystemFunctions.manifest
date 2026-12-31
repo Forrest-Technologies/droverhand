@@ -38,3 +38,4 @@ sys.memory_model_spaces()            # The memory service calls with one secret 
 sys.purge_expired(integer)           # Deletes expired OAuth flows and destroyed, unreferenced sandboxes across spaces
 sys.health()                         # Counts for the status page and the first-run check; no tenant data
 sys.applied_migration()              # The status page compares the newest applied migration with the build's own; returns one migration id, no tenant data
+sys.board_sources_due(text, text, text) # Return only space and binding ids for due repository polls or verified deliveries before a tenant is known

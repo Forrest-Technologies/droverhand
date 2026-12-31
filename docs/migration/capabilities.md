@@ -460,11 +460,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Projects: create, edit, choose bots and open a conversation.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/projects.test.mjs](../../client/tests/projects.test.mjs)
-- Current source: [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx)
+- Current source: [client/src/ProjectBoard.tsx](../../client/src/ProjectBoard.tsx), [client/src/BoardRepositories.tsx](../../client/src/BoardRepositories.tsx), [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx)
 - Old source: [src/Drover.Native/Pages/Projects/ProjectListPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectListPage.cs), [src/Drover.Native/Pages/Projects/ProjectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectPage.cs)
 - Old routes: `/projects`, `/projects/{ProjectId}`, `/projects/{ProjectId}/chat/{BotId}/{SideChat}`
-- Server operations: `ListProjects`, `CreateProject`, `GetProject`, `UpdateProject`, `ListProjectThreads`, `SetThreadProject`
-- Client actions: `projects`, `project`, `getProject`, `createProject`, `editProject`
+- Server operations: `ListProjects`, `CommentOnBoardCard`, `ConfigureProjectBoard`, `SetBoardPreference`, `CreateBoardCard`, `EditBoardCard`, `ReadBoardCard`, `ReadProjectBoard`, `ConfirmBoardPull`, `ConnectBoardRepository`, `DeliverRepositoryEvents`, `ReadBoardRepositories`, `RemoveBoardRepository`, `CreateProject`, `GetProject`, `UpdateProject`, `ListProjectThreads`, `SetThreadProject`
+- Client actions: `projects`, `project`, `getProject`, `commentOnBoardCard`, `configureBoard`, `setBoardPreference`, `createBoardCard`, `editBoardCard`, `projectBoard`, `readBoardCard`, `boardRepositories`, `confirmBoardPull`, `connectBoardRepository`, `removeBoardRepository`, `createProject`, `editProject`
 - Bot settings: `secondary.project_bot_scope`
 
 ### projects.files

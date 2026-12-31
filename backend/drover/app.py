@@ -20,6 +20,7 @@ from drover.accounts.preferences import preference_routes
 from drover.accounts.routes import Authentication, account_routes
 from drover.accounts.service import Accounts
 from drover.approvals import approval_routes
+from drover.boards import board_routes
 from drover.bots import bot_routes
 from drover.bots.defaults import default_routes
 from drover.bots.looks import look_routes
@@ -38,6 +39,7 @@ from drover.decisions.routes import decision_routes
 from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
 from drover.git import git_routes
+from drover.git.board import routes as repository_routes
 from drover.git.command import GitCommands
 from drover.http import Boundary, Problem, Stopping, problem_reply
 from drover.knowledge.routes import knowledge_routes
@@ -183,11 +185,17 @@ def create_app(
             await asyncio.wait([listening])
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, redirect_slashes=False)
-    files = (file_settings or FileSettings.from_environment()).constrained(policy)
+    files = (
+        file_settings
+        or FileSettings.from_environment(
+            sandbox_available=sandbox_provider is not None and vault is not None
+        )
+    ).constrained(policy)
     grants = PreviewGrants()
     app.add_middleware(
         Boundary,
         rate_limit_pool=pool,
+        forge_events=policy.enabled("AllowProjectBoards") and policy.enabled("AllowGitHostEvents"),
         max_native_refreshes=policy.limit("MaxNativeRefreshesPerMinute"),
         max_voice_bytes=policy.limit("MaxVoiceRecordingBytes"),
         max_file_bytes=files.max_file_bytes,
@@ -338,7 +346,9 @@ def create_app(
     app.include_router(default_routes(auth, pool, policy))
     app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider, memory))
     app.include_router(look_routes(auth, pool, files, policy, vault))
-    app.include_router(project_routes(auth, pool, files))
+    app.include_router(project_routes(auth, pool, files, policy))
+    app.include_router(board_routes(auth, pool, policy))
+    app.include_router(repository_routes(auth, pool, policy))
     app.include_router(skill_routes(auth, pool, policy, files))
     app.include_router(skill_decision_routes(auth, pool, policy))
     app.include_router(skill_import_routes(auth, pool, policy, files))

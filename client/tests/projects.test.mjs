@@ -573,3 +573,33 @@ test('a project file upload stays bound to the space that picked it', async () =
     release()
     await assert.rejects(pending, /server changed|session changed|no longer available/)
 })
+
+test('board operations stay in the selected project and never take another route from a card number', async () => {
+    const calls = []
+    const http = {
+        spaceId: ids.space,
+        async request(method, path, body) {
+            calls.push({ method, path, body })
+            return { status: 200, value: { cards: [], members: [] } }
+        },
+    }
+    const args = { project: ids.project, number: 8, body: { title: 'Sample release' } }
+    for (const action of ['projectBoard', 'configureBoard', 'createBoardCard', 'readBoardCard', 'editBoardCard', 'commentOnBoardCard'])
+        await handleProjects(http, action, { ...args, enabled: true })
+    const base = '/api/spaces/' + ids.space + '/projects/' + ids.project + '/board'
+    assert.deepEqual(calls.map(row => row.method + ' ' + row.path.slice(base.length)),
+        ['GET ', 'PUT ', 'POST /cards', 'GET /cards/8', 'PUT /cards/8', 'POST /cards/8/comments'])
+    assert.ok(calls.every(row => row.path.startsWith(base)))
+    assert.deepEqual(calls[1].body, { enabled: true })
+    assert.deepEqual(calls[4].body, args.body)
+    await assert.rejects(handleProjects(http, 'readBoardCard', { ...args, number: '../other' }), /Choose a card/)
+    assert.equal(calls.length, 6)
+    assert.equal(readProject(project({ boardEnabled: false })).boardEnabled, false)
+    assert.equal(readProject(project({})).showProjectBoards, undefined)
+    assert.equal(readProject(project({ showProjectBoards: 'true' })).showProjectBoards, undefined)
+    assert.equal(readProject(project({ showProjectBoards: true })).showProjectBoards, true)
+    await handleProjects(http, 'setBoardPreference', { enabled: false, project: ids.project })
+    assert.deepEqual(calls.at(-1), {
+        method: 'PUT', path: '/api/spaces/' + ids.space + '/projects/board-preference', body: { enabled: false },
+    })
+})

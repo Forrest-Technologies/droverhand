@@ -147,8 +147,8 @@ A file someone uploads and never attaches to a message is kept for seven days an
 Bots can clone, push and open pull requests from their sandboxes once you register a GitHub App for this server and a space admin connects an account on the Git screen. The app is yours: it decides what any bot on this server could ever reach, and each bot gets a token narrowed below that, per command, valid at most an hour ([git hosts](architecture/20-git-hosts.md)).
 
 1. On GitHub, open Settings, Developer settings, GitHub Apps, New GitHub App. Give it a name and any homepage address.
-2. Tick **Enable Device Flow**. No callback address is needed. Untick **Active** under Webhook.
-3. Under Repository permissions, set **Contents** to Read and write and **Pull requests** to Read and write. Metadata stays Read-only. Give it nothing else.
+2. Tick **Enable Device Flow**. No callback address is needed. Leave **Active** under Webhook off unless you want prompt [board updates](architecture/26-project-boards.md#repository-setup).
+3. Under Repository permissions, set **Contents** to Read and write and **Pull requests** to Read and write. Metadata stays Read-only. For optional project boards, also enable read access to **Checks**.
 4. Choose who can install it: only your account, or any account if people outside it will connect theirs.
 5. Create it. On its page, note the **Client ID** and the app's name in its public address (`github.com/apps/<name>`), and generate a **private key** (a `.pem` file).
 6. Optional: generate a **client secret**. With it, a person's sign-in token is revoked the moment it has listed their accounts instead of expiring on its own.
@@ -164,6 +164,8 @@ Then set these on the `drover` service, in `.env` beside `compose.yaml` (`compos
 | `Drover__Git__GitHub__PrivateKeyFile` | A file holding the key instead. Never set both; the server stops at start if you do |
 | `Drover__Git__GitHub__ClientSecret` | The optional client secret |
 | `Drover__Git__GitHub__WebAddress`, `ApiAddress`, `GitHost` | For GitHub Enterprise Server: its web and API addresses (https) and git host name |
+
+For optional [project boards](architecture/26-project-boards.md#repository-setup), set `DROVER_GITHUB_WEBHOOK_SECRET` in the Compose environment if you enable app callbacks. The same guide describes a [public project installation](architecture/26-project-boards.md#public-project-installation) that needs no bot credentials.
 
 The key is held in memory only, never in the database or a log. Without these settings the Git screen says what is missing, and a person can still connect with a personal access token pasted on that screen, which needs no app and no settings here. A token cannot be narrowed per bot: a bot given its account gets everything the token allows, so give people a fine-grained token limited to what bots need. The token is kept encrypted in the database like a model key. A bot also needs a network setting that reaches `github.com`.
 

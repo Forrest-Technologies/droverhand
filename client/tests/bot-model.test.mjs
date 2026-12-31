@@ -539,3 +539,24 @@ test('combined Crew draft preserves fallbacks, clears unsupported options and gu
     })
     assert.deepEqual(callEdits(after, after.voice).edits, {})
 })
+
+test('a text-only bot can save and clear its chat image reader independently of the desktop', () => {
+    const bot = saved()
+    const imageReader = { connectionId: ids.eyes, model: 'sample/eyes' }
+    const context = {
+        catalog: readCatalogModels([catalogEntry(bot.model, { capabilities: { vision: false } })]),
+        readers: readerChoices([connection(ids.eyes, 'Eyes')], {
+            [ids.eyes]: readCatalogModels([catalogEntry(imageReader.model, { capabilities: { vision: true } })]),
+        }),
+    }
+    const tune = (initial, reader) => tuneModel(initial, ids.connection, bot.model, { imageReader: reader }, context, false)
+    const draft = tune(bot, imageReader)
+    assert.equal(draft.projection.imageReader.shown, true)
+    assert.equal(draft.projection.imageReader.valueKey, ids.eyes + '/sample/eyes')
+    const body = updateRequest(bot, editsFromAction(draft.edits))
+    assert.deepEqual(body.modelSettings.imageReader, imageReader)
+    assert.equal(body.sandboxSettings, null)
+    const loaded = saved({ modelSettings: body.modelSettings })
+    assert.deepEqual(updateRequest(loaded, { modelSettings: { temperature: 0.5 } }).modelSettings.imageReader, imageReader)
+    assert.equal(updateRequest(loaded, editsFromAction(tune(loaded, null).edits)).modelSettings.imageReader, null)
+})

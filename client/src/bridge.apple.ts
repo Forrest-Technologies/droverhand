@@ -17,9 +17,22 @@ type NativeDroverApple = {
 const native = (NativeModules.Drover ?? undefined) as NativeDroverApple | undefined
 const events = native ? new NativeEventEmitter(native as never) : undefined
 
-// Native pickers belong to a later host slice. Browser drops stay on the field.
-export function composerTransfers(_receive: (ticket?: number, problem?: string) => void) {
-    return () => {}
+const files = NativeModules.DroverFiles
+const transfers = files?.setPasteSession ? new NativeEventEmitter(files) : undefined
+let pasteSession = 0
+
+export function composerTransfers(receive: (ticket?: number, problem?: string) => void) {
+    if (!transfers) return () => {}
+    const session = ++pasteSession
+    const sub = transfers.addListener('composerPaste', value => {
+        const event = value as { session: number; ticket?: number; problem?: string }
+        if (event.session === session) receive(event.ticket, event.problem)
+    })
+    files.setPasteSession(session)
+    return () => {
+        sub.remove()
+        if (session === pasteSession) files.setPasteSession(0)
+    }
 }
 
 export async function copyText(text: string): Promise<void> {

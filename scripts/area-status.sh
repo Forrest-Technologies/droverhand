@@ -11,7 +11,7 @@
 set -euo pipefail
 
 REPO="${DROVER_REPO:-Forrest-Technologies/droverhand}"
-AREAS=(computers routines voice "group chats" pages tools memory apps install settings models security)
+AREAS=(boards computers routines voice "group chats" pages tools memory apps install settings models security)
 
 fail() {
   echo "area-status: $1" >&2

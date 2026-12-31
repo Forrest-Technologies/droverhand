@@ -17,6 +17,7 @@ body:
       label: Area
       description: The one capability this task belongs to. A maintainer applies the matching `area:` label.
       options:
+        - boards
         - computers
         - routines
         - voice
