@@ -31,6 +31,8 @@ For platform builds, see the [browser](../../client/browser/README.md), [Android
 
 ## Explore a subsystem
 
+The [project board design](26-project-boards.md) covers shared work, bot runs and repository events.
+
 Some design chapters include earlier implementation examples or proposals. Use the source links below for current package names and the [decision records](../adr/README.md) for changes in direction.
 
 | Subject | Design notes | Implementation |

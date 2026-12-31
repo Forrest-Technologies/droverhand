@@ -5,6 +5,7 @@ Find the area that matches what you want to do. Each link opens the tracker filt
 | Area | What you can do | Open work |
 | --- | --- | --- |
 | apps | Use Chats, Projects and Crew in the browser or a native app. The shared React and React Native client has hosts for Android, iOS, macOS, Windows and Linux. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+apps%22) |
+| boards | Plan shared project work with people and bots. See the [board design](architecture/26-project-boards.md). | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+boards%22) |
 | install | Build the Python server and browser app from source with Compose. Use the setup code from the server log to create the first account. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+install%22) |
 | settings | Change appearance and chat preferences, switch spaces, review space usage and check the server policy in Settings. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+settings%22) |
 | models | Connect a model with a key or supported sign-in. Pick a model for a bot, set fallback models and review usage. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+models%22) |

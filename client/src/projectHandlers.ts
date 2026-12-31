@@ -39,6 +39,14 @@ export const projectActions = [
     'projects',
     'project',
     'getProject',
+    'boardRepositories', 'connectBoardRepository', 'removeBoardRepository', 'confirmBoardPull',
+    'projectBoard',
+    'setBoardPreference',
+    'configureBoard',
+    'createBoardCard',
+    'readBoardCard',
+    'editBoardCard',
+    'commentOnBoardCard',
     'createProject',
     'editProject',
     'projectFiles',
@@ -49,6 +57,14 @@ export const projectJsonActions = [
     'projects',
     'project',
     'getProject',
+    'boardRepositories', 'connectBoardRepository', 'removeBoardRepository', 'confirmBoardPull',
+    'projectBoard',
+    'setBoardPreference',
+    'configureBoard',
+    'createBoardCard',
+    'readBoardCard',
+    'editBoardCard',
+    'commentOnBoardCard',
     'createProject',
     'editProject',
     'projectFiles',
@@ -61,6 +77,29 @@ export async function handleProjects(http: ScopedHttp, action: string, args: Rec
     if (action === 'getProject') {
         const projectId = projectIdOf(args)
         return readProject(await call(http, 'GET', projectsPath(http, `/${encodeURIComponent(projectId)}`)))
+    }
+    if (action === 'setBoardPreference')
+        return call(http, 'PUT', projectsPath(http, '/board-preference'), { enabled: args.enabled })
+    if (action === 'boardRepositories' || action.endsWith('BoardRepository') || action === 'confirmBoardPull') {
+        const path = projectsPath(http, '/' + projectIdOf(args) + '/board/repositories')
+        if (action === 'boardRepositories') return call(http, 'GET', path)
+        if (action === 'connectBoardRepository') return call(http, 'POST', path, args.body)
+        const source = path + '/' + encodeURIComponent(String(args.source))
+        if (action === 'removeBoardRepository') return call(http, 'DELETE', source)
+        return call(http, 'POST', source + '/confirm/' + encodeURIComponent(String(args.event)))
+    }
+    if (action === 'projectBoard' || action === 'configureBoard' || action.endsWith('BoardCard')) {
+        const path = projectsPath(http, '/' + projectIdOf(args) + '/board')
+        if (action === 'projectBoard') return call(http, 'GET', path)
+        if (action === 'configureBoard') return call(http, 'PUT', path, { enabled: args.enabled })
+        if (action === 'createBoardCard') return call(http, 'POST', path + '/cards', args.body)
+        if (typeof args.number !== 'number' || !Number.isSafeInteger(args.number) || args.number < 1)
+            throw new ProjectProblem('Choose a card in this project.')
+        const card = path + '/cards/' + args.number
+        if (action === 'readBoardCard') return call(http, 'GET', card +
+            (args.before ? '?before=' + encodeURIComponent(String(args.before)) : ''))
+        if (action === 'editBoardCard') return call(http, 'PUT', card, args.body)
+        if (action === 'commentOnBoardCard') return call(http, 'POST', card + '/comments', args.body)
     }
     if (action === 'project') {
         const projectId = projectIdOf(args)
@@ -148,6 +187,9 @@ async function call(http: ScopedHttp, method: string, path: string, body?: unkno
     try {
         const result = await http.request(method, path, body)
         if (result.status === 0 || result.status >= 400) {
+            if (path.includes('/board') && result.value && typeof result.value === 'object' &&
+                'title' in result.value && typeof result.value.title === 'string')
+                throw new ProjectProblem(result.value.title)
             throw new ApiError(result.status, `The server refused the request (${result.status}).`)
         }
         return result.value

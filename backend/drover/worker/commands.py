@@ -86,6 +86,8 @@ def command_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
             source = await db.fetchval("SELECT source_kind FROM tools WHERE id=$1", call["tool_id"])
             # Either name a row may hold for a built-in (.NET writes the model's).
             name = catalog_name(call["tool_name"])
+            if run["board_number"] is not None and run["principal_user_id"] != user:
+                raise Problem(403)
             if body.always and (source != "builtin" or name not in WRITES):
                 raise Problem(409, "Only you can allow notes in your own chats.")
             secret = name in SECRET_REQUESTS

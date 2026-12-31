@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from drover.accounts.preferences import digest, units
 from drover.accounts.routes import Authentication
@@ -13,6 +13,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files import FileSettings, cleanup_pending_project_files
 from drover.http import Problem
 from drover.ids import uuid7
+from drover.policy import Policy
 from drover.threads.service import Threads
 from drover.timestamps import format_offset
 
@@ -26,14 +27,29 @@ class ProjectChange(BaseModel):
     knowledgeBaseId: UUID | None = None
 
 
+class BoardSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+
+
 class Membership(BaseModel):
     projectId: UUID | None = None
 
 
-def view(row: asyncpg.Record) -> dict[str, object]:
+def boards_allowed(policy: Policy, settings: str) -> bool:
+    return (
+        policy.enabled("AllowProjectBoards")
+        and json.loads(settings).get("allow_project_boards", True) is True
+    )
+
+
+def view(row: asyncpg.Record, policy: Policy) -> dict[str, object]:
     return {
         "id": row["id"],
         "name": row["name"],
+        "showProjectBoards": row.get("show_boards") is True,
+        "boardEnabled": row["board_enabled"],
+        "boardsAllowed": boards_allowed(policy, row.get("space_settings", "{}")),
         "description": row["description"],
         "instructions": row["instructions"],
         "botIds": row["bot_ids"] or None,
@@ -90,14 +106,25 @@ async def require_admin(work: TenantWork, space: UUID, user: UUID) -> None:
         raise Problem(403)
 
 
-async def remove_project(pool: DatabasePool, space: UUID, user: UUID, project: UUID) -> bool:
+async def remove_project(
+    pool: DatabasePool, space: UUID, user: UUID, project: UUID, *, include_board: bool = False
+) -> bool:
     """Whether the space had the project. Its stored bytes are left staged for deletion."""
     async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
         await require_admin(work, space, user)
         db = work.connection
-        old = await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project)
+        old = await db.fetchrow(
+            "SELECT * FROM projects WHERE id=$1 FOR UPDATE",
+            project,
+        )
         if not old:
             return False
+        if old["board_enabled"] is not None and not include_board:
+            raise Problem(409, "Confirm removal of the project board and its history.")
+        if old["board_enabled"]:
+            from drover.board_runs import revoke
+
+            await revoke(work, project)
         # PostgreSQL stages storage cleanup via trg_files_project_delete in this transaction.
         await db.execute("DELETE FROM files WHERE project_id=$1", project)
         await db.execute("SELECT sys.clear_project_threads($1)", project)
@@ -124,21 +151,50 @@ async def remove_project(pool: DatabasePool, space: UUID, user: UUID, project: U
     return True
 
 
-def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSettings) -> APIRouter:
+def project_routes(
+    auth: Authentication, pool: DatabasePool, settings: FileSettings, policy: Policy
+) -> APIRouter:
+    offered = policy.enabled("AllowProjectBoards")
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID) -> UUID:
         identity, _ = await auth.require_member(request, space)
         return identity.user_id
 
+    @router.put("/projects/board-preference")
+    async def preference(request: Request, space_id: UUID, body: BoardSetting) -> BoardSetting:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            if body.enabled and not boards_allowed(
+                policy,
+                await work.connection.fetchval(
+                    "SELECT settings FROM spaces WHERE id=sys.current_space()"
+                ),
+            ):
+                raise Problem(403)
+            updated = await work.connection.fetchval(
+                """UPDATE memberships SET show_project_boards=$1
+                   WHERE space_id=sys.current_space() AND user_id=sys.current_user_id()
+                   RETURNING show_project_boards""",
+                body.enabled,
+            )
+            if updated is None:
+                raise Problem(404)
+            await work.commit()
+            return BoardSetting(enabled=updated)
+
     @router.get("/projects")
     async def projects(request: Request, space_id: UUID) -> list[dict[str, object]]:
         user = await access(request, space_id)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             return [
-                view(r)
+                view(r, policy)
                 for r in await work.connection.fetch(
-                    "SELECT * FROM projects ORDER BY updated_at DESC,id DESC"
+                    """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects ORDER BY updated_at DESC,id DESC"""
+                    if offered
+                    else "SELECT * FROM projects ORDER BY updated_at DESC,id DESC"
                 )
             ]
 
@@ -146,10 +202,17 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
     async def project(request: Request, space_id: UUID, project_id: UUID) -> dict[str, object]:
         user = await access(request, space_id)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
-            row = await work.connection.fetchrow("SELECT * FROM projects WHERE id=$1", project_id)
+            row = await work.connection.fetchrow(
+                """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects WHERE id=$1"""
+                if offered
+                else "SELECT * FROM projects WHERE id=$1",
+                project_id,
+            )
             if not row:
                 raise Problem(404)
-            return view(row)
+            return view(row, policy)
 
     @router.get("/projects/{project_id:uuid}/threads")
     async def conversations(
@@ -166,7 +229,14 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
             await require_admin(work, space, user)
             db = work.connection
             old = (
-                await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project)
+                await db.fetchrow(
+                    """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects WHERE id=$1 FOR UPDATE"""
+                    if offered
+                    else "SELECT * FROM projects WHERE id=$1 FOR UPDATE",
+                    project,
+                )
                 if project
                 else None
             )
@@ -223,12 +293,14 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
                 old["bot_ids"],
                 old["knowledge_base_id"],
             ):
-                return view(old)
+                return view(old, policy)
             if project is None:
                 project = uuid7()
                 new = await db.fetchrow(
                     """INSERT INTO projects(id,space_id,name,description,instructions,bot_ids,
-                  knowledge_base_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *""",
+                  knowledge_base_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *, CASE WHEN $8 THEN (SELECT settings FROM spaces WHERE id=sys.current_space()) END AS space_settings, CASE WHEN $8 THEN
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) END AS show_boards""",
                     project,
                     space,
                     name,
@@ -236,23 +308,31 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
                     instructions,
                     bots,
                     base,
+                    offered,
                 )
             else:
                 new = await db.fetchrow(
                     """UPDATE projects SET name=$2,description=$3,instructions=$4,bot_ids=$5,
-                    knowledge_base_id=$6,updated_at=now() WHERE id=$1 RETURNING *""",
+                    knowledge_base_id=$6,updated_at=now() WHERE id=$1 RETURNING *, CASE WHEN $7 THEN (SELECT settings FROM spaces WHERE id=sys.current_space()) END AS space_settings, CASE WHEN $7 THEN
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) END AS show_boards""",
                     project,
                     name,
                     description,
                     instructions,
                     bots,
                     base,
+                    offered,
                 )
             if not new:
                 raise Problem(409)
+            if old and old["board_enabled"]:
+                from drover.board_runs import revoke
+
+                await revoke(work, project)
             await audit(work, space, user, project, old, new)
             await work.commit()
-            return view(new)
+            return view(new, policy)
 
     @router.post("/projects", status_code=201)
     async def create(
@@ -276,9 +356,11 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
         return await Threads(pool, space_id, user).assign(thread_id, body.projectId)
 
     @router.delete("/projects/{project_id:uuid}", status_code=204)
-    async def remove(request: Request, space_id: UUID, project_id: UUID) -> None:
+    async def remove(
+        request: Request, space_id: UUID, project_id: UUID, includeBoard: bool = False
+    ) -> None:
         user = await access(request, space_id)
-        removed = await remove_project(pool, space_id, user, project_id)
+        removed = await remove_project(pool, space_id, user, project_id, include_board=includeBoard)
         # Also for a project already gone: a repeated request deletes the bytes the first left.
         await cleanup_pending_project_files(pool, settings, space_id, user, project_id)
         if not removed:

@@ -869,6 +869,29 @@ class Bots:
                 else _json(row["model_settings"])
             )
             if request.modelSettings is not None:
+                if "imageReader" not in request.modelSettings.model_fields_set:
+                    previous_reader = _api_json(row["model_settings"], {}).get("imageReader")
+                    if previous_reader is not None:
+                        model_settings["imageReader"] = previous_reader
+                elif reader := request.modelSettings.imageReader:
+                    reader_model = reader.model.strip()
+                    kind = await work.connection.fetchval(
+                        """SELECT c.kind FROM model_connections c
+                           JOIN model_catalog m ON m.model_connection_id=c.id
+                           WHERE c.id=$1 AND m.model=$2 AND c.status='ready' AND m.state='available'
+                             AND coalesce((m.operator_capabilities->>'vision')::boolean,
+                                          (m.capabilities->>'vision')::boolean,false)""",
+                        reader.connectionId,
+                        reader_model,
+                    )
+                    if not kind or not self.policy.offers(kind):
+                        raise BotProblem(
+                            "Choose an available image reader with vision in this space."
+                        )
+                    model_settings["imageReader"] = {
+                        "connectionId": str(reader.connectionId),
+                        "model": reader_model,
+                    }
                 validated = await validate_fallbacks(
                     work, request.modelSettings.fallbacks or [], (connection_id, model)
                 )
@@ -1143,6 +1166,8 @@ class Bots:
             views = await self._tool_rows(
                 work.connection, bot_id, bot["parent_bot_id"], only=identifiers
             )
+            if len(views) != len(set(identifiers)):
+                return None
             await work.commit()
         indexed = {row["id"]: self._tool(row) for row in views}
         return [indexed[identifier] for identifier in identifiers]
@@ -1381,10 +1406,16 @@ class Bots:
              WHERE ($2::uuid[] IS NULL OR t.id=ANY($2::uuid[]))
                AND c.status IS DISTINCT FROM 'disabled'
                AND NOT (t.source_kind='builtin' AND t.name='local.pilot')
+               AND (t.source_kind<>'builtin' OR t.name NOT LIKE 'board.%' OR
+                    ($3 AND EXISTS (SELECT FROM memberships m JOIN spaces s ON s.id=m.space_id
+                        WHERE m.user_id=sys.current_user_id() AND m.space_id=sys.current_space()
+                        AND m.show_project_boards
+                        AND coalesce(s.settings->'allow_project_boards','true'::jsonb)='true'::jsonb)))
              ORDER BY t.source_kind, t.name, t.id
             """,
             bot_id,
             only,
+            self.policy.enabled("AllowProjectBoards"),
         )
         result: list[_ViewRecord] = []
         for row in rows:
@@ -1397,7 +1428,7 @@ class Bots:
         return result
 
     def _tool(self, row: _ViewRecord) -> BotToolEntry:
-        metadata = {item.name: item for item in builtins()}
+        metadata = {item.name: item for item in builtins(boards=True)}
         metadata.update({t.name: t for t in sandbox_tools(self.sandbox, self.policy)})
         metadata.update({t.name: t for t in search_tools(web_search_configured())})
         reviewed = accepted_definition(row["reviewed_text"])

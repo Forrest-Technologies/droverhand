@@ -68,6 +68,9 @@ class ModelSettingsBody(WireModel):
     reasoningEffort: str | None = None
     webSearch: Literal["off", "automatic", "on"] = "off"
     structuredOutput: bool = False
+    imageReader: ModelFallbackBody | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     fallbacks: list[ModelFallbackBody] | None = None
     useSpaceFallbacks: bool = True
 

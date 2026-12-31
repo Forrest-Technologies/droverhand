@@ -25,10 +25,11 @@ class Builtin(BaseModel):
     topAsk: bool
 
 
-@lru_cache(maxsize=1)
-def builtins() -> tuple[Builtin, ...]:
+@lru_cache(maxsize=2)
+def builtins(*, boards: bool = False) -> tuple[Builtin, ...]:
     payload = Path(__file__).with_name("tools.json").read_bytes()
-    return tuple(TypeAdapter(list[Builtin]).validate_json(payload))
+    tools = TypeAdapter(list[Builtin]).validate_json(payload)
+    return tuple(t for t in tools if boards or not t.name.startswith("board."))
 
 
 def model_name(name: str) -> str:
@@ -42,7 +43,7 @@ def _catalog_names() -> dict[str, str]:
     # that module reads this one.
     from drover.sandboxes.tools import ALL_SANDBOX_NAMES
 
-    known = [t.name for t in builtins()] + list(ALL_SANDBOX_NAMES)
+    known = [t.name for t in builtins(boards=True)] + list(ALL_SANDBOX_NAMES)
     names = {name: name for name in known}
     names.update({model_name(name): name for name in known})
     return names
@@ -134,13 +135,15 @@ SELECT count(*) FROM saved
 """
 
 
-@lru_cache(maxsize=1)
-def _builtin_columns() -> tuple[
+@lru_cache(maxsize=2)
+def _builtin_columns(
+    boards: bool,
+) -> tuple[
     list[str], list[str], list[str], list[str], list[str], list[str], list[bool], list[bool]
 ]:
     import json
 
-    rows = builtins()
+    rows = builtins(boards=boards)
     return (
         [t.name for t in rows],
         [t.title for t in rows],
@@ -154,13 +157,13 @@ def _builtin_columns() -> tuple[
     )
 
 
-async def sync_builtins_if_changed(work: TenantWork, space: UUID) -> bool:
+async def sync_builtins_if_changed(work: TenantWork, space: UUID, *, boards: bool = False) -> bool:
     """True when the space's built-in rows differed from this server's and were brought up to date.
 
     A current catalog costs one small read; the definitions themselves are sent only to change it.
     """
     names, titles, descriptions, schemas, hashes, sensitivities, backfill, backfill_ask = (
-        _builtin_columns()
+        _builtin_columns(boards)
     )
     if not await work.connection.fetchval(
         _STALE_BUILTIN, space, names, hashes, titles, sensitivities

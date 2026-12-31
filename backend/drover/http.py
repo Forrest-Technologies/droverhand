@@ -161,6 +161,7 @@ class Boundary:
         limits: RateLimits | None = None,
         rate_limit_pool: DatabasePool | None = None,
         max_native_refreshes: int = 120,
+        forge_events: bool = False,
     ) -> None:
         self._max_voice_bytes = max_voice_bytes
         self._max_file_bytes = max_file_bytes
@@ -186,6 +187,7 @@ class Boundary:
             else native_refresh.windows()
         )
         self._calls = limits.routine_call.windows()
+        self._forge = limits.routine_call.windows() if forge_events else None
 
     @staticmethod
     async def _permit(
@@ -333,6 +335,13 @@ class Boundary:
                 return chunk
 
             await self.app(scope, upload, respond)
+            return
+        if (
+            scope["method"] == "POST"
+            and scope["path"].startswith("/api/forge/")
+            and (self._forge is None or not self._forge.permit(address))
+        ):
+            await Response(status_code=404)(scope, receive, respond)
             return
         public_call = (
             scope["method"] == "POST"

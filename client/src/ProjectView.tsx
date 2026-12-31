@@ -1,3 +1,4 @@
+import ProjectBoard from './ProjectBoard'
 import SectionPane from './SectionPane'
 import { Pending } from './Feedback'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -35,7 +36,7 @@ type Props = {
     removed: (name: string) => void
     show: (thread: Thread, crew: Bot[]) => void
 }
-type Section = 'Chats' | 'Files' | 'Details'
+type Section = 'Board' | 'Chats' | 'Files' | 'Details'
 type FileEntry = { file: StoredFile; uploadedAt: string }
 
 export default function ProjectView({
@@ -67,7 +68,7 @@ export default function ProjectView({
         [error, setError] = useState(''),
         [retry, reload] = useState(0)
     const scope = { project: project.id }
-    const [loaded, setLoaded] = useState<{ id: string; request: Request }>()
+    const [loaded, setLoaded] = useState<{ id: string; request: Request; retry: number }>()
     const ready = loaded?.id === project.id && loaded.request === request
     const [removal, review] = useState<{ project: Project; file?: StoredFile }>()
     const [downloading, setDownloading] = useState<string>()
@@ -89,7 +90,9 @@ export default function ProjectView({
             .then(([current, bots, list, entries]) => {
                 if (current.id !== project.id) throw new Error('The project changed. Refresh Projects.')
                 if (mounted) {
-                    setLoaded({ id: project.id, request })
+                    setLoaded({ id: project.id, request, retry })
+                    if (!current.boardsAllowed || !current.showProjectBoards || !current.boardEnabled)
+                        select(section => section === 'Board' ? 'Details' : section)
                     set(current)
                     setCrew(bots)
                     setThreads(list)
@@ -159,7 +162,7 @@ export default function ProjectView({
         if (target && !files.some((entry) => entry.file === target)) return
         work(async (signal) => {
             try {
-                await removeConfirmed(request, project.id, target, signal)
+                await removeConfirmed(request, project.id, target, signal, item.boardEnabled != null)
                 if (signal.aborted) return
                 if (!target) return removed(item.name)
                 setFiles((rows) => rows.filter((entry) => entry.file.id !== target.id))
@@ -240,7 +243,25 @@ export default function ProjectView({
             setError('')
         } else back()
     }
+    const [options, showOptions] = useState(false)
+    const visible = ready && item.boardsAllowed && item.showProjectBoards === true
+    const boardOn = visible && item.boardEnabled
+    function changeVisibility() {
+        work(async signal => {
+            const result = await request<{ enabled: boolean }>('setBoardPreference', { enabled: !visible })
+            if (!signal.aborted) set({ ...item, showProjectBoards: result.enabled })
+        })
+    }
+    const tabs: Section[] = boardOn ? ['Chats', 'Board', 'Files', 'Details'] : ['Chats', 'Files', 'Details']
     const available = projectChatBots(item, crew)
+    function configureBoard() {
+        work(async signal => {
+            const result = await request<{ enabled: boolean }>('configureBoard', { ...scope, enabled: !boardOn })
+            if (signal.aborted) return
+            set({ ...item, boardEnabled: result.enabled })
+            if (result.enabled) select('Board')
+        })
+    }
     const [question, ask] = useState(false)
     const [resume, returning] = useState(false)
     function stay() {
@@ -307,7 +328,7 @@ export default function ProjectView({
                 {busy || loading ? (
                     <View accessibilityLabel={loading ? 'Loading project' : undefined} style={{ flexShrink: 1 }}>
                         <Pending focus={ready && loading}>{loading ? (ready ? 'Refreshing project…' : 'Loading project…') : downloading ? 'Downloading…' :
-                            draft ? 'Saving…' : adding ? 'Creating chat…' : removal ? 'Removing…' : 'Uploading…'}</Pending>
+                            draft || tab === 'Details' && !removal ? 'Saving…' : adding ? 'Creating chat…' : removal ? 'Removing…' : 'Uploading…'}</Pending>
                     </View>
                 ) : draft ? (
                     <Button
@@ -331,7 +352,8 @@ export default function ProjectView({
                             removal.file
                                 ? 'This permanently deletes the shared file (' + bytes(removal.file.size) +
                                   ') from “' + item.name + '” for everyone. Other files and conversations stay.'
-                                : 'Conversations stay in Chats without this project. This permanently deletes all project files and any sandbox secrets saved for this project.'
+                                : 'Conversations stay in Chats without this project. This permanently deletes all project files and any sandbox secrets saved for this project.' +
+                                  (item.boardEnabled != null ? ' It also deletes the board, all cards and their history.' : '')
                         }
                         action={removal.file ? 'Remove file' : 'Remove project'}
                         danger
@@ -440,9 +462,9 @@ export default function ProjectView({
                         ListEmptyComponent={<T>No active bots are available.</T>}
                     />
                 ) : (
-                    <SectionPane tabs={(['Chats', 'Files', 'Details'] as const).map((t) => (
+                    <SectionPane tabs={tabs.map((t) => (
                             <Button
-                                title={t}
+                                title={t === 'Files' ? 'Project files' : t} label={t}
                                 active={tab === t}
                                 key={t}
                                 disabled={busy}
@@ -498,6 +520,8 @@ export default function ProjectView({
                                     !error ? <T>No chats in this project.</T> : undefined
                                 }
                             />
+                        ) : tab === 'Board' && boardOn ? (
+                            <ProjectBoard manage={manage} key={loaded.retry} project={item.id} bots={available} request={request} />
                         ) : tab === 'Files' ? (
                             <FlatList
                                 {...list}
@@ -573,6 +597,24 @@ export default function ProjectView({
                                 </T>
                                 {item.knowledgeBaseId !== undefined && (
                                     <ProjectKnowledge project={item} bots={crew} request={request} open={openKnowledge} />
+                                )}
+                                {ready && item.boardsAllowed && (
+                                    <>
+                                        <Button title={options ? 'Hide optional tools' : 'Show optional tools'}
+                                            style={s.listAction} press={() => showOptions(!options)} />
+                                        {options && (
+                                            <>
+                                                <T>Show project boards and their bot tools for you in this space.
+                                                    Hiding them keeps shared boards and automation running.</T>
+                                                <Button title={visible ? 'Hide project boards' : 'Show project boards'}
+                                                    disabled={busy || loading} style={s.listAction} press={changeVisibility} />
+                                            </>
+                                        )}
+                                    </>
+                                )}
+                                {manage && visible && (
+                                    <Button title={boardOn ? 'Disable board' : 'Enable board'} disabled={busy || loading}
+                                        style={s.listAction} press={configureBoard} />
                                 )}
                                 {manage && removeButton()}
                             </ScrollView>

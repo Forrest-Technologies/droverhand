@@ -90,13 +90,14 @@ export function conversationKey(model?: string, connection = ''): string {
 export function readerRows(
     options: { value: string; label: string; detail?: string }[],
     readers: ScreenReaderChoice[] | null | undefined,
+    emptyLabel = 'Use this bot’s model',
 ): ModelChoice[] {
     return options.map(({ value, label, detail }) => {
         const reader = readers?.find(item => item.value === value)
         return {
             key: value,
             model: value ? reader?.model ?? label : '',
-            name: value ? label : 'Use this bot’s model',
+            name: value ? label : emptyLabel,
             facts: [...(detail ? [detail] : []), ...(reader?.facts ?? [])],
             unavailable: false,
         }
