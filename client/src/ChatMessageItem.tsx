@@ -11,7 +11,7 @@ import ProposeCard from './ProposeCard'
 import { outreachFor, type Decision, type PlacedSuggestion } from './conversationDecisions'
 import type { Marks } from './conversationFind'
 import Copy from './Copy'
-import { Delegation, type WorkSelection } from './Delegation'
+import { Delegation, ExchangeLine, type WorkSelection } from './Delegation'
 import DreamLine from './DreamLine'
 import type { Dream } from './dreams'
 import { focusControl } from './Feedback'
@@ -330,6 +330,18 @@ function SingleMessage({
     const contextual = quiet && !m.pending && !m.edited && !readingAloud && (m.versions?.length ?? 0) < 2
     const delegation = { request, bots, thread: thread.id, open: actions.openWork }
     const calls = toolCalls === 'Verbose' ? shownCalls(m) : undefined
+
+    const exchange = m.handoffs?.[0]
+    if (exchange?.step && m.handoffs?.length === 1 && !m.text && !m.files.length && !m.tools.length) {
+        return (
+            <FoundIn marks={marks} place={matchPlace}>
+                <View style={{ maxWidth: measure }}>
+                    <ExchangeLine item={exchange} index={0} at={m.createdAt} timeFormat={timeFormat}
+                        bots={bots} open={actions.openWork} />
+                </View>
+            </FoundIn>
+        )
+    }
 
     const buttons = (
         <MessageActions

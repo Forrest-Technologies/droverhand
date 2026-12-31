@@ -11,12 +11,63 @@ import { FoundWords, useCurrentMatch } from './findMarks'
 import { inWork, workPart } from './findText'
 import { isRetryable } from './http'
 import { isNearEnd } from './reading'
-import { cardLayout, useTheme } from './theme'
+import { exchangeTitle } from './botExchanges'
+import type { ChatPreferences } from './typing'
+import { TimestampLabel } from './TimestampLabel'
+import { cardLayout, layout, useTheme } from './theme'
 import { Button, Face, Icon, s, T } from './ui'
 import AgentCardView from './AgentCard'
 import { AnsweredSkill } from './SkillProposal'
 
 export type WorkSelection = OpenWork & { trigger: React.RefObject<React.ComponentRef<typeof View> | null> }
+
+/** A request and its reply can land on different pages or on opposite sides of other work. */
+export function ExchangeLine({ item, at, timeFormat, index, bots, open }: {
+    item: Handoff
+    at?: string
+    timeFormat?: ChatPreferences['time']
+    index?: number
+    bots: Bot[]
+    open: (work: WorkSelection) => void
+}) {
+    const c = useTheme()
+    const [expanded, expand] = useState(false)
+    const trigger = useRef<React.ComponentRef<typeof View>>(null)
+    const { target, source, outcome } = item
+    const request = item.step === 'request'
+    const peer = item.from ?? item.peer ?? bots.find(b => b.id === target?.bot)?.name ?? 'Another bot'
+    const title = exchangeTitle(item, peer)
+    const text = request ? item.task : outcome === 'done' ? item.answer : undefined
+    const part = index === undefined ? undefined : workPart(index, request ? 'task' : 'answer')
+    const match = useCurrentMatch()
+    const searching = !!match && match.part === part
+    const long = text && (text.length > 280 || text.split('\n', 6).length > 5)
+    const failed = !request && outcome === 'failed'
+    const inspect = target && (request || item.cut)
+    return (
+        <View style={{ gap: layout.small, paddingVertical: layout.small }}>
+            <View style={[s.row, { flexWrap: 'wrap' }]}>
+                <View style={{ flexShrink: 1 }}>
+                    <T kind="name" color={failed ? c.error : c.delegation}>{title}</T>
+                </View>
+                {at && <TimestampLabel at={at} format={timeFormat} />}
+                {request && (outcome === 'running' || outcome === 'waiting') &&
+                    <T kind="sub" color={workColor(c, outcome)}>{workLabel(outcome)}</T>}
+            </View>
+            {!!text && <FoundWords select part={part} text={text} lines={long && !expanded ? 5 : undefined} />}
+            {(inspect || long) && <View style={[s.row, { flexWrap: 'wrap' }]}>
+                {long && !searching && <Button title={(expanded ? 'Show less of ' : 'Show more of ') + title}
+                    expanded={expanded} press={() => expand(!expanded)}>
+                    <T color={c.intent} kind="sub">{expanded ? 'Show less' : 'Show more'}</T>
+                </Button>}
+                {inspect && <Button ref={trigger} title={'Open delegated work for ' + title}
+                    press={() => open({ target, outcome, source, trigger })}>
+                    <T color={c.intent} kind="sub">{item.cut ? 'Read full work' : 'Inspect work'}</T>
+                </Button>}
+            </View>}
+        </View>
+    )
+}
 
 export function Delegation({ item, index, bots, request, thread, open }: {
     item: Handoff

@@ -1,3 +1,4 @@
+import { mergeExchanges } from './botExchanges.ts'
 import { answerId, attachCards, isCard, isHandoff, outgoing, workTarget } from './richHistory.ts'
 import { attachNotes, noteApproval, noteChange } from './chatNotes.ts'
 import { attachSkillAnswers } from './skillProposals.ts'
@@ -135,11 +136,14 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
         const work = outgoing(tool.arguments, undefined, 'running')
         if (!work || !target || (work.bot && work.bot !== target.bot)) return 'cursor'
         tool.handoff = { ...work, target }
+        if (tool.toolName === 'delegate' || tool.toolName === 'message_bot')
+            tool.handoff.started = { seq: event.seq, at: event.createdAt }
     } else if (event.type === 'delegation.completed' && tool.handoff?.target &&
         tool.handoff.target.run === data.childRunId && tool.handoff.target.bot === data.childBotId) {
         tool.handoff = { ...tool.handoff, outcome: data.outcome === 'completed' ? 'done' :
             data.outcome === 'cancelled' ? 'stopped' : 'failed',
             answer: typeof data.summary === 'string' ? data.summary : undefined }
+        if (tool.handoff.started) tool.handoff.ended = { seq: event.seq, at: event.createdAt }
     } else if (event.type === 'tool.completed' && typeof data.outcome === 'string') {
         tool.state = data.outcome
         if (data.aboutYou && data.isError === false && tool.state === 'completed')
@@ -334,6 +338,7 @@ export function projectHistory(thread: Thread, page: unknown, userId: string): H
     attachConnectOffers(history.messages, record.messages)
     attachProposals(history.messages, record.messages)
     attachToolResults(history.messages, record.messages)
+    history.messages = mergeExchanges(thread, history.messages, record.messages, record.exchanges)
     if (typeof record.next === 'string' && record.next) history.next = record.next
     return history
 }

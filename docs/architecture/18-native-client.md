@@ -141,6 +141,10 @@ The draft's existing `skills` array can now hold bot marks with `kind: "bot"`. A
 
 ### Following delegated work
 
+Chats request `exchanges=true` on v1 message pages. Each participant sees the direct question and response at their own positions. Entries stay in server order between message positions, before queued sends. The receiving bot's existing handoff note supplies its reply. The server marks split notes and calls with `separateRequest`. Unmarked historical notes, mentions and lookups keep their original rendering. The inspector reads unprojected child history.
+
+The event stream identifies live requests and responses separately by parent run, tool call and step. A matching stored entry replaces only that step, even when two calls overlap. A thread change refreshes open history while the root run continues to stream. Inline text expands for a search match. Inspection is read-only and leaves the main draft in place.
+
 The shared client opens a read-only history from the handoff. While the latest page is visible and the parent reports work in progress, it reads the authorized child history once a second, with at most one request at a time. Child threads have no root active run. The parent handoff supplies the outcome and triggers one final read. The primary conversation keeps its own event stream and draft.
 
 Reading earlier pages, backgrounding the app or closing the view stops automatic refresh. Temporary failures keep the visible history and offer reload alongside bounded retries. Loss of access clears the history. Opening delegated work does not mark it seen or start a second run notification.

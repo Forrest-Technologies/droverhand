@@ -9,7 +9,8 @@ import ConnectCard from './ConnectCard'
 import { SuggestedRule } from './ConversationCard'
 import type { Decision, PlacedSuggestion } from './conversationDecisions'
 import type { Marks } from './conversationFind'
-import { Delegation, type WorkSelection } from './Delegation'
+import { liveExchanges } from './botExchanges'
+import { Delegation, ExchangeLine, type WorkSelection } from './Delegation'
 import DreamLine, { DreamsUnread } from './DreamLine'
 import type { Dream } from './dreams'
 import { FindRing, type CardActionState } from './ChatMessageItem'
@@ -186,6 +187,9 @@ export default React.memo(function ChatLiveFooter({
                             </T>
                         </View>
                     </View>
+                    {liveExchanges(run, activity?.tools ?? [], messages).map(({ item, key, at }) =>
+                        <ExchangeLine key={key} item={item} at={at} bots={bots} open={openWork} />
+                    )}
                     {liveReply}
                     <LiveScreen
                         key={run}
@@ -199,7 +203,7 @@ export default React.memo(function ChatLiveFooter({
                         if (tool.chatNote && !messages.some(m => m.chatNotes?.some(n => n.call === tool.toolCallId)))
                             return <ChatNoteLine key={tool.toolCallId} note={tool.chatNote} request={request} />
                         if (
-                            tool.handoff &&
+                            tool.handoff && !tool.handoff.started &&
                             !messages.some((m) =>
                                 m.handoffs?.some((h) => h.source?.call === tool.toolCallId),
                             )
