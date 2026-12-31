@@ -542,8 +542,14 @@ class CuaDriverScreen(ScreenBase):
                 LOOK_LIMIT_SECONDS,
             )
             return await self._pictured(None, display, None, wanted)
-        answer, tree = await self._window_state(window, side)
-        return await self._pictured(window, answer, tree, wanted)
+        try:
+            answer, tree = await self._window_state(window, side)
+            return await self._pictured(window, answer, tree, wanted)
+        except BaseException:
+            # A snapshot of a picture that never came cannot name elements.
+            with self._gate:
+                self._looks.pop(window, None)
+            raise
 
     def overlook(self, process: Callable[[], int | None]) -> None:
         self._overlooked = process
@@ -1374,6 +1380,9 @@ class CuaDriverScreen(ScreenBase):
     async def _window_state(
         self, window: str, side: int | None, limits: dict[str, object] | None = None
     ) -> tuple[DriverAnswer, str | None]:
+        with self._gate:
+            self._looks.pop(window, None)
+            self._scales.pop(window, None)
         picture = side is not None
         target = self._target(window)
         if limits is None:
@@ -1422,14 +1431,11 @@ class CuaDriverScreen(ScreenBase):
         if data is not None and corner is not None:
             self._note_secrets(window, data, corner)
         with self._gate:
-            self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id")
             if data is not None and snapshot is not None and 0 < len(snapshot) <= 64:
                 self._looks[window] = _Look(
                     snapshot, seen, limits, mac, values, set(), opens, spots
                 )
-            else:
-                self._looks.pop(window, None)
             if side is not None:
                 self._sides[window] = side
         text = _bounded(tree, MAX_TREE_CHARACTERS)
@@ -1990,13 +1996,16 @@ def _delivery(foreground: bool) -> str:
 
 
 def _is_refused(answer: DriverAnswer) -> bool:
-    return answer.is_error or DriverAnswer.text(answer.data(), "effect") == "refused"
+    return answer.is_error or DriverAnswer.text(answer.data(), "effect") in ("refused", "none")
 
 
 def _came(answer: DriverAnswer, foreground: bool) -> ScreenAct:
     data = answer.data()
     if not _is_refused(answer):
-        return ScreenAct.DONE
+        # Unverifiable acknowledges delivery even when the driver cannot see the app's response.
+        if DriverAnswer.text(data, "effect") in ("confirmed", "unverifiable"):
+            return ScreenAct.DONE
+        raise DriverFailedError("The screen driver did not acknowledge the input.")
     holders = (data.get("error"), data.get("refusal"), data) if data is not None else ()
     code = next(filter(None, (DriverAnswer.text(holder, "code") for holder in holders)), None)
     escalation = data.get("escalation") if data is not None else None

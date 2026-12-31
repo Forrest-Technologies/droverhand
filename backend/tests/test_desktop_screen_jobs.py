@@ -924,6 +924,46 @@ async def test_an_action_from_before_a_pause_does_not_run_after_resume() -> None
     assert screen.actions == []
 
 
+@pytest.mark.parametrize("phase", ["watch", "tree", "picture"])
+async def test_a_pause_cancels_a_queued_read_and_preserves_completed_actions(phase: str) -> None:
+    class Hanging(FakeScreen):
+        async def read_tree(self, window: str) -> str | None:
+            reading.set()
+            await asyncio.Event().wait()
+            return None
+
+        async def capture(
+            self, window: str | None, ask: ScreenPictureAsk | None = None
+        ) -> ScreenCapture:
+            reading.set()
+            await asyncio.Event().wait()
+            return await super().capture(window, ask)
+
+    reading = asyncio.Event()
+    screen = Hanging()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    step: dict[str, object] = (
+        {"do": "click", "on": "Reply"} if phase == "watch" else {"do": "click", "element": "e12"}
+    )
+    request = _queue([step], picture=phase == "picture")
+    pending = asyncio.create_task(jobs.do("screen_queue", request, CALLER))
+    await asyncio.wait_for(reading.wait(), 2.0)
+    jobs.pause()
+    jobs.resume()
+
+    stopped = await asyncio.wait_for(pending, 0.5)
+    ran = 0 if phase == "watch" else 1
+    assert stopped.result == {
+        "ran": ran,
+        "stop": "refused",
+        "note": TAKEN_BACK_SENTENCE,
+        "reason": REFUSAL_PAUSED,
+    }
+    assert stopped.picture is None
+    assert len(screen.actions) == ran
+
+
 async def test_pause_focus_and_take_over_stop_and_release() -> None:
     screen = FakeScreen()
     screen.need_foreground.add(FakeScreen.MAIL)
