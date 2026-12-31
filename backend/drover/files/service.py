@@ -20,11 +20,11 @@ from drover.files.reading import extract
 from drover.files.settings import FileSettings
 from drover.files.storage import (
     FileTooLargeError,
-    LocalFiles,
     SavedFile,
     UnsafeStorageError,
     storage_key,
 )
+from drover.files.store import FileStore
 
 EVERYONE = UUID(int=0)
 _FILE_NAMES = (
@@ -252,7 +252,7 @@ class Files:
         self.space = space
         self.user = user
         self.scope = TenantScope(pool.raw_pool, TenantContext(space, user))
-        self.store = LocalFiles(settings.root)
+        self.store = FileStore(pool, settings)
 
     async def attachment_rules(self, thread: UUID) -> FileAbilities | None:
         async with self.scope.begin() as work:
@@ -445,20 +445,20 @@ class Files:
 
     async def _delete_staged(self, key: str) -> None:
         with suppress(OSError, UnsafeStorageError):
-            await asyncio.to_thread(self.store.delete, self.space, key)
+            await self.store.delete(self.space, key)
 
     async def _reading_note(self, key: str, facts: FileFacts, vision: bool) -> str | None:
         if facts.kind != "document":
             return None
-        path = self.store.path(self.space, key)
-        if path is None:
-            raise FileNotFoundError
-        reading = await extract(
-            path,
-            facts.content_type,
-            self.settings.max_file_bytes,
-            self.settings.max_document_pages,
-        )
+        async with self.store.open(self.space, key, self.settings.max_file_bytes) as path:
+            if path is None:
+                raise FileNotFoundError
+            reading = await extract(
+                path,
+                facts.content_type,
+                self.settings.max_file_bytes,
+                self.settings.max_document_pages,
+            )
         return reading.note(vision)
 
     async def _keep_project(
@@ -486,6 +486,7 @@ class Files:
             if saved.size > held:
                 await work.commit()
                 return "space_full"
+            await self.store.keep(work, hold.id, saved)
             row = await db.fetchrow(
                 f"""INSERT INTO files({_FILE_COLUMNS}) VALUES (
                    $1,$2,$3,$4,NULL,$5,NULL,NULL,$6,$7,$8,$9,$10,NULL,$11,$12,$13,$14,now())
@@ -585,7 +586,7 @@ class Files:
             vision = False
             if abilities is not None:
                 if refusal := _refusal(facts.kind, abilities):
-                    await asyncio.to_thread(self.store.delete, self.space, key)
+                    await self.store.delete(self.space, key)
                     return UploadResult(problem=refusal)
                 vision = abilities.model_reads_images
             note = await self._reading_note(key, facts, vision) if owner_kind == "thread" else None
@@ -601,16 +602,16 @@ class Files:
                 note,
             )
         except BaseException:
-            await asyncio.to_thread(self.store.delete, self.space, key)
+            await self.store.delete(self.space, key)
             raise
         if stored is None:
-            await asyncio.to_thread(self.store.delete, self.space, key)
+            await self.store.delete(self.space, key)
             return UploadResult(problem="not_found")
         if isinstance(stored, bool):
-            await asyncio.to_thread(self.store.delete, self.space, key)
+            await self.store.delete(self.space, key)
             return UploadResult(problem="space_full")
         if isinstance(stored, str):
-            await asyncio.to_thread(self.store.delete, self.space, key)
+            await self.store.delete(self.space, key)
             return UploadResult(problem=stored)
         return UploadResult(file=stored)
 
@@ -671,6 +672,7 @@ class Files:
             if not reserved:
                 await work.commit()
                 return False
+            await self.store.keep(work, file_id, saved)
             row = await db.fetchrow(
                 f"""INSERT INTO files({_FILE_COLUMNS}) VALUES (
                    $1,$2,$3,$4,$5,$6,$15,NULL,$7,$8,$9,$10,$11,$16,$12,$13,$14,$17,now())
@@ -722,20 +724,19 @@ class Files:
             )
             return [StoredFile.read(row) for row in rows]
 
-    def path(self, file: StoredFile) -> Path | None:
-        return self.store.path(self.space, file.storage_key)
-
     async def read_bounded(self, file: StoredFile, limit: int) -> bytes | None:
-        path = self.path(file)
-        if path is None or file.size > limit:
+        if file.size > limit:
             return None
 
-        def read() -> bytes:
+        def read(path: Path) -> bytes:
             with path.open("rb") as source:
                 return source.read(limit + 1)
 
-        content = await asyncio.to_thread(read)
-        return content if len(content) <= limit else None
+        async with self.store.open(self.space, file.storage_key, file.size) as path:
+            if path is None:
+                return None
+            content = await asyncio.to_thread(read, path)
+            return content if len(content) <= limit else None
 
     async def remove_pending(self, file: UUID) -> bool:
         async with self.scope.begin() as work:
@@ -755,7 +756,7 @@ class Files:
                 row["size"],
             )
             await work.commit()
-        await asyncio.to_thread(self.store.delete, self.space, row["storage_key"])
+        await self.store.delete(self.space, row["storage_key"])
         async with self.scope.begin() as work:
             await work.connection.execute("DELETE FROM pending_upload_deletions WHERE id=$1", file)
             await work.commit()
@@ -780,12 +781,12 @@ class Files:
                 row["size"],
             )
             await work.commit()
-        await asyncio.to_thread(self.store.delete, self.space, row["storage_key"])
+        await self.store.delete(self.space, row["storage_key"])
         return True
 
     async def discard_stored(self, key: str) -> None:
         """Remove bytes a series join no longer needs. The row is already gone."""
-        await asyncio.to_thread(self.store.delete, self.space, key)
+        await self.store.delete(self.space, key)
 
     async def remove_project(self, project: UUID, file: UUID) -> bool:
         async with self.scope.begin() as work:
@@ -933,7 +934,7 @@ async def cleanup_pending_project_files(
 ) -> int:
     """Claim and remove staged project bytes after the deleting transaction commits."""
     scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
-    store = LocalFiles(settings.root)
+    store = FileStore(pool, settings)
     removed = 0
     refused: list[UUID] = []
     while True:
@@ -955,9 +956,7 @@ async def cleanup_pending_project_files(
         deleted: list[UUID] = []
         for row in rows:
             try:
-                await asyncio.wait_for(
-                    asyncio.to_thread(store.delete, space_id, row["storage_key"]), timeout=15
-                )
+                await asyncio.wait_for(store.delete(space_id, row["storage_key"]), timeout=15)
                 deleted.append(row["id"])
             except (OSError, TimeoutError, UnsafeStorageError):
                 refused.append(row["id"])

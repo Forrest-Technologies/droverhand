@@ -12,7 +12,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.prepared import PreparedFiles
 from drover.files.service import StoredFile
 from drover.files.settings import FileSettings
-from drover.files.storage import LocalFiles
+from drover.files.store import FileStore
 
 _QUERY = """SELECT f.* FROM unnest($1::uuid[],$2::uuid[]) wanted(file_id,message_id)
     JOIN files f ON f.id=wanted.file_id AND f.message_id=wanted.message_id
@@ -121,7 +121,7 @@ async def hydrate_documents(
     check = DocumentCheck(scope, thread, dict.fromkeys(refs, ""))
     available = await check.load()
     retained: dict[tuple[UUID, UUID], str] = {}
-    store = LocalFiles(settings.root)
+    store = FileStore(pool, settings)
     prepared = prepared or PreparedFiles()
     remaining = 400000
     additions: dict[int, list[ImagePart]] = {}
@@ -129,21 +129,21 @@ async def hydrate_documents(
         file = available.get(key)
         if file is None or file.size > settings.max_file_bytes:
             continue
-        path = store.path(space, file.storage_key)
-        if path is None:
-            continue
         pictures: list[ImagePart] = []
         if file.content_type == "application/pdf" or file.content_type.startswith(
             "application/vnd.openxmlformats-officedocument."
         ):
-            reading = await prepared.document(
-                space,
-                path,
-                file.content_type,
-                settings.max_file_bytes,
-                settings.max_document_pages,
-                max_images=image_budget.remaining if image_budget else 0,
-            )
+            async with store.open(space, file.storage_key, file.size) as path:
+                if path is None:
+                    continue
+                reading = await prepared.document(
+                    space,
+                    path,
+                    file.content_type,
+                    settings.max_file_bytes,
+                    settings.max_document_pages,
+                    max_images=image_budget.remaining if image_budget else 0,
+                )
             if image_budget:
                 for number, (data, width, height) in enumerate(reading.pictures, 1):
                     if not image_budget.take(data, width, height):
@@ -167,7 +167,10 @@ async def hydrate_documents(
             "application/xml",
             "application/yaml",
         }:
-            text = await asyncio.to_thread(_text, path, file.name)
+            async with store.open(space, file.storage_key, file.size) as path:
+                if path is None:
+                    continue
+                text = await asyncio.to_thread(_text, path, file.name)
         else:
             continue
         if len(text) > remaining:

@@ -59,9 +59,9 @@ COPY --from=dependencies /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 
 FROM runtime AS server
-RUN install -d -o 1654 -g 1654 -m 0700 /var/lib/drover/files /run/drover
+RUN install -d -o 1654 -g 1654 -m 0700 /data /run/drover
 COPY backend/drover/ drover/
-ENV DROVER_BIND=0.0.0.0 Files__Root=/var/lib/drover/files
+ENV DROVER_BIND=0.0.0.0
 USER 1654:1654
 ENTRYPOINT ["python", "-m", "drover"]
 
@@ -73,10 +73,10 @@ FROM python AS api
 COPY --from=media-dependencies /app/.venv /app/.venv
 COPY --from=openh264 /opt/openh264/lib/libopenh264.so.8 /usr/local/lib/libopenh264.so.8
 COPY --from=openh264 /opt/openh264/share/licenses/openh264/LICENSE /usr/share/licenses/openh264/LICENSE
-RUN install -d -o 1654 -g 1654 -m 0700 /var/lib/drover/files /run/drover
+RUN install -d -o 1654 -g 1654 -m 0700 /data /run/drover
 COPY backend/drover/ drover/
 COPY --from=web /web /app/web
-ENV PATH="/app/.venv/bin:$PATH" DROVER_BIND=0.0.0.0 Files__Root=/var/lib/drover/files \
+ENV PATH="/app/.venv/bin:$PATH" DROVER_BIND=0.0.0.0 \
     DROVER_OPENH264_LIBRARY=/usr/local/lib/libopenh264.so.8 NativeClient__Path=/app/web
 USER 1654:1654
 EXPOSE 8080

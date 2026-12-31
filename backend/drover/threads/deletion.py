@@ -1,11 +1,11 @@
 """Remove a private side conversation while preserving the space's usage ledger."""
 
-import asyncio
 import json
 from uuid import UUID
 
 from drover.files import FileSettings
-from drover.files.storage import LocalFiles, UnsafeStorageError
+from drover.files.storage import UnsafeStorageError
+from drover.files.store import FileStore
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import Policy
@@ -135,11 +135,11 @@ async def delete_side_chat(
         )
         await signal_users(work, space, [user], UserSignal(kind="thread.changed", threadId=thread))
         await work.commit()
-    store = LocalFiles(settings.root)
+    store = FileStore(service.pool, settings)
     removed = []
     for file in files:
         try:
-            await asyncio.to_thread(store.delete, space, file["storage_key"])
+            await store.delete(space, file["storage_key"])
         except (OSError, UnsafeStorageError):
             # The deletion trigger has persisted a receipt for retry.
             continue

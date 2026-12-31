@@ -1,0 +1,13 @@
+{
+  "provenance": "hand-written",
+  "source": "S3 PutObject, Azure Put Blob and RFC 4918 MKCOL",
+  "exchanges": [
+    {"method": "MKCOL", "path": "*", "status": 201},
+    {"method": "MKCOL", "path": "*", "status": 405},
+    {"method": "PUT", "path": "*", "status": 201},
+    {"method": "GET", "path": "*", "bytes_base64": "AP9maWxl"},
+    {"method": "GET", "path": "*", "status": 404},
+    {"method": "DELETE", "path": "*", "status": 202},
+    {"method": "DELETE", "path": "*", "status": 404}
+  ]
+}

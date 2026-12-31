@@ -374,6 +374,10 @@ U = Ownership.USER
 _WATCHED_KINDS = itertools.cycle(("calendar", "mail"))
 
 SEEDERS: Mapping[str, Seeder] = {
+    "file_destinations": Seeder(S, lambda seed: {"id": uuid7(), "configuration": b"x"}),
+    "file_locations": Seeder(
+        S, lambda seed: {"id": uuid7(), "destination_id": seed.parent("file_destinations")}
+    ),
     # --- Space and members ---
     "memberships": Seeder(
         S,

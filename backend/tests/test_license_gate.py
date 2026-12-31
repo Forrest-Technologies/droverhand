@@ -285,11 +285,16 @@ def test_an_installed_wheel_that_is_not_the_locked_version_is_refused(
         check(tmp_path, monkeypatch, Wheel("plainpackage", "1.0.0", "MIT", installed="1.0.1"))
 
 
-def test_a_license_field_that_says_mit_license_is_read_as_mit(
+@pytest.mark.parametrize(
+    ("spelling", "spdx"), [("MIT License", "MIT"), ("Apache License 2.0", "Apache-2.0")]
+)
+def test_license_spelling_is_read_as_spdx(
     monkeypatch: pytest.MonkeyPatch,
+    spelling: str,
+    spdx: str,
 ) -> None:
     info = Message()
     info["Version"] = "1.0.0"
-    info["License"] = "MIT License"
+    info["License"] = spelling
     monkeypatch.setattr(gate, "metadata", lambda name: info)
-    assert gate.license_expression("spelled", "1.0.0") == "MIT"
+    assert gate.license_expression("spelled", "1.0.0") == spdx

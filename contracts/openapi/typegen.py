@@ -39,6 +39,7 @@ ALLOWED_SCHEMA_KEYS = {
     "properties",
     "required",
     "title",
+    "writeOnly",
     "type",
 }
 PRIMITIVE_TYPES = {"string", "integer", "number", "boolean", "array", "object", "null"}

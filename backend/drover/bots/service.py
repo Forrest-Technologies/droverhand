@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import re
@@ -34,7 +33,7 @@ from drover.bots.contracts import (
 from drover.catalog import builtins, sync_builtins_if_changed
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
-from drover.files.storage import LocalFiles
+from drover.files.store import FileStore
 from drover.ids import uuid7
 from drover.memory.registry import lead_recalls_all, service_name
 from drover.memory.watch import MemoryWatch
@@ -1086,8 +1085,8 @@ class Bots:
             await self._audit(work.connection, access, "bot.updated", bot_id)
             await work.commit()
         if released:
-            store = LocalFiles((self.files or FileSettings.from_environment()).root)
-            await asyncio.to_thread(store.delete, access.space_id, released["storage_key"])
+            store = FileStore(self._pool, self.files or FileSettings.from_environment())
+            await store.delete(access.space_id, released["storage_key"])
         return await self.detail(access, bot_id)
 
     async def list_tools(self, access: Access, bot_id: UUID) -> list[BotToolEntry] | None:

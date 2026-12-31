@@ -11,7 +11,7 @@ from drover.files.settings import FileSettings
 from drover.http import Problem
 from drover.policy import Policy
 from drover.skills import service
-from drover.skills.contents import SkillContents, read_files
+from drover.skills.contents import SkillContents
 from drover.skills.document import archive
 from drover.skills.service import (
     BotSkillProposals,
@@ -57,8 +57,8 @@ def skill_routes(
             )
         others = {}
         if file is not None:
-            stored = SkillContents(files, space_id).path(file)
-            others = await read_files(stored, [other.path for other in skill.files])
+            contents = SkillContents(pool, files, space_id)
+            others = await contents.read(file, [other.path for other in skill.files])
         return Response(
             await asyncio.to_thread(archive, skill.name, skill.document, skill.updatedAt, others),
             media_type="application/zip",

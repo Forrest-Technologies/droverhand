@@ -128,6 +128,12 @@ def _sandbox_definitions() -> tuple[Builtin, ...]:
                 {
                     "command": {"type": "string"},
                     "cwd": {"type": "string"},
+                    "attachment_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Copy one sent file from this conversation into "
+                        "$HOME/data/<attachment_id> before running. Edits stay in the sandbox.",
+                    },
                     "timeout_seconds": {"type": "integer", "minimum": 1},
                     "environment": environment,
                 },

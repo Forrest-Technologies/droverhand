@@ -8,7 +8,8 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
-from drover.files.storage import LocalFiles, UnsafeStorageError, storage_key
+from drover.files.storage import UnsafeStorageError, storage_key
+from drover.files.store import FileStore
 
 _LOG = logging.getLogger(__name__)
 
@@ -17,7 +18,7 @@ class UploadCleanup:
     def __init__(self, pool: DatabasePool, settings: FileSettings) -> None:
         self.pool = pool
         self.age = timedelta(days=settings.unsent_upload_days)
-        self.store = LocalFiles(settings.root)
+        self.store = FileStore(pool, settings)
         self.system = TenantScope(pool.raw_pool, TenantContext())
 
     def _tenant(self, row: asyncpg.Record) -> TenantScope:
@@ -56,7 +57,7 @@ class UploadCleanup:
     async def _remove(self, row: asyncpg.Record) -> None:
         space, file = row["space_id"], row["file_id"]
         async with asyncio.timeout(15):
-            await asyncio.to_thread(self.store.delete, space, storage_key(space, file))
+            await self.store.delete(space, storage_key(space, file))
             async with self._tenant(row).begin() as work:
                 await work.connection.execute(
                     "DELETE FROM pending_upload_deletions WHERE id=$1", file
@@ -86,4 +87,14 @@ class UploadCleanup:
                 await self._remove(row)
             except (OSError, UnsafeStorageError, asyncpg.PostgresError):
                 _LOG.warning("An upload deletion will retry after its claim expires")
+        async with self.system.begin() as work:
+            orphans = await work.connection.fetch("SELECT * FROM sys.claim_orphan_file_locations()")
+            await work.commit()
+        for row in orphans:
+            space = row["space_id"]
+            try:
+                async with asyncio.timeout(15):
+                    await self.store.delete(space, storage_key(space, row["file_id"]))
+            except (OSError, UnsafeStorageError, asyncpg.PostgresError):
+                _LOG.warning("A remote object deletion will retry after its claim expires")
         return removed

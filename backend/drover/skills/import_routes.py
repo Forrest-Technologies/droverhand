@@ -89,7 +89,7 @@ def skill_import_routes(
     async def keep(
         space: UUID, user: UUID, scope: TenantScope, package: Package, reviewed: str
     ) -> ImportedSkills:
-        contents = SkillContents(files, space)
+        contents = SkillContents(pool, files, space)
         return await imports.keep(scope, space, user, policy, contents, package, reviewed)
 
     @router.post("/import/review")

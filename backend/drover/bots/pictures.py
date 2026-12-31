@@ -94,5 +94,5 @@ async def remove(
             keys.append(owned["storage_key"])
         await work.commit()
     for key in keys:
-        await asyncio.to_thread(files.store.delete, files.space, key)
+        await files.store.delete(files.space, key)
     return True

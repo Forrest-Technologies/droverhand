@@ -39,6 +39,7 @@ from drover.data.pool import PoolBusyError
 from drover.decisions.routes import decision_routes
 from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
+from drover.files.storage_routes import storage_routes
 from drover.git import git_routes
 from drover.git.board import routes as repository_routes
 from drover.git.command import GitCommands
@@ -193,6 +194,7 @@ def create_app(
             sandbox_available=sandbox_provider is not None and vault is not None
         )
     ).constrained(policy)
+    files = replace(files, storage_vault=vault)
     grants = PreviewGrants()
     app.add_middleware(
         Boundary,
@@ -373,6 +375,7 @@ def create_app(
             phone_routes(auth, pool, vault, policy, {p.kind: p for p in voice.phone})
         )
     if vault is not None:
+        app.include_router(storage_routes(auth, pool, vault, files.root))
         app.include_router(extension_routes(auth, pool, vault, policy))
         app.include_router(context_meter_routes(auth, pool, policy, vault))
         app.include_router(

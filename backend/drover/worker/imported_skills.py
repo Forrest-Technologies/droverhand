@@ -12,10 +12,9 @@ from uuid import UUID
 
 from drover.agents.governance import JsonValue, ToolOutcome
 from drover.data import TenantWork
-from drover.files.settings import FileSettings
 from drover.http import Problem
 from drover.sandboxes import GovernedSandbox, SandboxScript
-from drover.skills.contents import SkillContents, read_files
+from drover.skills.contents import SkillContents
 from drover.skills.document import FILE_NAME, is_name, quoted
 from drover.skills.service import LOAD_IMPORTED, READ_FILE, RUN_SCRIPT, missing_keys
 from drover.worker.ledger import Claim
@@ -112,9 +111,9 @@ def loaded(call: SkillCall) -> ToolOutcome:
     )
 
 
-async def read(call: SkillCall, space: UUID) -> ToolOutcome:
+async def read(call: SkillCall, contents: SkillContents) -> ToolOutcome:
     """skill.read_file: one text file, quoted as the skill's own text is."""
-    content = (await _contents(call, space, [call.path]))[call.path]
+    content = (await _contents(call, contents, [call.path]))[call.path]
     try:
         text = content.decode()
     except UnicodeDecodeError:
@@ -124,9 +123,9 @@ async def read(call: SkillCall, space: UUID) -> ToolOutcome:
     return ToolOutcome({"path": call.path, "content": quoted(call.name, text)})
 
 
-async def script(call: SkillCall, space: UUID) -> SandboxScript:
+async def script(call: SkillCall, contents: SkillContents) -> SandboxScript:
     """The whole folder as the sandbox gets it, with the one script to run."""
-    others = await _contents(call, space, list(call.files))
+    others = await _contents(call, contents, list(call.files))
     packed = await asyncio.to_thread(_pack, {FILE_NAME: call.document.encode(), **others})
     return SandboxScript(
         f"{call.name}-{call.content_hash[:12]}", packed, call.path, call.arguments, call.seconds
@@ -144,12 +143,13 @@ class SkillFilesMissing(Exception):
         super().__init__(_MISSING)
 
 
-async def _contents(call: SkillCall, space: UUID, wanted: list[str]) -> dict[str, bytes]:
+async def _contents(
+    call: SkillCall, contents: SkillContents, wanted: list[str]
+) -> dict[str, bytes]:
     if call.archive is None:
         raise SkillFilesMissing
     try:
-        contents = SkillContents(FileSettings.from_environment(), space)
-        return await read_files(contents.path(call.archive), wanted)
+        return await contents.read(call.archive, wanted)
     except (Problem, OSError, KeyError, zipfile.BadZipFile) as missing:
         raise SkillFilesMissing from missing
 
