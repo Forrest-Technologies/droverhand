@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import asyncpg
 from fastapi.encoders import jsonable_encoder
 
+from drover import board_runs
 from drover.agents.context import ContextUse
 from drover.agents.events import (
     AgentEvent,
@@ -525,6 +526,11 @@ class Runner:
                 claim.run,
             )
             cancelled = row["cancel_requested_at"] is not None
+
+            if row["board_number"] is not None and not await board_runs.current(
+                work, row, self.policy
+            ):
+                cancelled = True
             active = await work.connection.fetchval(
                 "SELECT status='active' FROM bots WHERE id=$1", claim.bot
             )
@@ -586,6 +592,7 @@ class Runner:
                 on_rollback(claim, step.unbegin)
             return started
 
+        claim.calls.step_number = lambda: step.number
         claim.calls.begin_step = begin
 
         async def store(reply: list[dict[str, object]]) -> None:
@@ -714,6 +721,18 @@ class Runner:
             if row is None:
                 raise LeaseLost()
             selected = Selection.create(row["model_connection_id"], row["model"], {})
+        await Runner.record_model_usage(work, claim, run, selected, event, step.number)
+
+    @staticmethod
+    async def record_model_usage(
+        work: TenantWork,
+        claim: Claim,
+        run: asyncpg.Record,
+        selected: Selection,
+        event: UsageRecorded,
+        number: int,
+    ) -> None:
+        db = work.connection
         cost = selected.cost(event)
         # A connection deleted while the model answered leaves its usage without one, as deleting
         # it does to the usage recorded before.
@@ -758,7 +777,7 @@ class Runner:
             claim,
             "usage.recorded",
             {
-                "step": step.number,
+                "step": number,
                 "input": event.input_tokens,
                 "output": event.output_tokens,
                 "cached": event.cached_input_tokens,
@@ -1055,6 +1074,14 @@ class Runner:
                 if not claim.root:
                     await place_trigger(work, row)
                     await finish_cancelled(self.pool, work, row, swept)
+            if row["board_number"] is not None:
+                await board_runs.finish(
+                    work,
+                    row,
+                    self.policy,
+                    status,
+                    reason or (str(error["code"]) if error else None),
+                )
             await roll_up_usage(work, claim)
             if status != "waiting" and not claim.root:
                 await queue_next(self.pool, work, claim)

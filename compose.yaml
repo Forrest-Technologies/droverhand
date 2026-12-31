@@ -12,6 +12,9 @@ x-postgres-image: &postgres-image pgvector/pgvector:0.8.2-pg17-bookworm@sha256:f
 
 # What the API and the worker both read. Each lists only what it needs beyond this.
 x-server-environment: &server-environment
+  Drover__Policy__Rules__AllowGitHostEvents: ${DROVER_GIT_HOST_EVENTS:-false}
+  Drover__Policy__Rules__AllowProjectBoards: ${DROVER_PROJECT_BOARDS:-false}
+  DROVER_BOARD_UPGRADE: ${DROVER_BOARD_UPGRADE:-0}
   Database__Host: db
   Database__AppPasswordFile: /run/secrets/app_password
   DROVER_TICKET_KEYS_FILE: /var/lib/drover/keys/tickets
@@ -49,6 +52,12 @@ x-server-environment: &server-environment
   DROVER__GIT__GITHUB__CLIENTID: ${DROVER_GITHUB_CLIENT_ID:-}
   DROVER__GIT__GITHUB__APPSLUG: ${DROVER_GITHUB_APP_SLUG:-}
   DROVER__GIT__GITHUB__PRIVATEKEY: ${DROVER_GITHUB_PRIVATE_KEY:-}
+  # Optional shared repository events. See docs/architecture/26-project-boards.md.
+  DROVER__GIT__GITHUB__WEBHOOKSECRET: ${DROVER_GITHUB_WEBHOOK_SECRET:-}
+  DROVER__GIT__GITLAB__SPACEID: ${DROVER_GITLAB_SPACE_ID:-}
+  DROVER__GIT__GITLAB__PROJECTID: ${DROVER_GITLAB_PROJECT_ID:-}
+  DROVER__GIT__GITLAB__PROJECTPATH: ${DROVER_GITLAB_PROJECT_PATH:-}
+  DROVER__GIT__GITLAB__SIGNINGTOKEN: ${DROVER_GITLAB_SIGNING_TOKEN:-}
 
 x-server: &server
   user: "1654:1654"

@@ -100,7 +100,7 @@ async def crew_requires_approval(
         if parent is None:
             return False
         grants = await _resolve_tools(work, claim.bot, parent["id"], requested, policy)
-        metadata = {item.name: item for item in builtins()}
+        metadata = {item.name: item for item in builtins(boards=True)}
         for tool, effect in grants:
             item = metadata.get(tool["name"])
             if effect == "ask" or (item is not None and item.alwaysAsks):
@@ -465,7 +465,12 @@ async def _resolve_tools(
     rows = await work.connection.fetch(
         """SELECT t.*,c.name AS connection_name,c.slug,c.status AS connection_status,c.trust
              FROM tools t LEFT JOIN tool_connections c ON c.id=t.tool_connection_id
-            WHERE t.state='available' ORDER BY t.name,t.id"""
+            WHERE t.state='available'
+              AND (t.source_kind<>'builtin' OR t.name NOT LIKE 'board.%' OR
+                   ($1 AND EXISTS (SELECT FROM spaces WHERE id=sys.current_space()
+                       AND coalesce(settings->'allow_project_boards','true'::jsonb)='true'::jsonb)))
+            ORDER BY t.name,t.id""",
+        policy.enabled("AllowProjectBoards"),
     )
     labels = mcp_names(
         (row["id"], row["slug"], row["name"])
@@ -488,7 +493,7 @@ async def _resolve_tools(
             )
         }
     )
-    metadata = {item.name: item for item in builtins()}
+    metadata = {item.name: item for item in builtins(boards=True)}
     resolved: dict[UUID, asyncpg.Record] = {}
     for raw in requested:
         query = raw.strip().casefold()

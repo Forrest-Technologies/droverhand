@@ -785,13 +785,14 @@
       "id": "model.screen_reader",
       "section": "model",
       "category": "primary_field",
-      "name": "Screen reader vision fallback model",
+      "name": "Screen and chat image readers",
       "saveMode": "definition_draft",
       "openApiOperations": [
         { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
         { "method": "GET", "path": "/api/spaces/{spaceId}/model-connections/{connectionId}/models", "operationId": "ListModels" }
       ],
       "openApiSchemaProps": [
+        { "schema": "ModelSettingsBody", "property": "imageReader" },
         { "schema": "SandboxSettingsBody", "property": "screenReader" },
         { "schema": "ScreenReaderBody", "property": "modelConnectionId" },
         { "schema": "ScreenReaderBody", "property": "model" }

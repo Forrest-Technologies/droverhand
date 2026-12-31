@@ -8,7 +8,7 @@ import asyncpg
 
 from drover.agents import ToolOutcome
 from drover.data import DatabasePool, TenantContext, TenantScope
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.worker.crew import crew_change
 from drover.worker.ledger import Claim
 
@@ -353,3 +353,42 @@ async def test_bot_issued_connected_tool_grant_follows_the_parent(
         "DELETE FROM tool_grants WHERE bot_id=$1 AND tool_id=$2", seed.caller, tool
     )
     assert await effective(child) is None
+
+
+async def test_child_board_grants_need_policy_and_keep_approval(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    await database.execute("UPDATE tools SET name='board.report' WHERE id=$1", seed.tool)
+    claim = _claim(seed, seed.owner)
+    args: dict[str, object] = {
+        "name": "Planner",
+        "description": "Plan releases",
+        "instructions": "Plan work.",
+        "tools": ["board.report"],
+    }
+    assert (await _call(app_pool, seed, claim, "crew.add", args)).is_error
+    policy = Policy.resolve(overrides={"AllowProjectBoards": "true"})
+    scope = TenantScope(app_pool.raw_pool, TenantContext(seed.space, claim.user))
+    async with scope.begin() as work:
+        added = await crew_change(work, app_pool, claim, policy, "crew.add", args)
+        assert not added.is_error
+        child = UUID(cast(dict[str, str], added.result)["id"])
+        assert (
+            await work.connection.fetchval(
+                "SELECT effect FROM effective_grants($1) WHERE tool_id=$2", child, seed.tool
+            )
+            == "ask"
+        )
+        await work.connection.execute(
+            """UPDATE spaces SET settings=settings||'{"allow_project_boards":false}'::jsonb"""
+        )
+        denied = await crew_change(
+            work,
+            app_pool,
+            claim,
+            policy,
+            "crew.change",
+            {"bot_id": str(child), "tools": ["board.report"]},
+        )
+        assert denied.is_error

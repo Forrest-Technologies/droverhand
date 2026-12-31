@@ -486,7 +486,6 @@ async def test_sandbox_publication_stays_private_until_governed_attachment(
     """A running call publishes its file whether a person approved it or a rule check cleared it
     (ToolCall.ClearedAt): the publication reads that the call is running, nothing more."""
     monkeypatch.setenv("Files__Root", str(tmp_path))
-    monkeypatch.setenv("Sandbox__Available", "true")
     provider = ScriptedProvider()
     broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), provider, DEFAULT)
     seed = await _seed(database, app_pool, broker)

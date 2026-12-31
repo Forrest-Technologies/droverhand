@@ -70,3 +70,23 @@ async def test_a_pool_wrapped_without_its_connection_string_hands_out_no_side_po
 ) -> None:
     with pytest.raises(RuntimeError):
         await DatabasePool(app_pool.raw_pool).side_pool(2)
+
+
+async def test_board_rollout_can_change_row_shape_on_a_warm_connection(
+    database: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DROVER_BOARD_UPGRADE", "1")
+    name = str(await database.fetchval("SELECT current_database()"))
+    pool = await DatabasePool.open(test_dsn(name), max_size=1)
+    try:
+        for connections in (pool.raw_pool, await pool.side_pool(1)):
+            async with connections.acquire() as db, db.transaction():
+                await db.execute("CREATE TEMP TABLE example AS SELECT 1 AS number")
+                query = "SELECT * FROM example"
+                row = await db.fetchrow(query)
+                assert row and tuple(row) == (1,)
+                await db.execute("ALTER TABLE example ADD COLUMN opt_in boolean DEFAULT false")
+                row = await db.fetchrow(query)
+                assert row and tuple(row) == (1, False)
+    finally:
+        await pool.close()

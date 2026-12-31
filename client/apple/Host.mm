@@ -56,6 +56,22 @@ BOOL DroverLineModifier(UIKeyModifierFlags flags);
 @interface DroverWindow : UIWindow
 @end
 @implementation DroverWindow
+// Plain text views can decline image-only paste before consulting their paste delegate.
+// Handle that action further up the responder chain, only for the active composer.
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+  if (action == @selector(paste:)) {
+    UITextView *field = DroverComposerField(self, YES);
+    return field.editable && field.pasteDelegate && UIPasteboard.generalPasteboard.hasImages;
+  }
+  return [super canPerformAction:action withSender:sender];
+}
+
+- (void)paste:(id)sender {
+  UITextView *field = DroverComposerField(self, YES);
+  if (field.editable && field.pasteDelegate)
+    [field pasteItemProviders:UIPasteboard.generalPasteboard.itemProviders];
+}
+
 - (NSArray<UIKeyCommand *> *)keyCommands {
   NSMutableArray *keys = [NSMutableArray array];
 #if TARGET_OS_MACCATALYST

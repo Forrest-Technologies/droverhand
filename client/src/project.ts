@@ -53,8 +53,9 @@ export async function removeConfirmed(
     project: string,
     file: StoredFile | undefined,
     signal: AbortSignal,
+    includeBoard = false,
 ) {
-    const args = { project, confirmed: true, signal }
+    const args = { project, confirmed: true, signal, ...(includeBoard && { includeBoard }) }
     const result = file
         ? await request<RemovedProjectFile>('removeProjectFile', { ...args, file: file.id })
         : await request<RemovedProject>('removeProject', args)
