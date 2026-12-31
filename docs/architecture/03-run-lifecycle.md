@@ -671,9 +671,23 @@ waiting child writes nothing. The target later receives the part as a user-role 
 with a label that it is another bot's handoff and is not an instruction, so a main thread the note created does not
 open with an assistant turn. The normal history window and conversation summary cover it. Memory includes the note with
 the first completed run after it, and never the delegated child thread's own messages. The note also carries its plain
-text for a client that does not know the part, so an older client shows the note instead of an empty row, while this
-app draws the card. The delegated child thread remains excluded from memory sources, while its note's main thread is an
-ordinary source. `delegation.completed` carries the note's message id for the asking card's direct target-chat link.
+text for a client that does not know the part, so an older client shows the note instead of an empty row, while a reader that requests exchanges can show the reply separately. The delegated child thread remains excluded from memory sources, while its note's main thread is an
+ordinary source. `delegation.completed` carries the note's message id for the asking conversation's direct target-chat link.
+
+**Reading bot exchanges.** With `exchanges=true`, the v1 message page includes read-only entries for
+`delegate` and `message_bot`. The request uses the child run id and the redacted trigger at dispatch. The outgoing
+reply uses the tool call id, completion time and the result stored after the caller's rules and redaction. A stopped
+or failed child can end before its call returns. Its terminal status supplies the outcome without copying partial text.
+The receiving bot's existing handoff note supplies its reply. A `separateRequest` part has a corresponding request
+in history, possibly on another page. Older notes without the underlying work keep their combined rendering.
+
+The origin and the principal's private main chats see their own direct exchanges. Following a nested call never
+projects the grandchild into the first bot's chat. The page orders entries after their preceding placed position,
+including position zero, and accepts their ids as page cursors. These ids do not identify editable messages.
+No additional message enters history for the model, memory or summaries. Deleting a side chat removes its work
+as before. A surviving reference note still contains the original task and answer.
+The same transactions invalidate open chats through `thread.changed`. They send no additional push, and a new
+bot exchange note alone does not mark the recipient unread. Approval still belongs to the root run.
 
 A child's taint is its own. A child starts untainted, and what it reads is recorded on its own run only. Nothing a child read changes its parent's tools: the parent sees the child's answer as a tool result, which passes the bot's rules like any other.
 

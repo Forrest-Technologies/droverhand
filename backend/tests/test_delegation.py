@@ -19,6 +19,7 @@ from drover.agents.events import AgentEvent, RunFinished, TextDelta, UsageRecord
 from drover.agents.governance import ChildWaiting
 from drover.catalog import seed_tools
 from drover.data import DatabasePool
+from drover.threads.service import Threads
 from drover.vault import Vault
 from drover.worker.commands import command_routes
 from drover.worker.execute import Runner
@@ -253,6 +254,13 @@ async def test_a_delegation_redacts_the_parents_key_from_the_task_title_and_summ
         )
     )["preview"]
     assert shown == summary
+    page = await Threads(app_pool, seed.space, seed.user).page(
+        seed.thread, before=None, from_id=None, around=None, limit=50, exchanges=True
+    )
+    entries = page["exchanges"]
+    assert isinstance(entries, list)
+    assert [e["text"] for e in entries] == [redacted.strip(), outcome.result]
+    assert key not in str(entries)
 
 
 @pytest.mark.parametrize("running", [False, True])

@@ -12,6 +12,8 @@ from drover.ids import uuid7
 from drover.limits import Limits, _lower
 from drover.policy import Policy
 from drover.redaction import redact
+from drover.runs.signals import USER_CHANNEL
+from drover.threads.handoff import WAKE_CHATS
 from drover.worker import bot_lookup
 from drover.worker.ledger import Claim, append
 
@@ -181,7 +183,12 @@ async def begin(
         json.dumps([{"type": "text", "text": task}]),
     )
     await db.execute(
-        "UPDATE tool_calls SET child_run_id=$2,status='running',started_at=now() WHERE id=$1",
+        """WITH started AS (UPDATE tool_calls SET child_run_id=$5,status='running',started_at=now()
+           WHERE id=$4) """  # noqa: S608 - WAKE_CHATS is fixed SQL, all values are bound.
+        + WAKE_CHATS,
+        USER_CHANNEL,
+        [parent.bot, bot] if request.tool_name != bot_lookup.NAME else [],
+        parent.thread if request.tool_name != bot_lookup.NAME else None,
         call,
         child,
     )
