@@ -72,6 +72,23 @@ export type ListedChat = ChatRow & {
     statusText?: string
 }
 
+export type PinnedChat = ChatRow & { bot: Bot & { pinnedAt: string } }
+
+function pinnedChat(row: ChatRow): row is PinnedChat {
+    return !!row.bot?.pinnedAt && (!row.thread || row.thread.isMain)
+}
+
+export function chatList(rows: ChatRow[], tree: BotPosition[]) {
+    const pins = rows.filter(pinnedChat).sort((a, b) =>
+        Date.parse(a.bot.pinnedAt) - Date.parse(b.bot.pinnedAt) || a.bot.id.localeCompare(b.bot.id))
+    return { pins, rows: chatSections(pins.length ? rows.filter(row => !pinnedChat(row)) : rows, tree) }
+}
+
+export function chatStatus(row: ChatRow) {
+    const state = row.status === 'Approval' ? 'Waiting for you' : row.status
+    return [state, row.bot?.status === 'paused' ? 'Paused' : undefined].filter(Boolean).join(', ') || undefined
+}
+
 export function chatSections(rows: ChatRow[], tree: BotPosition[]): ListedChat[] {
     const positions = new Map(tree.map((item, index) => [item.bot.id, { index, depth: item.depth }]))
     const waiting: ChatRow[] = [],
@@ -106,10 +123,7 @@ export function chatSections(rows: ChatRow[], tree: BotPosition[]): ListedChat[]
         const heading = multiple || group === 'Your chats' || group === 'Needs attention' || group === 'Side chats'
             ? group : undefined
         items.forEach((row, index) => {
-            const paused = row.bot?.status === 'paused'
-            const state = row.status === 'Approval' ? 'Waiting for you' : row.status
-            const statusText =
-                [state, paused ? 'Paused' : undefined].filter(Boolean).join(', ') || undefined
+            const statusText = chatStatus(row)
             const depth = group === 'Bots' ? positions.get(row.bot?.id ?? '')?.depth ?? 0 : 0
             const parent = group === 'Bots' && depth && row.bot?.parentBotId ? positions.get(row.bot.parentBotId) : undefined
             const detailText = parent ? 'Reports to ' + tree[parent.index].bot.name : row.detail

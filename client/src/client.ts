@@ -19,6 +19,7 @@ export type Space = { id: string; name: string; role: string }
 export type SetupStatus = { open: boolean; requiresCode: boolean }
 export type Person = { userId?: string; sessionOnly: boolean; account: string; displayName: string; spaces: Space[] }
 export type Bot = {
+    pinnedAt?: string
     id: string
     name: string
     handle: string

@@ -81,9 +81,10 @@ async def test_reading_a_bot(
         sent,
         *_SIGNED_IN,
         _OPENED,
-        "FROM bots b WHERE b.id=$1",
+        "LEFT JOIN bot_pins p ON (p.space_id, p.bot_id) = (b.space_id, b.id)",
         "COMMIT;",
     )
+    assert "AND b.id=$1" in sent[-2]
 
 
 async def test_listing_threads(

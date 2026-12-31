@@ -17,6 +17,7 @@ import {
 } from 'react-native'
 import { desktopLayout, desktopTheme, settingsLayout } from './desktop'
 import { useWorkspaceZoom } from './deviceSettings'
+import { rosterPins } from './rosterPins'
 import { changes, inboxTitle, mergeThreadTitle, sidebarTitles } from './signals'
 import {
     fileSharing,
@@ -454,9 +455,11 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
     const styles = useAppearance(scoped, catalog)
     const { refresh } = styles
     const content = useNotificationContent(props.address, person.userId)
+    const [pins] = useState(rosterPins)
     const [startedRun, setStartedRun] = useState(false)
     const request = useCallback<Request>(<T,>(...args: Parameters<Request>) => {
         const [action] = args
+        if (action === 'bots') return pins.read(scoped<Bot[]>(...args)) as Promise<T>
         const response = scoped<T>(...args)
         if (action === 'send' && Platform.OS !== 'windows') {
             void response.then(result => {
@@ -467,7 +470,7 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
             void response.then(() => refresh(action === 'removeExtension'), () => {})
         }
         return response
-    }, [scoped, refresh])
+    }, [scoped, refresh, pins])
     const c = palette(styles.appearance, styles.catalog, scheme === 'light', {
         ...styles.reading, reducedMotion,
     })
@@ -478,7 +481,7 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
                 <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                     <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
                     <NotificationOnboarding request={scoped} startedRun={startedRun} />
-                    <Workspace {...props} {...{ styles, request }} />
+                    <Workspace {...props} {...{ styles, request, pins }} />
                     <DialogShade />
                 </SafeAreaView>
             </NotificationContent.Provider>
@@ -486,7 +489,8 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
     )
 }
 
-function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, setSpace, logout, address, styles, request }: WorkspaceProps & {
+function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, setSpace, logout, address, styles, request, pins }: WorkspaceProps & {
+    pins: ReturnType<typeof rosterPins>
     request: Request
     styles: ReturnType<typeof useAppearance>
 }) {
@@ -545,8 +549,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     }, [request])
     const [warn, setWarn] = useState(person.sessionOnly)
     const [tab, setTab] = useState<Tab>('Chats'),
-        [bots, setBots] = useState<Bot[]>([]),
+        [bots, replaceBots] = useState<Bot[]>([]),
+        [savingPin, setSavingPin] = useState(false),
         [thread, setThread] = useState<Thread>()
+    const setBots = useCallback((rows: Bot[]) => replaceBots(pins.apply(rows)), [pins])
     const [initialSend, setInitialSend] = useState<UnconfirmedSend | AttachedDraft>()
     const [recent, setRecent] = useState<Thread[]>([]),
         [focus, setFocus] = useState<string>(),
@@ -957,6 +963,20 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setError('')
         setRevision((v) => v + 1)
     }
+    async function changePin(bot: Bot) {
+        if (savingPin) return
+        setSavingPin(true)
+        setError('')
+        try {
+            const pinnedAt = await request<string | undefined>('setBotPin', { bot: bot.id, pinned: !bot.pinnedAt })
+            pins.save(bot.id, pinnedAt)
+            replaceBots(crew => crew.map(item => item.id === bot.id ? { ...item, pinnedAt } : item))
+        } catch {
+            setError(bot.pinnedAt ? 'Couldn’t unpin the bot. Try again.' : 'Couldn’t pin the bot. Try again.')
+        } finally {
+            setSavingPin(false)
+        }
+    }
     function botMenu(bot: Bot, chat: string) {
         function records(tab: RecordsTab) {
             side(bot, tab)
@@ -969,6 +989,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
         const items: MenuItem[] = [
             { title: 'Bot chats', mark: 'Chats', press: () => records('Chats') },
+            { title: bot.pinnedAt ? 'Unpin bot' : 'Pin bot', mark: bot.pinnedAt ? 'Close' : 'Plus',
+                disabled: savingPin, press: () => changePin(bot) },
             { title: 'Bot skills', mark: 'Controls', press: () => crew('skills') },
             { title: 'Computer', mark: 'Computers', press: () => crew('console') },
             { title: 'Initiative', mark: 'Controls', press: () => crew('initiative') },
@@ -1161,7 +1183,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             start={() => navigate(() => startChat())}
             preview={preview?.id === thread?.id && tab === 'Chats' ? preview?.text : undefined}
             role={space.role}
-            {...{ bots, request, loading, wide }}
+            {...{ bots, request, loading, wide, savingPin, changePin }}
             open={(bot) => navigate(() => open(bot))}
             show={(thread, focus, words) => navigate(() => show(thread, focus, false, words))}
             {...{ seeking, search, openProject }}

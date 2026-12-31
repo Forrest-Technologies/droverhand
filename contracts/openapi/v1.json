@@ -1496,6 +1496,21 @@
         ],
         "type": "object"
       },
+      "BotPin": {
+        "properties": {
+          "pinnedAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "pinnedAt"
+        ],
+        "type": "object"
+      },
       "BotRuleBody": {
         "description": "A rule as a person writes it. The checkpoint is \"before_tool\", \"after_tool\", \"before_reply\", or\n\"message_arrives\"; the effect is \"redact\", \"ask\", \"block\", or \"stop\". Position is the rule's place among the\nbot's own rules, or among the space's, from zero; left out, a new rule goes last and a changed one stays where it is.",
         "properties": {
@@ -2300,6 +2315,13 @@
           },
           "parentBotId": {
             "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "pinnedAt": {
+            "format": "date-time",
             "type": [
               "null",
               "string"
@@ -12418,6 +12440,17 @@
         ],
         "type": "object"
       },
+      "SetBotPin": {
+        "properties": {
+          "pinned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pinned"
+        ],
+        "type": "object"
+      },
       "SetChatsModelRequest": {
         "description": "Both fields, or neither to follow the bot defaults.",
         "properties": {
@@ -15769,7 +15802,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.4.0"
+    "version": "1.5.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -18994,6 +19027,59 @@
         },
         "tags": [
           "BotEditorEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bots/{botId}/pin": {
+      "put": {
+        "operationId": "SetBotPin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBotPin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotPin"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "BotEndpoints"
         ]
       }
     },

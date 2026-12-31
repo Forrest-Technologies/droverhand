@@ -180,6 +180,14 @@ test('every bot-configuration endpoint in contracts/openapi/v1.json is covered b
         }
     }
 
+    // Pinning belongs to personal Chats navigation in the shared client.
+    const register = JSON.parse(readFileSync(resolve(repoRoot, 'docs/migration/inventory.json'), 'utf8'))
+    const inbox = register.capabilities.find(item => item.id === 'chat.inbox-search')
+    const pin = '/api/spaces/{spaceId}/bots/{botId}/pin'
+    assert.ok(inbox.operations.includes(openApi.paths[pin].put.operationId))
+    assert.ok(inbox.actions.includes('setBotPin'))
+    mappedOps.add('PUT ' + pin)
+
     // Conversation, file-exchange, and usage routes under /bots/{botId} are outside bot settings.
     const nonSettingsBotPaths = new Set([
         // What a bot proposes overnight and the pages it keeps are content. The register has them as bots.initiative and bots.knowledge.
