@@ -47,10 +47,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Gap: Wave 42 adds registration. The server supplies a terms version without a link. Live registration remains unchecked.
 - Work package: [accounts](work-packages.md#accounts)
 - Evidence, 2026-12-20: Open registration, password changes and reset codes with sample responses. [client/browser/accountAccess.mjs](../../client/browser/accountAccess.mjs)
-- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/account-access.test.mjs](../../client/tests/account-access.test.mjs)
+- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [backend/tests/test_account_mail.py](../../backend/tests/test_account_mail.py), [client/tests/account-access.test.mjs](../../client/tests/account-access.test.mjs)
 - Current source: [client/src/AccountForms.tsx](../../client/src/AccountForms.tsx)
-- Server operations: `GetRegistrationStatus`, `Register`
-- Client actions: `registrationStatus`, `register`
+- Server operations: `GetRegistrationStatus`, `StartRegistration`, `Register`
+- Client actions: `registrationStatus`, `startRegistration`, `register`
 - Related issues: [#583](https://github.com/Forrest-Technologies/droverhand/issues/583), [#517](https://github.com/Forrest-Technologies/droverhand/issues/517)
 
 ### access.password

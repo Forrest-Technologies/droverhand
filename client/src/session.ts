@@ -350,6 +350,14 @@ export function createSession(options: ClientOptions) {
         dropScope()
     }
 
+    async function requestCode(address: string, path: '/api/password-reset/request' | '/api/register/start', email: string) {
+        if (person) throw new Error('Sign out before requesting a code.')
+        bindOrigin(address)
+        if (!origin) throw new Error('Choose a server first.')
+        const result = await raw('POST', origin, path, { email }, true, false, true)
+        if (result.status !== 202) throw new Error('Code request was not confirmed.')
+    }
+
     /** Sends credentials to a route that answers with a signed-in session and its cookies. */
     async function authenticate(path: '/api/sign-in' | '/api/setup' | '/api/register', credentials: object): Promise<WireSession> {
         if (!origin) throw new Error('Choose a server first.')
@@ -530,13 +538,8 @@ export function createSession(options: ClientOptions) {
             bindOrigin(address)
             return authenticate('/api/register', body)
         },
-        async requestPasswordReset(address: string, email: string) {
-            if (person) throw new Error('Sign out before requesting a reset code.')
-            bindOrigin(address)
-            if (!origin) throw new Error('Choose a server first.')
-            const result = await raw('POST', origin, '/api/password-reset/request', { email }, true, false, true)
-            if (result.status !== 202) throw new Error('Reset request was not confirmed.')
-        },
+        startRegistration: (address: string, email: string) => requestCode(address, '/api/register/start', email),
+        requestPasswordReset: (address: string, email: string) => requestCode(address, '/api/password-reset/request', email),
         async resetPassword(address: string, body: PasswordReset) {
             if (person) throw new Error('Sign out before resetting a password.')
             bindOrigin(address)

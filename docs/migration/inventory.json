@@ -1228,10 +1228,12 @@
       "tested": "sample",
       "operations": [
         "GetRegistrationStatus",
+        "StartRegistration",
         "Register"
       ],
       "tests": [
         "backend/tests/test_accounts.py",
+        "backend/tests/test_account_mail.py",
         "client/tests/account-access.test.mjs"
       ],
       "issues": [
@@ -1248,6 +1250,7 @@
       "package": "accounts",
       "actions": [
         "registrationStatus",
+        "startRegistration",
         "register"
       ],
       "sources": [
