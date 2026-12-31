@@ -32,6 +32,7 @@ class PushOutcome(StrEnum):
     DELIVERED = "delivered"
     RETRY_LATER = "retry_later"
     SUBSCRIPTION_GONE = "subscription_gone"
+    REFUSED = "refused"
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +168,9 @@ def _read_send(status: int, content: bytes) -> ExpoPushSendResult:
     if status == 429 or status >= 500:
         _LOG.warning("Expo answered %d to a wake-up; it will be tried again", status)
         return ExpoPushSendResult(PushOutcome.RETRY_LATER, None)
+    if status in {400, 401, 403}:
+        _LOG.warning("Expo refused a wake-up with %d", status)
+        return ExpoPushSendResult(PushOutcome.REFUSED)
     if not (200 <= status < 300):
         _LOG.warning("Expo refused a wake-up with %d", status)
         return ExpoPushSendResult(PushOutcome.RETRY_LATER, None)
@@ -223,9 +227,13 @@ def _outcome_from_ticket(ticket: dict[str, object]) -> ExpoPushSendResult:
         raw_id = ticket.get("id")
         ticket_id = raw_id if isinstance(raw_id, str) and is_expo_ticket_id(raw_id) else None
         return ExpoPushSendResult(PushOutcome.DELIVERED, ticket_id)
-    if _error_code(ticket) == "DeviceNotRegistered":
+    code = _error_code(ticket)
+    if code == "DeviceNotRegistered":
         _LOG.info("Expo reported a device as gone")
         return ExpoPushSendResult(PushOutcome.SUBSCRIPTION_GONE, None)
+    if code == "InvalidCredentials":
+        _LOG.warning("Expo refused a wake-up because of invalid credentials")
+        return ExpoPushSendResult(PushOutcome.REFUSED)
     _LOG.warning("Expo returned ticket status %s", status if isinstance(status, str) else "missing")
     return ExpoPushSendResult(PushOutcome.RETRY_LATER, None)
 
