@@ -479,6 +479,12 @@ async def test_delegated_work_can_be_read_and_refuses_writes(
         assert child_run is not None and child_run["status"] == "completed"
         work = str(child_run["thread_id"])
 
+        inbox = await world.client.get(f"{world.prefix}/threads")
+        assert inbox.status_code == 200, inbox.text
+        listed = {row["id"] for row in inbox.json()}
+        assert thread in listed
+        assert work not in listed
+
         opened = await world.client.get(f"{world.prefix}/threads/{work}")
         assert opened.status_code == 200, opened.text
         assert opened.json()["id"] == work
