@@ -139,6 +139,7 @@ export const implementedActions = [
     'createFirstAccount',
     'registrationStatus',
     'register',
+    'requestPasswordReset',
     'resetPassword',
     'changePassword',
     'draft',
@@ -205,6 +206,11 @@ async function dispatch(
         const password = text(args, 'password', 'Enter an email and a password.')
         await client.bindForAuth(address, email)
         return client.signIn(email, password)
+    }
+    if (action === 'requestPasswordReset') {
+        const server = text(args, 'server', 'Choose a server first.')
+        const email = text(args, 'email', 'Enter your email address.').trim()
+        return client.requestPasswordReset(server, email).catch(error => { throw accountProblem(action, error) })
     }
     if (action === 'registrationStatus' || action === 'register' || action === 'resetPassword') {
         const server = text(args, 'server', 'Choose a server first.')

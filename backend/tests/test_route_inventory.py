@@ -104,7 +104,7 @@ def test_request_contracts() -> None:
                 missing.append(
                     (route["path"], sorted(required - actual), sorted(actual - required))
                 )
-    assert (checked, queries) == (156, 45)
+    assert (checked, queries) == (157, 45)
     for item in missing:
         print(item)
     assert not missing
@@ -118,6 +118,7 @@ _OPEN = {
     "SignIn",
     "Register",
     "ResetPassword",
+    "RequestPasswordReset",
     "RefreshNativeSession",
     "PairConnector",
     "RefreshConnector",
@@ -245,7 +246,7 @@ async def test_a_stranger_is_refused_before_the_body_is_judged(app_pool: Databas
                     checked += 1
                     if response.status_code != expected:
                         wrong.append((name, method.upper(), path, body, response.status_code))
-    assert checked == 320
+    assert checked == 322
     assert not wrong, wrong
 
 

@@ -1,0 +1,11 @@
+{
+  "provenance": "hand-written",
+  "source": "https://resend.com/docs/api-reference/emails/send-email",
+  "exchanges": [
+    {"method": "POST", "path": "/emails", "status": 200, "body": {"id": "8d6a131b-3500-4b24-9981-6e9da0e1b2fd"}},
+    {"method": "POST", "path": "/emails", "status": 403, "body": {"message": "Forbidden: {secret} {recipient}"}},
+    {"method": "POST", "path": "/emails", "status": 429, "body": {"message": "Rate limit exceeded"}},
+    {"method": "POST", "path": "/emails", "status": 503, "body": {"message": "Service unavailable"}},
+    {"method": "POST", "path": "/emails", "status": 307, "headers": {"Location": "/other"}}
+  ]
+}

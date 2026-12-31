@@ -10147,6 +10147,17 @@
         ],
         "type": "object"
       },
+      "RequestPasswordResetRequest": {
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
       "ResetPasswordRequest": {
         "description": "Input only: the one-time reset code the operator read from the server log, and the new password. Never part of a\nresponse.",
         "properties": {
@@ -15802,7 +15813,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.5.0"
+    "version": "1.6.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -16508,6 +16519,32 @@
         "responses": {
           "204": {
             "description": "No Content"
+          }
+        },
+        "tags": [
+          "AccountEndpoints"
+        ]
+      }
+    },
+    "/api/password-reset/request": {
+      "post": {
+        "operationId": "RequestPasswordReset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestPasswordResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted"
+          },
+          "404": {
+            "description": "Not Found"
           }
         },
         "tags": [

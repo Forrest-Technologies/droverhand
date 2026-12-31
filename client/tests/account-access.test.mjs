@@ -63,7 +63,9 @@ test('registration availability reads a valid v1 policy without binding or remem
 
 test('foreign browser origins, short passwords and invalid or stale scopes fail before sending credentials', async () => {
     const { request, seen } = sample('browser', () => reply(201, signed))
-    for (const [action, args] of [['registrationStatus', {}], ['register', register], ['resetPassword', reset]]) {
+    for (const [action, args] of [
+        ['registrationStatus', {}], ['register', register], ['requestPasswordReset', reset], ['resetPassword', reset],
+    ]) {
         await assert.rejects(request(action, { ...args, server: 'https://other.example.test' }))
     }
     await assert.rejects(request('register', { ...register, password: password.slice(0, 11) }))
@@ -72,6 +74,7 @@ test('foreign browser origins, short passwords and invalid or stale scopes fail 
     await assert.rejects(request('changePassword', change))
     assert.equal(seen.length, 0)
     await request('register', register)
+    await assert.rejects(request('requestPasswordReset', reset))
     await assert.rejects(request('resetPassword', reset))
     await assert.rejects(request('register', register))
     await assert.rejects(request('changePassword', { ...change, account: 'other@example.test' }))
@@ -102,6 +105,20 @@ test('browser registration sends the accepted version and password exactly once,
     assert.ok(changed.currentPassword === password && changed.newPassword === newPassword)
 })
 
+test('requesting a reset code sends only the email and a request token without signing in', async () => {
+    for (const mode of ['browser', 'device']) {
+        const { request, seen } = sample(mode, () => reply(202))
+        await assert.rejects(request('requestPasswordReset', { server, email: ' ' }))
+        assert.equal(seen.length, 0)
+        await request('requestPasswordReset', { ...reset, email: ' ' + email + ' ' })
+        const posts = seen.filter(r => r.method === 'POST')
+        assert.deepEqual(posts.map(r => r.path), ['/api/password-reset/request'])
+        assert.deepEqual(JSON.parse(posts[0].body), { email })
+        assert.ok(posts[0].headers.has('X-XSRF-TOKEN') && !posts[0].headers.has('Authorization'))
+        assert.equal(posts[0].redirect, 'manual')
+    }
+})
+
 test('reset trims the code without folding case and signs in once only after a confirmed reset', async () => {
     for (const login of [200, 401]) {
         const { request, seen } = sample('browser', path => path === '/api/password-reset' ? reply(204) : reply(login, signed))
@@ -124,7 +141,9 @@ test('reset trims the code without folding case and signs in once only after a c
 test('account errors discard echoed credentials and conflict bodies, never retrying a failed write', async () => {
     const echo = { title: password, refusal: code, secret: newPassword }
     for (const status of [400, 401, 404, 409, 429, 501, 503, 200]) {
-        for (const [action, args] of [['register', register], ['resetPassword', reset], ['changePassword', change]]) {
+        for (const [action, args] of [
+            ['register', register], ['requestPasswordReset', reset], ['resetPassword', reset], ['changePassword', change],
+        ]) {
             const { request, seen } = sample('browser', path =>
                 path === '/api/sign-in' ? reply(200, signed) : reply(status, echo))
             if (action === 'changePassword') await request('login', { address: server, email, password })
@@ -195,7 +214,7 @@ test('an old password form cannot sign out a replacement session when its respon
 })
 
 test('a server change during an antiforgery check prevents registration and reset submissions', async () => {
-    for (const [action, args] of [['register', register], ['resetPassword', reset]]) {
+    for (const [action, args] of [['register', register], ['requestPasswordReset', reset], ['resetPassword', reset]]) {
         const pending = Promise.withResolvers()
         const sent = []
         const request = createApiTransport({

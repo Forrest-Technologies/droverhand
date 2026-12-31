@@ -530,6 +530,13 @@ export function createSession(options: ClientOptions) {
             bindOrigin(address)
             return authenticate('/api/register', body)
         },
+        async requestPasswordReset(address: string, email: string) {
+            if (person) throw new Error('Sign out before requesting a reset code.')
+            bindOrigin(address)
+            if (!origin) throw new Error('Choose a server first.')
+            const result = await raw('POST', origin, '/api/password-reset/request', { email }, true, false, true)
+            if (result.status !== 202) throw new Error('Reset request was not confirmed.')
+        },
         async resetPassword(address: string, body: PasswordReset) {
             if (person) throw new Error('Sign out before resetting a password.')
             bindOrigin(address)

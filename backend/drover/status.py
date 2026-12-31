@@ -16,6 +16,7 @@ from uuid import UUID
 import asyncpg
 from fastapi import APIRouter, Request
 
+from drover.accounts.mail import AccountMail
 from drover.accounts.routes import Authentication
 from drover.data import (
     DatabasePool,
@@ -117,6 +118,26 @@ def _search_index(index: IndexState) -> dict[str, object]:
     return row
 
 
+def _email(mail: AccountMail | None) -> dict[str, object]:
+    if mail is None or mail.sender is None:
+        return _row(
+            "Email",
+            "off",
+            "Not set up. Set Drover__Email__Smtp__Host and Drover__Email__Smtp__From "
+            "for SMTP or configure Resend. Until then an operator resets a password "
+            "with --reset-password.",
+        )
+    if mail.last_failure:
+        provider = "SMTP" if mail.sender.provider == "smtp" else "Resend"
+        return _row(
+            "Email",
+            "warning",
+            f"The last message could not be sent ({mail.last_failure}). "
+            f"Check the {provider} settings and the server log.",
+        )
+    return _row("Email", "ok", f"Sending as {mail.sender.domain}.")
+
+
 def _sandboxes(configured: bool, problem: str | None) -> dict[str, object]:
     # StatusEndpoints.Sandboxes: a provider that cannot make a sandbox right now is a problem.
     if configured and problem is not None:
@@ -148,6 +169,7 @@ def status_routes(
     policy: Policy,
     scheduler: SchedulerStatus,
     *,
+    mail: AccountMail | None = None,
     sandbox: bool,
     keys: bool,
     push: bool,
@@ -231,6 +253,7 @@ def status_routes(
                             else "No recent scheduler pass observed. Check the worker.",
                             last,
                         ),
+                        _email(mail),
                         _sandboxes(sandbox, problem),
                         _memory(memory_name, seen),
                         _row(
