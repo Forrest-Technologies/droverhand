@@ -695,3 +695,76 @@ async def test_the_upgrade_clears_due_dates_nobody_means(
             )
             == 2
         )
+
+
+async def test_shared_run_keeps_awareness_out_of_the_model_request(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from test_run_shaping_postgres import _world
+
+    async with _world(database, app_pool) as world:
+        bot = UUID(world.bot)
+        user = await database.fetchval("SELECT created_by_user_id FROM bots WHERE id=$1", bot)
+        access = Access(world.space, user, "owner")
+        await database.execute("UPDATE bots SET initiative_allowed=true WHERE id=$1", bot)
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+               SELECT $1,$2,id,'allow','current',$3 FROM tools
+               WHERE space_id=$1 AND name IN ('plan.read','plan.update') ON CONFLICT DO NOTHING""",
+            world.space,
+            bot,
+            user,
+        )
+        claim = await _claim(database, app_pool, access, bot)
+        item = await _add(app_pool, claim, "Private itinerary")
+        await database.execute("UPDATE runs SET status='completed' WHERE id=$1", claim.run)
+        assert await _record(app_pool, access, _event("flight", summary="Private flight"))
+        async with claim.scope(app_pool).begin() as work:
+            await log.note(
+                work.connection,
+                world.space,
+                user,
+                "already_raised",
+                datetime.now(UTC),
+                item=UUID(item),
+            )
+            await work.commit()
+        await world.run(str(claim.thread), "Private question")
+        assert "Private itinerary" in json.dumps(world.called[-1]["messages"])
+        assert {"plan_read", "plan_update"} <= {
+            t["function"]["name"] for t in world.called[-1]["tools"]
+        }
+
+        shared = uuid7()
+        everyone = UUID(int=0)
+        await database.execute(
+            """INSERT INTO threads(id,space_id,bot_id,owner_user_id,audience_user_id,origin)
+               VALUES($1,$2,$3,$4,$5,'chat')""",
+            shared,
+            world.space,
+            bot,
+            user,
+            everyone,
+        )
+        world.called.clear()
+        run = await world.run(str(shared), "Shared question")
+        assert (await world.status(run))["status"] == "completed"
+        assert world.called
+        for body in world.called:
+            assert not any(
+                t["function"]["name"].startswith("plan_") for t in body.get("tools") or []
+            )
+            for marker in (item, "Private itinerary", "Private flight", "already_raised"):
+                assert marker not in json.dumps(body)
+        shared_claim = Claim(run, world.space, user, "test", 1, shared, bot, everyone)
+        assert (await _plan(app_pool, shared_claim, "plan_read")).is_error
+        other = await _add_person(database, world.space, "member")
+        scope = TenantScope(app_pool.raw_pool, TenantContext(world.space, other.user_id))
+        async with scope.begin() as work:
+            messages = await work.connection.fetch(
+                "SELECT parts FROM messages WHERE thread_id=$1", shared
+            )
+            events = await work.connection.fetch("SELECT data FROM run_events WHERE run_id=$1", run)
+            assert "Shared question" in str(messages) and events
+            for marker in (item, "Private itinerary", "Private flight", "already_raised"):
+                assert marker not in str((messages, events))
