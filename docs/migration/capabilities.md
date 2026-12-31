@@ -60,10 +60,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Gap: Wave 42 adds password changes and reset codes. Live recovery remains unchecked.
 - Work package: [accounts](work-packages.md#accounts)
 - Evidence, 2026-12-20: Open registration, password changes and reset codes with sample responses. [client/browser/accountAccess.mjs](../../client/browser/accountAccess.mjs)
-- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/account-access.test.mjs](../../client/tests/account-access.test.mjs)
+- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [backend/tests/test_account_mail.py](../../backend/tests/test_account_mail.py), [client/tests/account-access.test.mjs](../../client/tests/account-access.test.mjs)
 - Current source: [client/src/AccountForms.tsx](../../client/src/AccountForms.tsx)
-- Server operations: `ChangePassword`, `ResetPassword`
-- Client actions: `changePassword`, `resetPassword`
+- Server operations: `ChangePassword`, `RequestPasswordReset`, `ResetPassword`
+- Client actions: `changePassword`, `requestPasswordReset`, `resetPassword`
 - Related issues: [#584](https://github.com/Forrest-Technologies/droverhand/issues/584)
 
 ### access.server-choice
