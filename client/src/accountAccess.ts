@@ -1,8 +1,14 @@
 import type { Params } from './client.ts'
 import { ApiError } from './http.ts'
 
-export type RegistrationStatus = { termsVersion: string | null }
-export type Registration = { displayName: string; email: string; password: string; acceptedTermsVersion: string | null }
+export type RegistrationStatus = { termsVersion: string | null; requiresEmailCode: boolean }
+export type Registration = {
+    displayName: string
+    email: string
+    password: string
+    acceptedTermsVersion: string | null
+    verificationCode?: string
+}
 export type PasswordReset = { email: string; code: string; newPassword: string }
 export type PasswordChange = { currentPassword: string; newPassword: string }
 export const minimumPassword = 12
@@ -19,7 +25,9 @@ export function registrationStatus(value: unknown): RegistrationStatus {
     if (!value || typeof value !== 'object' || !('termsVersion' in value)) {
         throw new Error('Couldn’t check registration on this server.')
     }
-    return { termsVersion: version(value.termsVersion) }
+    const requiresEmailCode = 'requiresEmailCode' in value ? value.requiresEmailCode : false
+    if (typeof requiresEmailCode !== 'boolean') throw new Error('Couldn’t check registration on this server.')
+    return { termsVersion: version(value.termsVersion), requiresEmailCode }
 }
 
 function required(value: unknown): string {
@@ -40,6 +48,7 @@ export function registration(args: Params): Registration {
         email: required(args.email),
         password: password(args.password),
         acceptedTermsVersion: version(args.acceptedTermsVersion),
+        ...(args.verificationCode === undefined ? {} : { verificationCode: required(args.verificationCode) }),
     }
 }
 
@@ -57,11 +66,13 @@ export function accountProblem(action: string, error: unknown): ApiError {
     const status = error instanceof ApiError ? error.status : 0
     if (status === 429) return new ApiError(status, 'Too many attempts. Wait a minute and try again.')
     const refused = status === 400 || status === 422
-    if (action === 'register') {
+    if (action === 'register' || action === 'startRegistration') {
         if (status === 404) return new ApiError(status, 'Registration is closed. Ask the server operator for an account.')
         if (status === 501) return new ApiError(status,
             'This server requires a verified email but can’t send verification messages yet. Ask the operator for an account.')
-        if (refused) return new ApiError(status, 'Check your name and email address, then enter your password again.')
+        if (action === 'startRegistration') return new ApiError(status,
+            'Couldn’t request a verification code. Check your email address and try again.')
+        if (refused) return new ApiError(status, 'Check your name, email address and password. If you received a verification code, check it too.')
         return new ApiError(status, 'Couldn’t confirm account creation. Try signing in before creating another account.')
     }
     if (action === 'requestPasswordReset') {

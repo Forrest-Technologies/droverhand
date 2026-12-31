@@ -39,6 +39,7 @@ _ACCOUNT_PATHS = frozenset(
         "/api/setup",
         "/api/sign-in",
         "/api/register",
+        "/api/register/start",
         "/api/account/password",
         "/api/account/appearance",
         "/api/account/style",

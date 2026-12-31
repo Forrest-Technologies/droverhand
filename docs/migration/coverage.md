@@ -105,8 +105,8 @@ These are new work, not regressions.
 
 | Source | Entries | Mapped |
 | --- | --- | --- |
-| [v1 operations](../../contracts/openapi/v1.json) | 403 | 403 |
-| [Client actions](../../client/src/actions.ts) | 371 | 371 |
+| [v1 operations](../../contracts/openapi/v1.json) | 404 | 404 |
+| [Client actions](../../client/src/actions.ts) | 372 | 372 |
 | [Bot settings](../../client/bot-editor-inventory.json) | 77 | 77 |
 | Old routes | 35 | 35 |
 

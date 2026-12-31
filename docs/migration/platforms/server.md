@@ -32,7 +32,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | --- | --- | --- |
 | [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | 2 | Implemented |
 | [Sign in, restore a session and sign out](../capabilities.md#accesssign-in) | 6 | Implemented |
-| [Create an account where registration is open](../capabilities.md#accessregistration) | 2 | Missing |
+| [Create an account where registration is open](../capabilities.md#accessregistration) | 3 | Missing |
 | [Change a password or use a reset code](../capabilities.md#accesspassword) | 3 | Missing |
 | [Switch between spaces](../capabilities.md#accessspaces) | 1 | Implemented |
 | [Read, send, stream and stop in a conversation](../capabilities.md#chatconversation) | 16 | Implemented |

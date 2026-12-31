@@ -19,6 +19,7 @@ SESSIONS_ENDED_CHANNEL = "drover_sessions_ended"
 """Carries a user id after sessions of that person end, so open streams check at once."""
 
 _LOG = logging.getLogger(__name__)
+REGISTRATION_REFUSAL = "That email cannot be used to register."
 _RESET_ATTEMPTS = 5
 _RESET_ITERATIONS = 100_000
 _RESET_DECOY_SALT = bytes(16)
@@ -43,6 +44,19 @@ async def _announce_ended(work: TenantWork, user: UUID) -> None:
     await work.connection.execute("SELECT pg_notify($1, $2)", SESSIONS_ENDED_CHANNEL, user.hex)
 
 
+def valid_account_email(email: str) -> bool:
+    return (
+        len(email) <= 256
+        and email.count("@") == 1
+        and not email.startswith("@")
+        and not email.endswith("@")
+        and all(
+            c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._@+"
+            for c in email
+        )
+    )
+
+
 class Accounts:
     def __init__(self, pool: DatabasePool) -> None:
         self._pool = pool
@@ -59,29 +73,32 @@ class Accounts:
         return await self._create(email, display_name, password, first=True, terms=None)
 
     async def register(
-        self, email: str, display_name: str, password: str, terms: str | None
+        self,
+        email: str,
+        display_name: str,
+        password: str,
+        terms: str | None,
+        *,
+        verified: bool = False,
     ) -> Identity:
-        try:
-            return await self._create(email, display_name, password, first=False, terms=terms)
-        except asyncpg.UniqueViolationError as exc:
-            raise Problem(400, "That email cannot be used to register.") from exc
+        return await self._create(
+            email, display_name, password, first=False, terms=terms, verified=verified
+        )
 
     async def _create(
-        self, email: str, display_name: str, password: str, *, first: bool, terms: str | None
+        self,
+        email: str,
+        display_name: str,
+        password: str,
+        *,
+        first: bool,
+        terms: str | None,
+        verified: bool = False,
     ) -> Identity:
         if not display_name.strip() or len(display_name.encode("utf-16-le")) > 400:
             raise Problem(400, "A display name of up to 200 characters is required.")
-        if (
-            len(email) > 256
-            or email.count("@") != 1
-            or email.startswith("@")
-            or email.endswith("@")
-            or any(
-                c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._@+"
-                for c in email
-            )
-        ):
-            raise Problem(400, "Invalid email address.")
+        if not valid_account_email(email):
+            raise Problem(400, "Invalid email address." if first else REGISTRATION_REFUSAL)
         if len(password.encode("utf-16-le")) < 24:
             raise Problem(400, "Passwords must be at least 12 characters.")
         identity = Identity(uuid4(), uuid4(), secrets.token_hex(20).upper())
@@ -92,18 +109,22 @@ class Accounts:
             await db.execute("SELECT pg_advisory_xact_lock($1)", 0x44524F5645520002)
             if bool(await db.fetchval("SELECT user_count FROM sys.health()")) == first:
                 raise Problem(404)
-            await db.execute(
+            created = await db.fetchval(
                 """INSERT INTO users(id,email,normalized_email,user_name,normalized_user_name,
                     password_hash,security_stamp,concurrency_stamp,email_confirmed,phone_number_confirmed,
                     two_factor_enabled,lockout_enabled,access_failed_count)
-                VALUES ($1,$2::text,$3,$2,$3,$4,$5,$6,false,false,false,true,0)""",
+                VALUES ($1,$2::text,$3,$2,$3,$4,$5,$6,$7,false,false,true,0)
+                ON CONFLICT (normalized_user_name) DO NOTHING RETURNING id""",
                 identity.user_id,
                 email,
                 email.upper(),
                 hashed,
                 identity.stamp,
                 str(uuid4()),
+                verified,
             )
+            if created is None:
+                raise Problem(400, REGISTRATION_REFUSAL)
             if terms is not None:
                 await db.execute(
                     "UPDATE users SET terms_version=$2,terms_accepted_at=now() WHERE id=$1",
@@ -443,6 +464,16 @@ class Accounts:
             )
             await work.commit()
             return user
+
+    async def registered_address(self, email: str) -> str | None:
+        user = await self._find_user(email)
+        if not user:
+            return None
+        async with self._begin(user) as work:
+            address: str | None = await work.connection.fetchval(
+                "SELECT email FROM users WHERE id=$1", user
+            )
+            return address
 
     async def issue_reset(self, email: str) -> str | None:
         issued = await self.reset_for_delivery(email)

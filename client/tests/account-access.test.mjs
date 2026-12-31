@@ -51,9 +51,14 @@ test('registration availability reads a valid v1 policy without binding or remem
     assert.equal(await status(), null)
     for (const termsVersion of [null, 'Sample-2026']) {
         response = reply(200, { termsVersion, ignored: code })
-        assert.deepEqual(await status(), { termsVersion })
+        assert.deepEqual(await status(), { termsVersion, requiresEmailCode: false })
+        response = reply(200, { termsVersion, requiresEmailCode: true })
+        assert.deepEqual(await status(), { termsVersion, requiresEmailCode: true })
     }
-    for (const body of [null, {}, { termsVersion: false }, { termsVersion: ' ' }, { termsVersion: 'x'.repeat(65) }]) {
+    for (const body of [
+        null, {}, { termsVersion: false }, { termsVersion: ' ' }, { termsVersion: 'x'.repeat(65) },
+        { termsVersion: null, requiresEmailCode: 'false' },
+    ]) {
         response = reply(200, body)
         await assert.rejects(status(), /check registration/)
     }
@@ -105,6 +110,21 @@ test('browser registration sends the accepted version and password exactly once,
     assert.ok(changed.currentPassword === password && changed.newPassword === newPassword)
 })
 
+test('verified registration requests a code before submitting it with the account details', async () => {
+    const { request, seen } = sample('browser', path => path === '/api/register/start' ? reply(202) : reply(201, signed))
+    await request('startRegistration', { ...register, code })
+    await assert.rejects(request('register', { ...register, verificationCode: ' ' }))
+    await request('register', { ...register, verificationCode: ' ' + code + ' ' })
+    const posts = seen.filter(r => r.method === 'POST')
+    assert.deepEqual(posts.map(r => r.path), ['/api/register/start', '/api/register'])
+    assert.deepEqual(JSON.parse(posts[0].body), { email })
+    assert.ok(JSON.parse(posts[1].body).verificationCode === code)
+    for (const post of posts) {
+        assert.ok(post.headers.has('X-XSRF-TOKEN') && !post.headers.has('Authorization'))
+        safe(post.url)
+    }
+})
+
 test('requesting a reset code sends only the email and a request token without signing in', async () => {
     for (const mode of ['browser', 'device']) {
         const { request, seen } = sample(mode, () => reply(202))
@@ -142,7 +162,8 @@ test('account errors discard echoed credentials and conflict bodies, never retry
     const echo = { title: password, refusal: code, secret: newPassword }
     for (const status of [400, 401, 404, 409, 429, 501, 503, 200]) {
         for (const [action, args] of [
-            ['register', register], ['requestPasswordReset', reset], ['resetPassword', reset], ['changePassword', change],
+            ['startRegistration', register], ['register', register], ['requestPasswordReset', reset],
+            ['resetPassword', reset], ['changePassword', change],
         ]) {
             const { request, seen } = sample('browser', path =>
                 path === '/api/sign-in' ? reply(200, signed) : reply(status, echo))

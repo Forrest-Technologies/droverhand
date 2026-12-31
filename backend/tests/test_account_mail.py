@@ -1,8 +1,11 @@
 """Exercise account mail through the cookie API, real account storage and an offline sender."""
 
+import asyncio
 import secrets
+import time
 from uuid import uuid4
 
+import asyncpg
 import httpx
 import pytest
 from cryptography.fernet import Fernet
@@ -158,3 +161,84 @@ async def test_status_tracks_delivery_without_disclosing_the_recipient(
                     assert "Rejected" in row["summary"] and "SMTP" in row["summary"]
                 else:
                     assert "--reset-password" in row["summary"]
+
+
+def _verification_policy() -> Policy:
+    return Policy.resolve(
+        overrides={
+            "OpenRegistration": "true",
+            "RequireEmailVerification": "true",
+            "AllowPrivateAddresses": "false",
+        }
+    )
+
+
+async def test_registration_requires_a_current_code_for_the_same_mailbox(
+    app_pool: DatabasePool,
+    database: asyncpg.Connection,
+    mailbox: Mailbox,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    first = f"{uuid4()}@example.test"
+    new = f"{uuid4()}@example.test"
+    accounts = Accounts(app_pool)
+    async with _client(app_pool, _verification_policy()) as client:
+        path = "/api/register/start"
+        headers = await _csrf(client)
+        assert (await client.post(path, headers=headers, json={"email": new})).status_code == 404
+        await accounts.create_first(first, "Owner", secrets.token_urlsafe(20))
+        assert (await client.get("/api/register")).json() == {
+            "termsVersion": None,
+            "requiresEmailCode": True,
+        }
+        for email in (first, new, "isn't-supported@example.test"):
+            response = await client.post(path, headers=headers, json={"email": email})
+            assert response.status_code == 202 and not response.content
+        existing, registration = mailbox.messages
+        assert "already have an account" in existing.text and existing.to == first
+        assert registration.to == new
+        code = registration.text.splitlines()[2]
+        assert code not in caplog.text and new not in caplog.text
+        body = {"email": new, "displayName": "New user", "password": secrets.token_urlsafe(20)}
+        rejected = []
+        for change in (
+            {},
+            {"verificationCode": secrets.token_urlsafe(12)},
+            {"email": first, "verificationCode": code},
+        ):
+            rejected.append(
+                await client.post("/api/register", headers=headers, json={**body, **change})
+            )
+        body["verificationCode"] = code
+        with monkeypatch.context() as clock:
+            now = time.time()
+            clock.setattr(time, "time", lambda: now + 1801)
+            rejected.append(await client.post("/api/register", headers=headers, json=body))
+        responses = await asyncio.gather(
+            *(client.post("/api/register", headers=headers, json=body) for _ in range(2))
+        )
+        success, duplicate = sorted(responses, key=lambda response: response.status_code)
+        assert success.status_code == 201
+        rejected.append(duplicate)
+        assert all(r.status_code == 400 and r.content == rejected[0].content for r in rejected)
+        assert await database.fetchval("SELECT email_confirmed FROM users WHERE email=$1", new)
+
+
+async def test_registration_verification_fails_closed_without_sender(
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("drover.app.load_sender", lambda: None)
+    await Accounts(app_pool).create_first(
+        f"{uuid4()}@example.test", "Owner", secrets.token_urlsafe(20)
+    )
+    async with _client(app_pool, _verification_policy()) as client:
+        headers = await _csrf(client)
+        body = {
+            "email": f"{uuid4()}@example.test",
+            "password": secrets.token_urlsafe(20),
+            "displayName": "New user",
+        }
+        for path in ("/api/register/start", "/api/register"):
+            assert (await client.post(path, headers=headers, json=body)).status_code == 501

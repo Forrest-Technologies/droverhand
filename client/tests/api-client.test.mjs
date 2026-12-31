@@ -505,7 +505,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...spaceRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
         'saveAttachment', 'openHtmlPreview',
-        'checkServer', 'setupStatus', 'createFirstAccount', 'registrationStatus', 'register',
+        'checkServer', 'setupStatus', 'createFirstAccount', 'registrationStatus', 'startRegistration', 'register',
         'requestPasswordReset', 'resetPassword', 'changePassword',
         ...toolConnectionWrites, 'toolCatalog', 'listApiOperations',
         ...starterTemplateActions,

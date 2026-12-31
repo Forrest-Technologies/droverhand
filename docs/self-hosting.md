@@ -176,7 +176,7 @@ The provider list on Connect a model includes servers that run on a computer of 
 ## Before you expose it
 
 - Finish setup before making DroverHand available over the internet. Read the one-time code from `docker compose logs drover`.
-- Leave open registration off for a private server.
+- Leave open registration off for a private server. With open registration, immediate sign-up reveals whether an address already has an account. Set up [account email](#account-email) and enable `Drover__Policy__Rules__RequireEmailVerification` on the API to require a 30-minute code before sign-up. Without a sender, that setting blocks registration.
 - Set `Drover__Policy__Rules__AllowPrivateAddresses=false` on the `drover` service if you do not need model and tool connections to private networks. DroverHand refuses to start with open registration and private addresses both enabled. The services you name in the server's own configuration (the speech container of `compose.voice.yaml`, a search service beside the server) keep working either way: the rule covers addresses a space, a person, or a bot supplies, not yours.
 - Keep database and key ring backups private. Together they can be used to read stored secrets.
 

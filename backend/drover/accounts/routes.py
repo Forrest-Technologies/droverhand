@@ -10,7 +10,7 @@ from starlette.background import BackgroundTask
 
 from drover.accounts.credentials import LIFETIME, Identity, Tickets
 from drover.accounts.mail import AccountMail
-from drover.accounts.service import Accounts
+from drover.accounts.service import REGISTRATION_REFUSAL, Accounts
 from drover.http import Problem
 from drover.policy import Policy
 from drover.precedence import admitted
@@ -31,6 +31,7 @@ class SignIn(BaseModel):
 class Registration(SignIn):
     displayName: str
     acceptedTermsVersion: str | None = None
+    verificationCode: SecretStr | None = None
 
 
 class Setup(SignIn):
@@ -219,26 +220,54 @@ def account_routes(
         await auth.require(request)
         return policy.status()
 
-    @router.get("/register")
-    async def registration() -> dict[str, str | None]:
+    async def registration_terms() -> str | None:
         if not policy.enabled("OpenRegistration") or await auth.accounts.setup_open():
             raise Problem(404)
-        return {"termsVersion": policy.terms if policy.enabled("RequireTermsAcceptance") else None}
+        return policy.terms if policy.enabled("RequireTermsAcceptance") else None
+
+    def require_sender() -> None:
+        if mail.sender is None:
+            raise Problem(
+                501, "Registration needs email verification, and this server cannot send email yet."
+            )
+
+    @router.get("/register")
+    async def registration() -> dict[str, str | bool | None]:
+        return {
+            "termsVersion": await registration_terms(),
+            "requiresEmailCode": policy.enabled("RequireEmailVerification"),
+        }
+
+    @router.post("/register/start", status_code=202)
+    async def start_registration(request: Request, body: EmailRequest) -> Response:
+        await auth.identify(request, cookie_only=True)
+        await registration_terms()
+        if not policy.enabled("RequireEmailVerification"):
+            raise Problem(404)
+        require_sender()
+        return Response(
+            status_code=202,
+            background=BackgroundTask(
+                mail.registration, body.email.get_secret_value(), auth.tickets
+            ),
+        )
 
     @router.post("/register", status_code=201)
     async def register(
         request: Request, response: Response, body: Registration
     ) -> dict[str, object]:
         await auth.identify(request, cookie_only=True)
-        terms = (await registration())["termsVersion"]
-        if policy.enabled("RequireEmailVerification"):
-            raise Problem(
-                501, "Registration needs email verification, and this server cannot send email yet."
-            )
+        terms = await registration_terms()
+        verify = policy.enabled("RequireEmailVerification")
+        if verify:
+            require_sender()
+            code = body.verificationCode.get_secret_value() if body.verificationCode else None
+            if not mail.verified(body.email, code, auth.tickets):
+                raise Problem(400, REGISTRATION_REFUSAL)
         if terms is not None and terms != body.acceptedTermsVersion:
             raise Problem(400, f"You need to accept the current terms of service, version {terms}.")
         identity = await auth.accounts.register(
-            body.email, body.displayName, body.password.get_secret_value(), terms
+            body.email, body.displayName, body.password.get_secret_value(), terms, verified=verify
         )
         auth.cookies(response, identity)
         response.headers["location"] = "/api/session"

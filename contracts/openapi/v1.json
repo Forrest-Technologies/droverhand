@@ -9994,6 +9994,12 @@
           },
           "password": {
             "type": "string"
+          },
+          "verificationCode": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
         "required": [
@@ -10007,6 +10013,9 @@
       "RegistrationStatus": {
         "description": "What registration asks of a new person: the version of the terms they must accept, or null when none is asked.\nThe endpoint answers 404 when this server does not take registrations.",
         "properties": {
+          "requiresEmailCode": {
+            "type": "boolean"
+          },
           "termsVersion": {
             "type": [
               "null",
@@ -13947,6 +13956,17 @@
         ],
         "type": "object"
       },
+      "StartRegistrationRequest": {
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
       "StarterListing": {
         "properties": {
           "id": {
@@ -15780,7 +15800,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.5.0"
+    "version": "1.6.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -17009,6 +17029,35 @@
           },
           "404": {
             "description": "Not Found"
+          }
+        },
+        "tags": [
+          "RegistrationEndpoints"
+        ]
+      }
+    },
+    "/api/register/start": {
+      "post": {
+        "operationId": "StartRegistration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "Email is not configured"
           }
         },
         "tags": [

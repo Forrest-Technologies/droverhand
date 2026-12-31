@@ -567,7 +567,10 @@ async def test_registration(database: asyncpg.Connection, app_pool: DatabasePool
         await Accounts(app_pool).create_first(
             f"{uuid4()}@example.test", "Example", secrets.token_urlsafe(20)
         )
-        assert (await client.get("/api/register")).json() == {"termsVersion": "v2"}
+        assert (await client.get("/api/register")).json() == {
+            "termsVersion": "v2",
+            "requiresEmailCode": False,
+        }
         await client.get("/api/antiforgery")
         headers = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
         body = {
