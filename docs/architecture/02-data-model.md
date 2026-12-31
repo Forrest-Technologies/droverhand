@@ -43,6 +43,7 @@ What is shared by the whole space, and has no audience column: bots, grants, con
 | `push_subscriptions` | User-owned | `user_id`, `endpoint`, `public_key`, `auth_secret` | A device belongs to a person, not to a space. Unique per person and endpoint, so one shared browser can be on for two people. |
 | `expo_push_registrations` | User-owned | `user_id`, `installation_id`, `token`, ticket fields | An Expo installation belongs to a person. Unique per person and installation, and unique by token so one token wakes one person. |
 | `user_appearance` | User-owned | `user_id`, `theme_id`, `mode`, `accent`, `liveness`, `updated_at` | One account-wide theme choice, with how a working bot shows it works. The user policy makes it follow the person across spaces without exposing it to another account. |
+| `bot_pins` | Space-owned, one person | `space_id`, `audience_user_id`, `bot_id`, `pinned_at` | One member’s Chats shortcuts. The first three columns form the primary key. The roster joins the current member’s pins and omits removed bots. Pinning again preserves the original time. |
 | `bot_push_mutes` | Space-owned, audience | `bot_id`, `audience_user_id` = the person | One person's choice that a bot does not notify them. No row: it may. |
 
 ### Roles

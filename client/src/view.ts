@@ -507,6 +507,7 @@ function projectBot(value: unknown): Bot {
         status: required(record, 'status', 'bot'),
         model: required(record, 'model', 'bot'),
     }
+    if (typeof record.pinnedAt === 'string' && Number.isFinite(Date.parse(record.pinnedAt))) bot.pinnedAt = record.pinnedAt
     if (typeof record.descriptionForBots === 'string' && record.descriptionForBots) bot.purpose = record.descriptionForBots
     if (typeof record.parentBotId === 'string') bot.parentBotId = record.parentBotId
     const character = readCharacter(avatar.character)

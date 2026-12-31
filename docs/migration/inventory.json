@@ -1628,6 +1628,7 @@
       },
       "tested": "server",
       "operations": [
+        "SetBotPin",
         "SearchMessages",
         "ListRecentSearches",
         "RecordRecentSearch",
@@ -1636,6 +1637,7 @@
       ],
       "actions": [
         "inbox",
+        "setBotPin",
         "search",
         "recentSearches",
         "recordSearch",
@@ -1656,6 +1658,8 @@
         "client/tests/index.test.mjs",
         "client/tests/conversation.test.mjs",
         "client/tests/conversation-search.test.mjs",
+        "client/tests/pinned-bots.test.mjs",
+        "backend/tests/test_bots_postgres.py",
         "client/tests/search-actions.test.mjs",
         "client/tests/snippet.test.mjs",
         "backend/tests/test_conversation_search_filters.py",

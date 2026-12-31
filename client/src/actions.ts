@@ -135,6 +135,7 @@ export const implementedActions = [
     'appearance',
     ...chatAttachmentActions,
     'bots',
+    'setBotPin',
     'createFirstAccount',
     'registrationStatus',
     'startRegistration',
@@ -251,6 +252,7 @@ async function dispatch(
         return undefined
     }
     const spaceBound = [
+        'setBotPin',
         ...chatAttachmentActions,
         ...toolConnectionWrites,
         ...starterTemplateWrites,
@@ -398,6 +400,10 @@ async function dispatch(
         })
     }
     if (action === 'bots') return client.listBots()
+    if (action === 'setBotPin') {
+        if (typeof args.pinned !== 'boolean') throw new Error('Choose whether to pin the bot.')
+        return client.setBotPin(text(args, 'bot', 'Choose a bot first.'), args.pinned)
+    }
     if (action === 'inbox') return client.listThreads()
     if (action === 'open') return client.openMainThread(text(args, 'bot', 'Choose a bot first.'))
     if (action === 'seen') return client.markSeen(text(args, 'thread', 'Choose a conversation first.'))
