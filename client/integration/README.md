@@ -131,3 +131,18 @@ Two sibling opt-in harnesses share the same Python server bootstrap (`client/int
 - Sentence-rule drafting, judged dry-runs, enabling a schedule, run-once, and incoming-call routines
 - Device and browser host verification before maintainers retire the rollback `index.js` entry
 - npm test and npm run check, which stay offline and never start this harness
+
+## Bot exchange history
+
+From the repository root with the same backend environment, a local Chromium installation and the browser test dependencies available, run
+
+```sh
+(cd client && npm ci && npm run browser)
+DROVER_PROOF_DIR="$(mktemp -d)" node client/integration/duo-host.mjs --exchanges
+```
+
+The command starts two disposable workers so two callers can contact the same bot at once. It creates a sample astronomy club, opens Chats at 360 and 1280 px in both themes and records numbered screenshots in the chosen directory. Give it an empty directory. The numbers are temporary overlays on the sample browser view.
+
+The captain delegates to the scout, who messages the reviewer. In the middle view, read the incoming request (1), follow-up (2), reviewer's answer (3) and reply to the captain (4). The two outside views each show only one exchange. The test holds the reviewer, reloads one viewer and withholds another viewer's event stream until the run ends. It checks that reconnection recovers the reply.
+
+The inspector check holds and fails one history read, then reloads it against the server and checks focus on desktop. The historical check requests an ordinary page without the exchange option and opens the combined note by keyboard. The outcomes check fails one sample model call and cancels another in progress. In the parallel view the second caller gets an answer before the first. Each question and reply must appear once, in the order it occurred.

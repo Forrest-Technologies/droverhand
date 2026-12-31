@@ -14,7 +14,8 @@ import { sampleAltModelId, sampleModelId, startDuoSampleModel } from './duo-mode
 import { databaseSettings, postgresImage, python, servingSettings, writeKeys } from './python-server.mjs'
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const gallery = process.argv.includes('--readme') ? await import('../../docs/images/readme/scenes.mjs') : null
+const gallery = process.argv.includes('--exchanges') ? await import('./bot-exchanges.mjs')
+    : process.argv.includes('--readme') ? await import('../../docs/images/readme/scenes.mjs') : null
 const sampleEmail = 'sample.1854.duo@example.test'
 const sampleName = gallery ? 'Sample astronomy club' : 'Sample 1854 duo'
 const sampleBot = gallery?.lead ?? 'Sample bot 1854 duo'
@@ -90,6 +91,10 @@ async function main() {
     await waitForReady(origin, owned.server)
     owned.worker = startProcess(['--worker'], serving, workerLog)
     watchProcess(owned.worker, 'WORKER_EXIT')
+    if (process.argv.includes('--exchanges')) {
+        const second = startProcess(['--worker'], serving, path.join(owned.work, 'second-worker.log'))
+        watchProcess(second, 'SECOND_WORKER_EXIT')
+    }
 
     const setupCode = await waitForSetupCode(serverLog)
     await bootstrapSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
