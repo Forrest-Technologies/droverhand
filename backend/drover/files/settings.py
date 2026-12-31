@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from drover.policy import Policy
+from drover.policy import DEFAULT, Policy
 
 
 def _positive(name: str, default: int) -> int:
@@ -26,13 +26,6 @@ def _origin(name: str) -> str | None:
     return value.rstrip("/")
 
 
-def _enabled(name: str) -> bool:
-    value = os.environ.get(name, "false").strip().lower()
-    if value not in {"true", "false"}:
-        raise ValueError(f"{name} must be true or false.")
-    return value == "true"
-
-
 @dataclass(frozen=True, slots=True)
 class FileSettings:
     root: Path
@@ -44,6 +37,7 @@ class FileSettings:
     sandbox_available: bool = False
     unsent_upload_days: int = 7
     max_document_pages: int = 500
+    policy: Policy = DEFAULT
 
     def constrained(self, policy: Policy) -> "FileSettings":
         def maximum(key: str, configured: int, factor: int = 1) -> int:
@@ -53,6 +47,7 @@ class FileSettings:
         space = maximum("MaxSpaceFileMegabytes", self.max_space_bytes, 1 << 20)
         return replace(
             self,
+            policy=policy,
             max_file_bytes=min(space, maximum("MaxFileBytes", self.max_file_bytes)),
             max_space_bytes=space,
             max_files_per_message=maximum("MaxFilesPerMessage", self.max_files_per_message),
@@ -68,7 +63,7 @@ class FileSettings:
             raise ValueError("The per-message file limit must be positive.")
 
     @classmethod
-    def from_environment(cls) -> "FileSettings":
+    def from_environment(cls, *, sandbox_available: bool = False) -> "FileSettings":
         root = Path(os.environ.get("Files__Root", "/var/lib/drover/files"))
         return cls(
             root=root,
@@ -78,5 +73,5 @@ class FileSettings:
             max_files_per_message=_positive("Policy__MaxFilesPerMessage", 10),
             preview_origin=_origin("Preview__Origin"),
             app_origin=_origin("App__Origin"),
-            sandbox_available=_enabled("Sandbox__Available"),
+            sandbox_available=sandbox_available,
         )

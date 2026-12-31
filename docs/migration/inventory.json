@@ -2663,6 +2663,18 @@
       ],
       "operations": [
         "ListProjects",
+        "CommentOnBoardCard",
+        "ConfigureProjectBoard",
+        "SetBoardPreference",
+        "CreateBoardCard",
+        "EditBoardCard",
+        "ReadBoardCard",
+        "ReadProjectBoard",
+        "ConfirmBoardPull",
+        "ConnectBoardRepository",
+        "DeliverRepositoryEvents",
+        "ReadBoardRepositories",
+        "RemoveBoardRepository",
         "CreateProject",
         "GetProject",
         "UpdateProject",
@@ -2673,6 +2685,17 @@
         "projects",
         "project",
         "getProject",
+        "commentOnBoardCard",
+        "configureBoard",
+        "setBoardPreference",
+        "createBoardCard",
+        "editBoardCard",
+        "projectBoard",
+        "readBoardCard",
+        "boardRepositories",
+        "confirmBoardPull",
+        "connectBoardRepository",
+        "removeBoardRepository",
         "createProject",
         "editProject"
       ],
@@ -2686,6 +2709,8 @@
         "src/Drover.Native/Pages/Projects/ProjectPage.cs"
       ],
       "sources": [
+        "client/src/ProjectBoard.tsx",
+        "client/src/BoardRepositories.tsx",
         "client/src/ProjectView.tsx"
       ],
       "tests": [

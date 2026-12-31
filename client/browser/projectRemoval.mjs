@@ -138,7 +138,7 @@ async function check(page, origin, width) {
         await openMore(page)
         await act('Projects')
         await act(project.name)
-        await act('Files')
+        await act('Project files')
     }
     async function download() {
         const saved = page.waitForEvent('download')
@@ -246,7 +246,7 @@ async function check(page, origin, width) {
     assert.equal(await button('Remove project').count(), 0)
     files = []
     await act('Refresh project')
-    await act('Files')
+    await act('Project files')
     await fit('No shared files.')
     stale = true
     await act('Refresh project')

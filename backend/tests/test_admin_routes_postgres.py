@@ -120,6 +120,8 @@ async def test_member_is_refused_every_admin_operation(
     bearer = {"Authorization": "Bearer " + tickets.issue("access", member)}
 
     def fill(match: re.Match[str]) -> str:
+        if match.group(1) == "number":
+            return "1"
         name = match.group(1).split(":")[0]
         return str(space if name == "space_id" else bot if name == "bot_id" else uuid4())
 
@@ -201,6 +203,8 @@ async def test_who_is_asking_is_settled_before_what_they_sent(
         }
 
     def fill(match: re.Match[str]) -> str:
+        if match.group(1) == "number":
+            return "1"
         return str(space if match.group(1).split(":")[0] == "space_id" else uuid4())
 
     wrong = []
@@ -235,7 +239,7 @@ async def test_who_is_asking_is_settled_before_what_they_sent(
                         )
                         if response.status_code != expected:
                             wrong.append((who, name, body, response.status_code, expected))
-    assert (checked, admins) == (128, 77)
+    assert (checked, admins) == (134, 79)
     assert not wrong, wrong
     # Nothing a refused or invalid request tried was kept.
     assert await database.fetchval("SELECT count(*) FROM audit_log") == before

@@ -96,6 +96,27 @@ class SeedRow:
         return self.placement.user
 
 
+_card_numbers = itertools.count(3)
+
+
+def board_card(seed: SeedRow) -> Row:
+    # A card has one assignee. Exercise each foreign key with its own assignment.
+    bot = seed.parent("bots")
+    member = seed.parent("memberships")
+    return {
+        "project_id": seed.parent("projects"),
+        "number": next(_card_numbers),
+        "request_id": uuid7(),
+        "creator": seed.user,
+        "title": unique("card"),
+        **(
+            {"bot_id": bot}
+            if seed.parent_space_id("bots") != seed.placement.space_id
+            else {"member_id": member}
+        ),
+    }
+
+
 def unique(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex}"
 
@@ -196,13 +217,16 @@ def _run(seed: SeedRow) -> Row:
     run_id = uuid7()
     return {
         "id": run_id,
+        "board_project_id": seed.parent("board_cards", "project_id"),
+        "board_number": seed.parent("board_cards", "number"),
+        "board_revision": 1,
         "thread_id": uuid7(),
         "bot_id": seed.parent("bots"),
         "principal_user_id": seed.user,
         "trigger": "message",
         "root_run_id": run_id,
         "depth": 0,
-        "status": "queued",
+        "status": "completed",
         "tainted": False,
         "attempt": 0,
         "last_event_seq": 0,
@@ -381,6 +405,63 @@ SEEDERS: Mapping[str, Seeder] = {
             "name": unique("project"),
             "instructions": "",
             "knowledge_base_id": seed.parent("knowledge_bases"),
+        },
+    ),
+    "board_sources": Seeder(
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "project_id": seed.parent("projects"),
+            "account_id": seed.parent("git_accounts"),
+            "host": "fixture",
+            "review_member": seed.parent("memberships"),
+            "review_bot": seed.parent("bots"),
+            "installation": unique("account"),
+            "repository": unique("repository"),
+            "name": "sample",
+        },
+    ),
+    "board_events": Seeder(
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "source_id": seed.parent("board_sources"),
+            "kind": "commit",
+            "object_key": unique("object"),
+            "head": unique("revision"),
+            "happened": datetime.now(UTC),
+        },
+    ),
+    "board_cards": Seeder(
+        S,
+        board_card,
+        extra_rows=lambda seed: [
+            {
+                "project_id": seed.parent("projects"),
+                "number": 2,
+                "request_id": uuid7(),
+                "creator": seed.user,
+                "title": unique("card"),
+                "bot_id": seed.parent("bots"),
+            }
+        ],
+    ),
+    "board_links": Seeder(
+        S,
+        lambda seed: {
+            "project_id": seed.parent("board_cards", "project_id"),
+            "child": seed.parent("board_cards", "number"),
+            "parent": 2,
+        },
+    ),
+    "board_comments": Seeder(
+        S,
+        lambda seed: {
+            "project_id": seed.parent("board_cards", "project_id"),
+            "number": seed.parent("board_cards", "number"),
+            "id": uuid7(),
+            "author": seed.user,
+            "body": unique("comment"),
         },
     ),
     # --- Knowledge ---

@@ -43,6 +43,10 @@ async def request_cancel(
     elif run["status"] in ("queued", "waiting") and visible:
         await place_trigger(work, run)
         await finish_cancelled(pool, work, run, [r["id"] for r in affected])
+        if run["board_number"] is not None:
+            from drover.board_runs import stopped
+
+            await stopped(work, run)
     await db.execute("SELECT pg_notify('drover_runs','')")
 
 
