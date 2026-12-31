@@ -126,6 +126,15 @@ class PhoneScreen(
     override val isPaused: Boolean
         get() = CompanionRuntime.isPaused()
 
+    override val setupProblem: String?
+        get() = when {
+            ScreenService.current()?.phoneScreen !== this ->
+                "This phone's screen service is off. Turn on DroverHand Companion in Android Accessibility settings."
+            !ScreenNotices.notificationsReady(service) ->
+                "Turn on screen status and permission notifications for DroverHand Companion."
+            else -> null
+        }
+
     override val phoneName: String
         get() = Build.MODEL?.takeIf { it.isNotBlank() } ?: "this phone"
 
@@ -795,6 +804,7 @@ class PhoneScreen(
     private fun checkAvailable() {
         if (isPaused) throw ConnectorRefusedException(PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
         if (isLocked) throw ConnectorRefusedException(PhoneGuide.LOCKED_GUIDE_SENTENCE, ConnectorRefusalCodes.NEEDS_PERSON)
+        setupProblem?.let { throw ConnectorRefusedException(it, ConnectorRefusalCodes.NEEDS_PERSON) }
     }
 
     private fun visibleWindows(): List<AccessibilityWindowInfo> {

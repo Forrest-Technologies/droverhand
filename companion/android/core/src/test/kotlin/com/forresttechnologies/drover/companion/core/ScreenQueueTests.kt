@@ -1,5 +1,8 @@
 package com.forresttechnologies.drover.companion.core
 
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -24,6 +27,7 @@ class ScreenQueueTests {
     private class FakeScreen : ScreenDriver {
         override val displayWidth: Int = 1080
         override val displayHeight: Int = 2400
+        override var setupProblem: String? = null
         var locked: Boolean = false
         var paused: Boolean = false
         override val isLocked: Boolean get() = locked
@@ -356,6 +360,42 @@ class ScreenQueueTests {
         json(outcome)[key]?.jsonPrimitive?.intOrNull
     private fun flag(outcome: LocalJobOutcome, key: String): Boolean =
         json(outcome)[key]?.jsonPrimitive?.booleanOrNull ?: false
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun losingScreenSetupBetweenStepsStopsActionsAndCapture() = runTest {
+        val harness = Harness()
+        harness.screen.onAction = { harness.screen.setupProblem = "Turn notifications back on." }
+        val result = runQueue(
+            harness,
+            """[{"do":"click","element":"e12"},{"do":"click","element":"e13"}]""",
+            ""","picture":true""",
+        )
+        assertEquals(number(result, "ran"), 1)
+        assertEquals(text(result, "reason"), ConnectorRefusalCodes.NEEDS_PERSON)
+        assertEquals(harness.screen.calls, listOf("click"))
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun cancellationBetweenImmediateActionsStopsTheQueue() = runTest {
+        val harness = Harness()
+        harness.screen.onAction = { currentCoroutineContext().cancel() }
+        val work = launch {
+            runQueue(harness, """[{"do":"click","element":"e12"},{"do":"click","element":"e13"}]""")
+        }
+        work.join()
+        assertTrue(work.isCancelled)
+        assertEquals(harness.screen.calls, listOf("click"))
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun lockDuringWaitStopsEvenWithoutAFinalRead() = runTest {
+        val harness = Harness()
+        harness.onSleep = { harness.screen.locked = true }
+        val result = runQueue(harness, """[{"do":"wait","ms":200}]""", ""","read":false""")
+        assertEquals(number(result, "ran"), 0)
+        assertEquals(text(result, "reason"), ConnectorRefusalCodes.NEEDS_PERSON)
+        assertEquals(harness.now, 80L)
+    }
 
     @Test(groups = ["ScreenQueueTests"])
     fun pythonPilotQueueRunsWithoutTranslatingTheSteps() = runTest {
