@@ -8,10 +8,11 @@ from collections.abc import AsyncIterator, Collection, Mapping
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from drover.data import TenantWork
+from drover.data import DatabasePool, TenantWork
 from drover.files.service import EVERYONE
 from drover.files.settings import FileSettings
-from drover.files.storage import LocalFiles, SavedFile, storage_key
+from drover.files.storage import SavedFile, storage_key
+from drover.files.store import FileStore
 from drover.http import Problem
 
 _MISSING = "The files of this skill are missing from this server's file store."
@@ -33,10 +34,10 @@ def digests(files: str) -> dict[str, str]:
 class SkillContents:
     """One space's stored skill folders. Bytes are written and removed outside a transaction."""
 
-    def __init__(self, settings: FileSettings, space: UUID) -> None:
+    def __init__(self, pool: DatabasePool, settings: FileSettings, space: UUID) -> None:
         self._settings = settings
         self._space = space
-        self._store = LocalFiles(settings.root)
+        self._store = FileStore(pool, settings)
 
     async def write(self, packed: bytes) -> tuple[UUID, SavedFile]:
         async def chunks() -> AsyncIterator[bytes]:
@@ -51,7 +52,7 @@ class SkillContents:
     async def discard(self, files: Collection[UUID]) -> None:
         """Removes written bytes that no row was kept for."""
         for file in files:
-            await asyncio.to_thread(self._store.delete, self._space, storage_key(self._space, file))
+            await self._store.delete(self._space, storage_key(self._space, file))
 
     async def keep(self, work: TenantWork, file: UUID, saved: SavedFile, name: str) -> None:
         """Counts the archive against the space and gives it its row."""
@@ -69,6 +70,7 @@ class SkillContents:
                 f"This space keeps at most {megabytes:,} MB of files, and the files of {name} "
                 "would take it past that.",
             )
+        await self._store.keep(work, file, saved)
         await work.connection.execute(
             """INSERT INTO files(id,space_id,audience_user_id,storage_key,name,content_type,size,
                    sha256,created_at)
@@ -82,11 +84,12 @@ class SkillContents:
             saved.sha256,
         )
 
-    def path(self, file: UUID) -> Path:
-        path = self._store.path(self._space, storage_key(self._space, file))
-        if path is None:
-            raise Problem(409, _MISSING)
-        return path
+    async def read(self, file: UUID, wanted: Collection[str]) -> dict[str, bytes]:
+        key = storage_key(self._space, file)
+        async with self._store.open(self._space, key, self._settings.max_file_bytes) as path:
+            if path is None:
+                raise Problem(409, _MISSING)
+            return await read_files(path, wanted)
 
 
 async def let_go(work: TenantWork, space: UUID, file: UUID | None) -> None:

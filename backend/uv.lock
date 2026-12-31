@@ -166,6 +166,15 @@ wheels = [
 ]
 
 [[package]]
+name = "aws-sdk-signers"
+version = "0.6.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/ea/667d3da38d4054e9c93cb407876eec3f6e88ee5a782adb3a3f1a707d8816/aws_sdk_signers-0.6.1.tar.gz", hash = "sha256:0677df0772233697dc550fa041808e1228efe7b8da32d6223c2f63e356219f22", size = 21681, upload-time = "2026-12-07T20:42:59.954Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/06/25/53b66f7ca60e20064a47917be67e187d406c9e625589289e002751f64550/aws_sdk_signers-0.6.1-py3-none-any.whl", hash = "sha256:dc41315d55a6063b018a72a16964a57e2fa6a0b9263ed68c524d5221a84ee059", size = 27582, upload-time = "2026-12-07T20:42:58.866Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -287,6 +296,7 @@ dependencies = [
     { name = "aiohttp" },
     { name = "anyio" },
     { name = "asyncpg" },
+    { name = "aws-sdk-signers" },
     { name = "cryptography" },
     { name = "fastapi" },
     { name = "pillow" },
@@ -328,6 +338,7 @@ requires-dist = [
     { name = "aioice", marker = "extra == 'media'", specifier = "==0.15.1" },
     { name = "anyio", specifier = ">=4,<5" },
     { name = "asyncpg", specifier = ">=0.30,<1" },
+    { name = "aws-sdk-signers", specifier = ">=0.6.1,<0.7" },
     { name = "cryptography", specifier = ">=46" },
     { name = "fastapi", specifier = ">=0.120,<1" },
     { name = "pillow", specifier = "==13.0.0" },

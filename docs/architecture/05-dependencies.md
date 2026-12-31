@@ -72,6 +72,7 @@ Locked with `uv` for CPython 3.13. `backend/checks/licenses.py` checks every loc
 | `pgvector` 0.8.2 (in the PostgreSQL image `compose.yaml` pins; not a Python package) | PostgreSQL | The distance between two vectors, for [search by meaning](02-data-model.md#search-by-meaning). Optional: the server also runs on a database without it. The query is written by hand and the vectors go in and out as `real[]`, so no client package is needed |
 | `agent-framework-core` | MIT | Microsoft Agent Framework for Python (confined to `drover/agents`) |
 | `aiohttp`, `httpx`, `httpcore`, `h11`, `yarl`, `multidict` | Apache-2.0 / BSD-3-Clause / MIT | Guarded outbound HTTP and provider adapters |
+| `aws-sdk-signers` | Apache-2.0 | Sign S3 requests with explicit credentials. Azure Blob uses standard-library Shared Key HMAC and WebDAV uses Basic authentication over HTTPS. All three use the guarded HTTP connector. |
 | `cryptography`, `pyopenssl`, `cffi` | Apache-2.0 / BSD-3-Clause / MIT | Vault encryption, Web Push (RFC 8291/8292), DTLS/SRTP |
 | `aioice`, `pylibsrtp` (`media` extra, API image only) | BSD-3-Clause | Server-side WebRTC media transport for live avatars |
 | `OpenH264` 2.6.0 (built from pinned commit via `backend/build-openh264.sh`, API image only) | BSD-2-Clause | Server-side H.264 decoding for live avatar video |

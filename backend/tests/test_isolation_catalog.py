@@ -342,6 +342,8 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
         "id space_id audience_user_id cleanup_claim_until created_at",
     )
     | _columns("pending_upload_deletions", "UPDATE", "cleanup_claim_until")
+    | _columns("file_locations", "SELECT", "space_id id cleanup_after")
+    | _columns("file_locations", "UPDATE", "cleanup_after claimed")
     | _columns(
         "tool_connection_credentials",
         "SELECT",

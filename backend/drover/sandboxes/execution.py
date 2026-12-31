@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 
 from drover.catalog import Builtin
 from drover.data import TenantWork
+from drover.files.service import Files
+from drover.files.settings import FileSettings
 from drover.git.command import GrantedAccount, scrub
 from drover.sandboxes.broker import SandboxBroker
 from drover.sandboxes.contracts import SandboxInput
@@ -411,6 +413,51 @@ class GovernedSandbox:
             item["sandbox_id"],
         )
 
+    async def _attachment(
+        self, context: SandboxRunContext, file_id: UUID, limit: int
+    ) -> bytes | None:
+        settings = replace(
+            FileSettings.from_environment().constrained(self._broker.policy),
+            storage_vault=self._broker.vault,
+        )
+        files = Files(self._broker.pool, settings, context.space_id, context.user_id)
+        file = await files.find(file_id)
+        if file is None or file.thread_id != context.thread_id or file.message_id is None:
+            return None
+
+        async def visible() -> bool:
+            async with files.scope.begin() as work:
+                return bool(
+                    await work.connection.fetchval(
+                        """SELECT true FROM files f
+                       JOIN threads t ON t.id=f.thread_id AND t.space_id=f.space_id
+                       JOIN messages m ON m.id=f.message_id AND m.thread_id=t.id AND m.space_id=t.space_id
+                       JOIN spaces s ON s.id=f.space_id
+                       WHERE f.id=$1 AND f.thread_id=$2 AND f.message_id=$3 AND t.bot_id=$4
+                         AND (m.position>coalesce(t.context_from_position,0) OR (m.position IS NULL AND m.steers))
+                         AND m.shelved_at IS NULL AND m.deleted_at IS NULL AND NOT m.withheld
+                         AND EXISTS (SELECT FROM memberships WHERE space_id=s.id AND user_id=$5)
+                         AND (f.audience_user_id=sys.everyone() OR
+                              (s.kind='personal' AND f.audience_user_id=$5 AND
+                               (SELECT count(*) FROM memberships WHERE space_id=s.id)=1))""",
+                        file_id,
+                        context.thread_id,
+                        message,
+                        context.bot_id,
+                        context.user_id,
+                    )
+                )
+
+        message = file.message_id
+        if not await visible():
+            return None
+        try:
+            data = await files.read_bounded(file, min(settings.max_file_bytes, limit))
+        except OSError:
+            return None
+        # A context reset or permission change during a remote read must take effect.
+        return data if data is not None and await visible() else None
+
     async def invoke(
         self,
         prepared: PreparedSandboxInvocation,
@@ -427,6 +474,12 @@ class GovernedSandbox:
         space, bot = prepared.context.space_id, prepared.context.bot_id
         try:
             if name == "sandbox.run":
+                if attachment := _optional_text(arguments, "attachment_id", maximum=36):
+                    file_id = UUID(attachment)
+                    data = await self._attachment(prepared.context, file_id, max_file_bytes)
+                    if data is None:
+                        return SandboxInvocationResult({"error": "Attachment unavailable."}, True)
+                    await runtime.write_file(bot, f"data/{file_id}", data, max_file_bytes)
                 # Git credentials go in this one process's environment, never into the command
                 # text or a file. The host is asked here, outside the transaction that read
                 # what the bot was given.
@@ -621,6 +674,12 @@ def _validate_arguments(
     if name.startswith("sandbox."):
         if name == "sandbox.run":
             _text(arguments, "command", maximum=4000)
+            if attachment := _optional_text(arguments, "attachment_id", maximum=36):
+                try:
+                    if str(UUID(attachment)) != attachment:
+                        raise ValueError
+                except ValueError:
+                    raise SandboxAuthorizationError("Invalid attachment id.") from None
         else:
             _path(arguments)
         if name == "sandbox.write_file":

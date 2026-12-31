@@ -21,7 +21,8 @@ x-server-environment: &server-environment
   DROVER_VAULT_KEYS_FILE: /var/lib/drover/keys/vault
   DROVER_EGRESS_KEYS_FILE: /var/lib/drover/keys/egress
   # Files people attach to messages. Back this volume up with the database and the keys volume.
-  Files__Root: /var/lib/drover/files
+  Files__Root: /data
+  DROVER_FILES_WEBDAV_BASE_URLS: ${DROVER_FILES_WEBDAV_BASE_URLS:-}
   # The address people open Drover at. Tool server sign-ins and notifications need it. Empty is fine on this machine.
   DROVER_PUBLIC_URL: ${DROVER_PUBLIC_URL:-}
   # The API and the worker talk over these sockets on the drover-run volume, which only they mount.
@@ -315,7 +316,7 @@ services:
       - drover-memory-relay:/run/memory-relay:ro
       - drover-mem0-key:/run/mem0-key:ro
       - drover-keys:/var/lib/drover/keys
-      - drover-files:/var/lib/drover/files
+      - drover-files:/data
       - drover-run:/run/drover
     networks:
       - default
@@ -352,7 +353,7 @@ services:
       - drover-runner-secret:/run/claude-runner:ro
       - drover-mem0-key:/run/mem0-key:ro
       - drover-keys:/var/lib/drover/keys
-      - drover-files:/var/lib/drover/files
+      - drover-files:/data
       - drover-run:/run/drover
     networks:
       - default

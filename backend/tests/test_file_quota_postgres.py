@@ -26,7 +26,8 @@ from drover.data import DatabasePool
 from drover.files import FileSettings
 from drover.files import service as file_service
 from drover.files.service import Files
-from drover.files.storage import LocalFiles, SavedFile
+from drover.files.storage import SavedFile
+from drover.files.store import FileStore
 
 _MEGABYTE = 1024 * 1024
 _FULL = "This space keeps at most 1 MB of files, and this one would take it past that."
@@ -143,11 +144,11 @@ async def _body(content: bytes, piece: int = 64 * 1024) -> AsyncIterator[bytes]:
         yield content[start : start + piece]
 
 
-class _GatedStore(LocalFiles):
+class _GatedStore(FileStore):
     """Holds the first save open after its bytes arrived, and counts the saves that began."""
 
-    def __init__(self, root: Path) -> None:
-        super().__init__(root)
+    def __init__(self, pool: DatabasePool, settings: FileSettings) -> None:
+        super().__init__(pool, settings)
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
         self.saves = 0
@@ -168,7 +169,7 @@ class _GatedStore(LocalFiles):
 
 def _gated(world: _World) -> tuple[Files, _GatedStore]:
     files = world.files()
-    gate = _GatedStore(world.settings.root)
+    gate = _GatedStore(world.pool, world.settings)
     files.store = gate
     return files, gate
 

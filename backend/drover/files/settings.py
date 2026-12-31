@@ -1,11 +1,22 @@
 """Validated file service settings."""
 
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from drover.policy import DEFAULT, Policy
+from drover.vault import Vault
+
+_LEGACY_ROOT = Path("/var/lib/drover/files")
+
+
+def _root() -> Path:
+    configured = os.environ.get("Files__Root")
+    if configured:
+        return Path(configured)
+    # Existing image deployments can still mount the previous path without an override.
+    return _LEGACY_ROOT if _LEGACY_ROOT.is_dir() else Path("/data")
 
 
 def _positive(name: str, default: int) -> int:
@@ -38,6 +49,7 @@ class FileSettings:
     unsent_upload_days: int = 7
     max_document_pages: int = 500
     policy: Policy = DEFAULT
+    storage_vault: Vault | None = field(default=None, repr=False, compare=False)
 
     def constrained(self, policy: Policy) -> "FileSettings":
         def maximum(key: str, configured: int, factor: int = 1) -> int:
@@ -64,7 +76,7 @@ class FileSettings:
 
     @classmethod
     def from_environment(cls, *, sandbox_available: bool = False) -> "FileSettings":
-        root = Path(os.environ.get("Files__Root", "/var/lib/drover/files"))
+        root = _root()
         return cls(
             root=root,
             unsent_upload_days=int(os.getenv("Files__UnsentUploadDays", "7")),

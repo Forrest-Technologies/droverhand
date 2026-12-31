@@ -154,7 +154,11 @@ def license_expression(name: str, version: str) -> str:
         raise ValueError(f"Installed version mismatch for {name}")
     value = info.get("License-Expression") or info.get("License")
     if value:
-        return {"Apache 2.0": "Apache-2.0", "MIT License": "MIT"}.get(value, value)
+        return {
+            "Apache 2.0": "Apache-2.0",
+            "Apache License 2.0": "Apache-2.0",
+            "MIT License": "MIT",
+        }.get(value, value)
     matches = [CLASSIFIERS[item] for item in info.get_all("Classifier", []) if item in CLASSIFIERS]
     if len(matches) != 1:
         raise ValueError(f"Missing or ambiguous license for {name}")

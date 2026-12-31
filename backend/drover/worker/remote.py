@@ -34,6 +34,7 @@ from drover.sandboxes import (
     SandboxRunContext,
 )
 from drover.sandboxes.transcript import OnOutput
+from drover.skills.contents import SkillContents
 from drover.skills.service import LOAD_IMPORTED, RUN_SCRIPT
 from drover.vault import Vault
 from drover.voice.providers import BlandPhoneProvider
@@ -437,17 +438,18 @@ class Remote:
             self.taints = False
             if isinstance(found, str):
                 return imported_skills.refused(found)
+            contents = SkillContents(self.pool, FileSettings.from_environment(), c.space)
             try:
                 if tool != RUN_SCRIPT:
                     outcome = (
                         imported_skills.loaded(found)
                         if tool == LOAD_IMPORTED
-                        else await imported_skills.read(found, c.space)
+                        else await imported_skills.read(found, contents)
                     )
                     # A refusal is this server's own sentence. Everything else is outside text.
                     self.taints = not outcome.is_error
                     return outcome
-                script = await imported_skills.script(found, c.space)
+                script = await imported_skills.script(found, contents)
             except imported_skills.SkillFilesMissing as missing:
                 return imported_skills.refused(str(missing))
             if sandbox is None:

@@ -132,6 +132,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Defaults for new and existing bots](capabilities.md#spacebot-defaults) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [space-automation](work-packages.md#space-automation) |
 | [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [models-admin](work-packages.md#models-admin) |
 | [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Missing | Implemented | Sample in an app | From source, web | None | [space-automation](work-packages.md#space-automation) |
+| [Choose and test a destination for new space files](capabilities.md#spacefile-storage) | Missing | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 
 ## Models
 

@@ -421,6 +421,38 @@
         ],
         "type": "object"
       },
+      "AzureStorageInput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "container": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "azure"
+            ],
+            "type": "string"
+          },
+          "secret": {
+            "format": "password",
+            "pattern": "\\S",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "kind",
+          "account",
+          "container",
+          "secret"
+        ],
+        "type": "object"
+      },
       "BalanceAmount": {
         "description": "A balance the provider reported, for example \"usd\" or \"diem\". A snapshot from before the request.",
         "properties": {
@@ -5248,6 +5280,64 @@
         ],
         "type": "object"
       },
+      "FileStorageRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LocalStorageInput"
+          },
+          {
+            "$ref": "#/components/schemas/S3StorageInput"
+          },
+          {
+            "$ref": "#/components/schemas/AzureStorageInput"
+          },
+          {
+            "$ref": "#/components/schemas/WebDavStorageInput"
+          }
+        ]
+      },
+      "FileStorageResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "local",
+              "s3",
+              "azure",
+              "webdav"
+            ],
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "bucket",
+          "region",
+          "account",
+          "container",
+          "endpoint",
+          "username"
+        ],
+        "type": "object"
+      },
       "FileVersionResponse": {
         "description": "One stored version of a conversation file.",
         "properties": {
@@ -6461,6 +6551,21 @@
         "required": [
           "available",
           "connected"
+        ],
+        "type": "object"
+      },
+      "LocalStorageInput": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "local"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
         ],
         "type": "object"
       },
@@ -11411,6 +11516,45 @@
         ],
         "type": "object"
       },
+      "S3StorageInput": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKey": {
+            "format": "password",
+            "pattern": "\\S",
+            "type": "string",
+            "writeOnly": true
+          },
+          "bucket": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "s3"
+            ],
+            "type": "string"
+          },
+          "region": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "secret": {
+            "format": "password",
+            "pattern": "\\S",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "kind",
+          "bucket",
+          "region",
+          "accessKey",
+          "secret"
+        ],
+        "type": "object"
+      },
       "SandboxCommandRequest": {
         "description": "A command line a person runs in a bot's sandbox, as bash reads it.",
         "properties": {
@@ -15814,6 +15958,38 @@
         ],
         "type": "object"
       },
+      "WebDavStorageInput": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "webdav"
+            ],
+            "type": "string"
+          },
+          "secret": {
+            "format": "password",
+            "pattern": "\\S",
+            "type": "string",
+            "writeOnly": true
+          },
+          "username": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "endpoint",
+          "username",
+          "secret"
+        ],
+        "type": "object"
+      },
       "WriteNoteRequest": {
         "description": "The text of a note a person adds or rewrites.",
         "properties": {
@@ -15833,7 +16009,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.7.0"
+    "version": "1.8.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -21864,6 +22040,158 @@
         "summary": "Connects the tool server an installed extension names. A secret setting or header value goes to the vault and is never returned.",
         "tags": [
           "ExtensionEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/file-storage": {
+      "get": {
+        "operationId": "GetFileStorage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileStorageResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid storage configuration"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Space administrator or owner required"
+          },
+          "404": {
+            "description": "Space not found"
+          },
+          "503": {
+            "description": "File storage unavailable"
+          }
+        },
+        "summary": "Read the file destination without credentials.",
+        "tags": [
+          "FileEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "SetFileStorage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileStorageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileStorageResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid storage configuration"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Space administrator or owner required"
+          },
+          "404": {
+            "description": "Space not found"
+          },
+          "503": {
+            "description": "File storage unavailable"
+          }
+        },
+        "summary": "Test and save the file destination. Supply fresh credentials for remote storage.",
+        "tags": [
+          "FileEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/file-storage/test": {
+      "post": {
+        "operationId": "TestFileStorage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileStorageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid storage configuration"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Space administrator or owner required"
+          },
+          "404": {
+            "description": "Space not found"
+          },
+          "503": {
+            "description": "File storage unavailable"
+          }
+        },
+        "summary": "Test a file destination without saving it.",
+        "tags": [
+          "FileEndpoints"
         ]
       }
     },

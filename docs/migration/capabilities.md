@@ -1004,6 +1004,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Client actions: `spaceFallbacks`, `saveSpaceFallbacks`
 - Related issues: [#400](https://github.com/Forrest-Technologies/droverhand/issues/400)
 
+### space.file-storage
+
+**Choose and test a destination for new space files.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+
+- Gap: The server supports local, S3, Azure Blob and WebDAV storage. DROVER-107 tracks the space settings screen and connection test.
+- Work package: [space-automation](work-packages.md#space-automation)
+- Tests: [backend/tests/test_file_storage_routes_postgres.py](../../backend/tests/test_file_storage_routes_postgres.py), [backend/tests/test_file_destinations_postgres.py](../../backend/tests/test_file_destinations_postgres.py)
+- Current source: [backend/drover/files/storage_routes.py](../../backend/drover/files/storage_routes.py)
+- Server operations: `GetFileStorage`, `SetFileStorage`, `TestFileStorage`
+
 ## Models
 
 ### models.connections
