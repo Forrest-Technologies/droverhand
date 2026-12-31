@@ -304,7 +304,7 @@ picture or seeded character. The call state and captions remain available with e
 
 ## Key screens
 
-New chat opens an empty composer headed Start a chat. The message box shows the model the chat will use, and pressing it lists the others. Choosing one keeps the draft and makes nothing on the server. Chats needing a response come first in the list, followed by bots with their side chats and then Your chats. A personal chat uses its title in navigation, notifications and search. Its replies carry no portrait or author label. The usage row has no bot destination.
+New chat opens an empty composer headed Start a chat. The message box shows the model the chat will use, and pressing it lists the others. Choosing one keeps the draft and makes nothing on the server. A member can pin a bot from its conversation menu or the main row’s context menu. Pinned shows portraits, names and current states in pin order above the scrolling chats. Bots share each row equally and wrap onto new rows as needed. When the pins leave too little room for chats, they scroll with the list. A pinned main chat appears once. Its side chats stay in the regular list. With the last pin removed the strip disappears. In the regular list, chats needing a response come first, followed by working chats, bots, side chats and then Your chats. A personal chat uses its title in navigation, notifications and search. Its replies carry no portrait or author label. The usage row has no bot destination.
 
 ### 1. Conversations
 

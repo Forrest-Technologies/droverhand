@@ -5,12 +5,12 @@ import { focusControl } from './Feedback'
 type Node = React.ComponentRef<typeof View>
 
 /** Puts the focus on a row of a list that draws only the rows near the screen. A row that is not there yet takes it when it comes. */
-export function useRowFocus<Row extends { key: string }>(rows: readonly Row[]) {
+export function useRowFocus<Row extends { key: string } | { id: string }>(rows: readonly Row[]) {
     const list = useRef<FlatList<Row>>(null)
     const nodes = useRef(new Map<string, Node>())
     const wanted = useRef<string>(undefined)
     function bring() {
-        const index = rows.findIndex(row => row.key === wanted.current)
+        const index = rows.findIndex(row => ('key' in row ? row.key : row.id) === wanted.current)
         if (index >= 0) list.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 })
     }
     useLayoutEffect(bring, [rows])

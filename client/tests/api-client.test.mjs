@@ -503,7 +503,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         'boardRepositories', 'connectBoardRepository', 'removeBoardRepository', 'confirmBoardPull',
         'projectBoard', 'configureBoard', 'setBoardPreference', 'createBoardCard', 'readBoardCard', 'editBoardCard', 'commentOnBoardCard',
         ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...spaceRuleActions, ...botRoutineActions,
-        'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
+        'setBotPin', 'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
         'saveAttachment', 'openHtmlPreview',
         'checkServer', 'setupStatus', 'createFirstAccount', 'registrationStatus', 'register', 'resetPassword', 'changePassword',
         ...toolConnectionWrites, 'toolCatalog', 'listApiOperations',

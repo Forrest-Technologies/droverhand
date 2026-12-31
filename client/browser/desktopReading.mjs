@@ -53,6 +53,7 @@ async function checkText(words) {
 
 async function exercise(page, width, mode, fresh) {
     page.setDefaultTimeout(5000)
+    const roster = bots.map(bot => ({ ...bot }))
     const errors = []
     page.on('pageerror', error => errors.push(error))
     await page.route('**/*', route => {
@@ -73,7 +74,13 @@ async function exercise(page, width, mode, fresh) {
         if (path.endsWith('/appearance')) return reply({
             themeId: 'daybreak', mode, accent: mode === 'black' ? 'orange' : 'theme', liveness: 'trail-ticker',
         })
-        if (path.endsWith('/bots')) return reply(bots)
+        if (path.endsWith('/bots')) return reply(roster)
+        if (path.endsWith('/pin')) {
+            assert.equal(req.method(), 'PUT')
+            const bot = roster.find(b => path.endsWith('/bots/' + b.id + '/pin'))
+            bot.pinnedAt = req.postDataJSON().pinned ? createdAt : null
+            return reply({ pinnedAt: bot.pinnedAt })
+        }
         if (path.endsWith('/threads')) return reply(threads)
         if (path.endsWith('/messages/page')) return reply({ messages, hasEarlier: false })
         if (path.endsWith('/models')) return reply({ botModel: 'sample', botModelName: 'Sample model', models: [] })
@@ -263,6 +270,63 @@ async function exercise(page, width, mode, fresh) {
         }
         await page.waitForFunction(() => document.querySelector('[data-testid=chat-history]').getBoundingClientRect().left >= 340)
         assert.equal((await history.boundingBox()).width, fresh ? 776 : width === 1280 ? 940 : 1100)
+    }
+    if (fresh && (width === 360 || width === 1280)) {
+        await page.goto(origin + '/chats')
+        const main = page.getByRole('button', { name: /^Sample Planner,/ })
+        await main.press('Shift+F10')
+        await button('Pin bot').press('Enter')
+        const tile = button('Pinned, Sample Planner')
+        await tile.waitFor()
+        assert.equal(await main.count(), 0)
+        assert.ok(await tile.evaluate(node => node === document.activeElement))
+        await page.reload()
+        await tile.waitFor()
+        await capture('pinned')
+        const single = await tile.boundingBox()
+        if (width === 360) await tile.press('Shift+F10')
+        else await tile.click({ button: 'right' })
+        await button('Unpin bot').press('Enter')
+        await main.waitFor()
+        assert.equal(await tile.count(), 0)
+        if (width === 360) assert.ok(await main.evaluate(node => node === document.activeElement))
+
+        // Five pins leave a partial last row on both the phone and the desktop sidebar.
+        for (const bot of roster.slice(0, 5)) bot.pinnedAt = createdAt
+        await page.reload()
+        await button('Pinned, Sample Builder').waitFor()
+        const tiles = page.getByRole('button', { name: /^Pinned, / })
+        const boxes = await tiles.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))
+        assert.equal(boxes.length, 5)
+        const rows = Map.groupBy(boxes, box => box.y)
+        assert.equal(rows.size, 2)
+        for (const row of rows.values()) {
+            const cell = single.width / row.length
+            row.forEach((box, i) => {
+                assert.ok(Math.abs(box.x - (single.x + i * cell)) < 1)
+                assert.ok(Math.abs(box.width - cell) < 1)
+            })
+        }
+        await capture('wrapped')
+
+        // A short viewport moves the measured header into the list, remounting its tiles.
+        for (const height of width === 360 ? [330, 470] : [330]) {
+            await page.setViewportSize({ width, height })
+            roster.forEach((bot, index) => {
+                bot.pinnedAt = height === 470 && index > 0 && index < 5 ? createdAt : null
+            })
+            await page.goto(origin + '/chats')
+            await main.press('Shift+F10')
+            await button('Pin bot').press('Enter')
+            await tile.waitFor()
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())))))
+            assert.ok(await tile.evaluate(node => node === document.activeElement), 'pin focus at ' + height)
+            await page.keyboard.press('Shift+F10')
+            await button('Unpin bot').press('Enter')
+            await main.waitFor()
+            assert.ok(await main.evaluate(node => node === document.activeElement), 'unpin focus at ' + height)
+        }
     }
     assert.deepEqual(errors, [])
 }

@@ -8,12 +8,14 @@ from fastapi import APIRouter, Request, Response
 from drover.accounts.routes import Authentication
 from drover.bots.contracts import (
     BotDetail,
+    BotPin,
     BotSummary,
     BotToolEntry,
     CreateBotRequest,
     CreateFromTemplate,
     CreateFromTemplateResult,
     MoveBotRequest,
+    SetBotPin,
     SetToolGrantRequest,
     SetToolGrantsRequest,
     StarterListing,
@@ -130,6 +132,14 @@ def bot_routes(
     @router.get("", response_model=list[BotSummary])
     async def list_bots(request: Request, space_id: UUID) -> list[BotSummary]:
         return await bots.list_bots(await access(request, space_id))
+
+    @router.put("/{bot_id:uuid}/pin")
+    async def set_pin(request: Request, space_id: UUID, bot_id: UUID, body: SetBotPin) -> BotPin:
+        principal = await access(request, space_id)
+        try:
+            return await bots.set_pin(principal, bot_id, body.pinned)
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
 
     @router.post("", response_model=BotSummary, status_code=201)
     async def create_bot(

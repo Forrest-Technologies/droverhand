@@ -16,6 +16,7 @@ from drover.approvals import name as approval_name
 from drover.bots.contracts import (
     BotAvatarBody,
     BotDetail,
+    BotPin,
     BotSummary,
     BotToolEntry,
     BotVoiceBody,
@@ -148,6 +149,7 @@ def _summary(row: asyncpg.Record) -> BotSummary:
         status=row["status"],
         parentBotId=row["parent_bot_id"],
         madeByBotId=row["created_by_bot_id"],
+        pinnedAt=row.get("pinned_at"),
         descriptionForBots=row["description_for_bots"],
         avatar=BotAvatarBody.model_validate(
             _avatar(row["avatar_text"]), strict=False, extra="ignore"
@@ -163,7 +165,7 @@ def _detail(
     return BotDetail(
         simliFaceId=UUID(str(face["simli_face_id"])) if face.get("simli_face_id") else None,
         talkingAvatarId=str(face["talking_avatar_id"]) if face.get("talking_avatar_id") else None,
-        **summary.model_dump(exclude={"madeByBotId"}),
+        **summary.model_dump(exclude={"madeByBotId", "pinnedAt"}),
         modelSettings=ModelSettingsBody.model_validate(
             _api_json(
                 row["model_settings_text"],
@@ -259,9 +261,13 @@ def _detail(
 
 
 # What `_summary` reads. Include the short description for mentions, leaving settings out of lists.
-_SUMMARY_COLUMNS = """
-    b.id, b.name, b.handle, b.description_for_bots, b.instructions, b.model_connection_id, b.model, b.status,
-    b.parent_bot_id, b.created_by_bot_id, b.avatar::text AS avatar_text
+_ROSTER = """
+    SELECT b.id, b.name, b.handle, b.description_for_bots, b.instructions, b.model_connection_id, b.model, b.status,
+    b.parent_bot_id, b.created_by_bot_id, b.avatar::text AS avatar_text, p.pinned_at
+    FROM bots b
+    LEFT JOIN bot_pins p ON (p.space_id, p.bot_id) = (b.space_id, b.id)
+        AND p.audience_user_id = sys.current_user_id()
+    WHERE NOT b.is_chat_host AND b.status <> 'removed'
 """
 _BOT_COLUMNS = """
     b.*, b.avatar::text AS avatar_text, b.model_settings::text AS model_settings_text,
@@ -294,16 +300,39 @@ class Bots:
 
     async def list_bots(self, access: Access) -> list[BotSummary]:
         async with self._scope(access).begin() as work:
-            rows = await work.connection.fetch(
-                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE NOT b.is_chat_host AND b.status <> 'removed' ORDER BY b.name, b.id"  # noqa: S608
-            )
+            rows = await work.connection.fetch(_ROSTER + " ORDER BY b.name, b.id")
             await work.commit()
         return [_summary(row) for row in rows]
+
+    async def set_pin(self, access: Access, bot_id: UUID, pinned: bool) -> BotPin:
+        async with self._scope(access).begin() as work:
+            conn = work.connection
+            if pinned:
+                stamp = await conn.fetchval(
+                    """INSERT INTO bot_pins (space_id, audience_user_id, bot_id)
+                       SELECT space_id, $2, id FROM bots
+                       WHERE id=$1 AND NOT is_chat_host AND status <> 'removed'
+                       ON CONFLICT (space_id,audience_user_id,bot_id) DO UPDATE
+                       SET pinned_at=bot_pins.pinned_at RETURNING pinned_at""",
+                    bot_id,
+                    access.user_id,
+                )
+                if stamp is None:
+                    raise BotProblem("Bot not found.", 404)
+            else:
+                await conn.execute(
+                    "DELETE FROM bot_pins WHERE bot_id=$1 AND audience_user_id=$2",
+                    bot_id,
+                    access.user_id,
+                )
+                stamp = None
+            await work.commit()
+        return BotPin(pinnedAt=stamp)
 
     async def get(self, access: Access, bot_id: UUID) -> BotSummary | None:
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
-                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE b.id=$1 AND NOT b.is_chat_host AND b.status <> 'removed'",  # noqa: S608
+                _ROSTER + " AND b.id=$1",
                 bot_id,
             )
             await work.commit()
