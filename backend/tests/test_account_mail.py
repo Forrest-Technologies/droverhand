@@ -65,7 +65,10 @@ async def test_reset_request_is_indistinguishable_and_code_works_once(
         assert len(mailbox.messages) == 1
         message = mailbox.messages[0]
         assert message.to == email
-        assert "https://drover.example.test" in message.text and "localhost" not in message.text
+        assert message.text.splitlines()[0] == (
+            "Use this code to reset your password for DroverHand at "
+            "https://drover.example.test within 15 minutes."
+        )
         code = message.text.splitlines()[2]
         assert email not in caplog.text and code not in caplog.text
         body = {"email": email, "code": code, "newPassword": secrets.token_urlsafe(20)}

@@ -697,6 +697,7 @@ SEEDERS: Mapping[str, Seeder] = {
         },
         one_person=True,
     ),
+    "bot_pins": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
     "bot_push_mutes": Seeder(A, lambda seed: {"bot_id": seed.parent("bots"), "muted_at": now()}),
     "allow_all_windows": Seeder(
         A,

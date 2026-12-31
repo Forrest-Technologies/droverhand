@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -153,7 +154,16 @@ class BotFields(WireModel):
     avatar: BotAvatarBody = Field(default_factory=BotAvatarBody)
 
 
+class SetBotPin(WireModel):
+    pinned: bool
+
+
+class BotPin(WireModel):
+    pinnedAt: datetime | None
+
+
 class BotSummary(BotFields):
+    pinnedAt: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     descriptionForBots: str
     madeByBotId: WireUuid | None = None
 

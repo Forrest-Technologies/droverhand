@@ -566,3 +566,36 @@ async def test_character_survives_legacy_edits_and_reloads_in_crew(
         reset = await owner.put(path, json={"avatar": {**avatar, "character": None}})
         assert reset.status_code == 200
         assert "character" not in (await owner.get(path)).json()["avatar"]
+
+
+async def test_bot_pins_are_personal_stable_and_follow_the_bot(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    bots = Bots(app_pool)
+    owner = Access(seed.space_id, seed.owner_id)
+    first = await bots.create(owner, _request(seed, "Writer"))
+    second = await bots.create(owner, _request(seed, "Helper"))
+    app = _app(app_pool, Identity(seed.member_id, uuid4(), "stamp"))
+    root = f"/api/spaces/{seed.space_id}/bots"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://test"
+    ) as member:
+
+        async def pin(bot: UUID, pinned: bool = True) -> httpx.Response:
+            return await member.put(f"{root}/{bot}/pin", json={"pinned": pinned})
+
+        assert (await pin(uuid4())).status_code == 404
+        stamp = (await pin(first.id)).json()["pinnedAt"]
+        assert stamp
+        assert (await pin(second.id)).json()["pinnedAt"] != stamp
+        assert (await pin(first.id)).json()["pinnedAt"] == stamp
+        assert (await member.get(f"{root}/{first.id}")).json()["pinnedAt"] == stamp
+        assert (await member.get(root)).json()[1]["pinnedAt"] == stamp
+        assert all(bot.pinnedAt is None for bot in await bots.list_bots(owner))
+        assert (await pin(first.id, False)).json() == {"pinnedAt": None}
+        assert (await pin(first.id, False)).status_code == 200
+        assert "pinnedAt" not in (await member.get(root)).json()[1]
+        assert await bots.remove(owner, second.id, None)
+        assert (await pin(second.id)).status_code == 404
+        assert len((await member.get(root)).json()) == 1

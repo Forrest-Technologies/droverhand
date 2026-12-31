@@ -948,6 +948,16 @@ export function createDroverClient(options: DroverClientOptions) {
                 check()
             }
         },
+        async setBotPin(botId: string, pinned: boolean): Promise<string | undefined> {
+            const path = spacePath(`/bots/${encodeURIComponent(botId)}/pin`)
+            const { value } = await session.request('PUT', path, { pinned })
+            if (value && typeof value === 'object' && 'pinnedAt' in value) {
+                if (!pinned && value.pinnedAt === null) return undefined
+                if (pinned && typeof value.pinnedAt === 'string' && Number.isFinite(Date.parse(value.pinnedAt)))
+                    return value.pinnedAt
+            }
+            throw new Error('Couldn’t read the saved pin.')
+        },
         async listBots(): Promise<Bot[]> {
             const result = await session.request('GET', spacePath('/bots'))
             return projectBots(result.value)

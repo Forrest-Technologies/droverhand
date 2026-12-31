@@ -39,7 +39,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Edit, regenerate, remove, restore and compare message versions](../capabilities.md#chatmessage-actions) | 7 | Implemented |
 | [React to a message](../capabilities.md#chatreactions) | 3 | Implemented |
 | [Side chats: create, fork, move and delete](../capabilities.md#chatside-chats) | 3 | Implemented |
-| [Inbox and message search](../capabilities.md#chatinbox-search) | 5 | Implemented |
+| [Inbox and message search](../capabilities.md#chatinbox-search) | 6 | Implemented |
 | [Summary, clear context and restore it](../capabilities.md#chatcontext-summary) | 5 | Implemented |
 | [Export a conversation as Markdown or JSON](../capabilities.md#chatexport) | 1 | Implemented |
 | [Use another model in one conversation](../capabilities.md#chatmodel-override) | 2 | Implemented |
