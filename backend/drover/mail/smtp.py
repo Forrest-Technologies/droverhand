@@ -45,9 +45,12 @@ class SmtpSender:
         return self.sender.partition("@")[2]
 
     def _client(self) -> smtplib.SMTP:
+        # Python 3.13.11 takes the TLS server name from the constructor for both modes.
         if self.security == "sslonconnect":
-            return smtplib.SMTP_SSL(timeout=self.timeout, context=ssl.create_default_context())
-        return smtplib.SMTP(timeout=self.timeout)
+            return smtplib.SMTP_SSL(
+                self.host, self.port, timeout=self.timeout, context=ssl.create_default_context()
+            )
+        return smtplib.SMTP(self.host, self.port, timeout=self.timeout)
 
     def _deliver(self, message: EmailMessage, submission: _Submission) -> Failure | None:
         # Translate replies here. SMTP errors can quote credentials, recipients or message text.
@@ -59,12 +62,11 @@ class SmtpSender:
             mail["Date"] = formatdate(usegmt=True)
             mail["Message-ID"] = make_msgid(domain=self.domain)
             mail.set_content(message.text, charset="utf-8", cte="quoted-printable")
+            if submission.stopped.is_set():
+                return "Unavailable"
             with closing(self._client()) as client:
                 submission.client = client
                 if submission.stopped.is_set():
-                    return "Unavailable"
-                code, _ = client.connect(self.host, self.port)
-                if code != 220 or submission.stopped.is_set():
                     return "Unavailable"
                 if self.security == "starttls":
                     client.starttls(context=ssl.create_default_context())
