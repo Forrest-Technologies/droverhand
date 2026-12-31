@@ -126,7 +126,7 @@ class EmbeddingService:
                 connection,
                 model,
             )
-        price = project(entry)["price"] if entry else None
+        price = project(entry, row)["price"] if entry else None
         if not isinstance(price, dict):
             return embed, config, None, "USD"
         found = price.get("inputPerMillion")

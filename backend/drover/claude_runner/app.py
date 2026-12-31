@@ -20,7 +20,7 @@ from drover.claude_runner.process import (
 )
 from drover.claude_runner.profiles import Profiles
 from drover.claude_runner.signins import SignInKind, SignIns
-from drover.claude_runner.turns import TurnClosedError, TurnRequest, Turns, read_models
+from drover.claude_runner.turns import TurnClosedError, TurnRequest, Turns, read_models, read_usage
 
 
 def create_app(
@@ -144,6 +144,22 @@ def create_app(
                 {"error": "The command line tool did not list its models."}, status_code=502
             )
         return JSONResponse({"models": result})
+
+    @app.get("/v1/profiles/{profile}/usage")
+    async def usage(profile: str) -> Response:
+        if not profiles.exists(profile):
+            return Response(status_code=404)
+        lease, closed = await turns.enter(profile)
+        if lease is None:
+            return Response(status_code=404 if closed else 503)
+        try:
+            if lease.stopped or not profiles.exists(profile):
+                return Response(status_code=404)
+            return JSONResponse(await read_usage(cli, lease, options.work_path))
+        except (OSError, TimeoutError, OutputTooLargeError, ToolNotStartedError):
+            return Response(status_code=502)
+        finally:
+            await lease.leave()
 
     @app.delete("/v1/profiles/{profile}")
     async def delete_profile(profile: str) -> Response:

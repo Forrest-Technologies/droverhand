@@ -52,6 +52,7 @@ from drover.memory import memory_routes, shared_memory_routes
 from drover.memory.dream_routes import dream_routes
 from drover.memory.model_choice import memory_model_routes
 from drover.memory.watch import MemoryWatch
+from drover.models import price_cache
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
@@ -162,11 +163,16 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             async with database_lifetime(), serve_pictures(previews):
+                if schema_ready:
+                    await price_cache.load(pool)
                 if relay:
                     await relay.start()
+                prices = asyncio.create_task(price_cache.follow(pool))
                 try:
                     yield
                 finally:
+                    prices.cancel()
+                    await asyncio.wait([prices])
                     if relay:
                         await relay.close()
         finally:
@@ -411,7 +417,7 @@ def create_app(
         )
     )
     app.include_router(page_routes(auth, pool, policy))
-    app.include_router(usage_routes(auth, pool))
+    app.include_router(usage_routes(auth, pool, vault, policy))
     app.include_router(signin_routes(auth, pool, vault, policy))
     app.include_router(picker_routes(auth, pool, policy))
     app.include_router(fallback_routes(auth, pool))

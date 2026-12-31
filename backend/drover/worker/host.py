@@ -13,6 +13,7 @@ from drover.git.board import Feeds, adapters
 from drover.meaning.indexer import MeaningIndexer
 from drover.memory.registry import load_memory
 from drover.memory.retry import ForgetRetry
+from drover.models import price_cache
 from drover.models.embeddings import EmbeddingOptions, EmbeddingService
 from drover.providers import OutboundConnections
 from drover.push.channel import Channel
@@ -30,6 +31,7 @@ from drover.worker.options import RunOptions
 from drover.worker.renewal import SignInRenewal
 from drover.worker.runtime import Runtime
 from drover.worker.summaries import ConversationSummarizer
+from drover.worker.usage_prices import update_prices
 
 _LOG = logging.getLogger(__name__)
 
@@ -93,6 +95,7 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
     if stopping is None:
         stopping = asyncio.Event()
         _stop_on_sigterm(stopping)
+    await price_cache.load(runtime.pool)
     runtime.options = RunOptions.load(os.environ)
     # A malformed search address stops the worker here, as it stops the other server at start.
     web_search_configured()
@@ -145,6 +148,7 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
             tasks.create_task(periodic(receipts.check, 300), name="expo-push-receipts")
         tasks.create_task(supervised(lambda: runtime.serve(push)), name="runs")
         tasks.create_task(periodic(cleanup.sweep, 60), name="upload-cleanup")
+        tasks.create_task(periodic(lambda: update_prices(runtime.pool), 60), name="usage-prices")
         # Work only after an upgrade: once every space is indexed, a pass is one index lookup.
         backfill = SearchBackfill(runtime.pool)
         tasks.create_task(periodic(backfill.sweep, 60), name="search-backfill")

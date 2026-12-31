@@ -8,6 +8,7 @@ import socket
 from collections import OrderedDict
 from copy import copy
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Literal, Self
 from urllib.parse import SplitResult, urlsplit
 from uuid import UUID
@@ -16,6 +17,8 @@ from weakref import WeakSet
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 from yarl import URL
+
+from drover.providers.quotas import Quotas
 
 _BLOCKED = "This server does not allow requests to private addresses."
 _LOCAL_NAT64 = ipaddress.IPv6Network("64:ff9b:1::/48")
@@ -243,9 +246,11 @@ class SecureTransport:
         model_stream_seconds: float = 30 * 60,
         connections: ConversationConnections | None = None,
         reuse: bool = True,
+        quotas: Quotas | None = None,
     ) -> None:
         if max_json_bytes < 1024 or max_json_bytes > 8 * 1024 * 1024:
             raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")
+        self.quotas = quotas
         self._base = _validate_base_url(base_url, allow_private_network)
         self._max_json_bytes = max_json_bytes
         self._model_stream_seconds = model_stream_seconds
@@ -389,6 +394,8 @@ class SecureTransport:
         ended: aiohttp.TraceRequestEndParams,
     ) -> None:
         self._answers.add(ended.response)
+        if self.quotas and (ended.response.status < 300 or ended.response.status == 429):
+            self.quotas.headers(ended.response.headers, datetime.now(UTC))
 
     async def __aenter__(self) -> Self:
         return self

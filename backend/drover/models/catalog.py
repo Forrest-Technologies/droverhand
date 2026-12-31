@@ -12,8 +12,10 @@ from pydantic.alias_generators import to_camel
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
+from drover.limits import Selection, TokenRates
 from drover.meaning.index import keep_index
 from drover.policy import DEFAULT, Policy
+from drover.providers import is_openai_address, model_prices, openai_prices
 from drover.providers.embeddings import EMBEDDERS, NO_EMBEDDER
 
 _EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max"}
@@ -73,14 +75,61 @@ def _wire(name: str) -> str:
     )
 
 
-def project(row: asyncpg.Record) -> dict[str, object]:
-    operator = _stored(row, "operator_capabilities")
-    prices = _stored(row, "operator_pricing")
-    actual = _stored(row, "capabilities") | operator
-    raw = _stored(row, "pricing")
+def openai_key(connection: asyncpg.Record) -> bool:
+    return connection["auth_kind"] == "api_key" and (
+        connection["kind"] == "openai"
+        or (connection["kind"] == "openai_compatible" and is_openai_address(connection["base_url"]))
+    )
+
+
+def _price(
+    raw: dict[str, object],
+    prices: dict[str, object],
+    rates: openai_prices.Rates | None,
+) -> dict[str, object]:
+    if rates and str(raw.get("currency", "USD")).upper() == "USD":
+        raw = {
+            "input_per_million": rates[0],
+            "output_per_million": rates[1],
+            "cached_input_per_million": rates[2],
+        } | raw
     currency = prices.get("currency", raw.get("currency", "USD"))
     if str(currency).upper() != str(raw.get("currency", "USD")).upper():
         raw = {}
+    price = {to_camel(k): prices.get(k, raw.get(k)) for k in Pricing.model_fields}
+    price["currency"] = currency
+    return price
+
+
+def _reference(connection: asyncpg.Record, model: str) -> model_prices.Price | None:
+    source = model_prices.provider(
+        connection["kind"], connection["auth_kind"], connection["base_url"]
+    )
+    return model_prices.lookup(source, model)
+
+
+def select_model(connection: asyncpg.Record, model: str, entry: asyncpg.Record | None) -> Selection:
+    """Pin all rate tiers before inference. The input count is known only after the call."""
+    raw = _stored(entry, "pricing") if entry else {}
+    prices = _stored(entry, "operator_pricing") if entry else {}
+    reference = _reference(connection, model)
+    price = _price(raw, prices, reference.base if reference else None)
+    tiers = (
+        tuple(
+            (size, TokenRates.read(_price(raw, prices, rates))) for size, rates in reference.tiers
+        )
+        if reference
+        else ()
+    )
+    return Selection.create(connection["id"], model, price, tiers=tiers)
+
+
+def project(row: asyncpg.Record, connection: asyncpg.Record) -> dict[str, object]:
+    reference = _reference(connection, row["model"])
+    standard = reference.base if reference else None
+    operator = _stored(row, "operator_capabilities")
+    prices = _stored(row, "operator_pricing")
+    actual = _stored(row, "capabilities") | operator
     names = [_wire(k) for k in Abilities.model_fields if k in operator]
     names.extend(_wire(k) for k in Pricing.model_fields if k != "currency" and k in prices)
     fields: dict[str, object] = {
@@ -105,13 +154,11 @@ def project(row: asyncpg.Record) -> dict[str, object]:
     capabilities["visionSetByOperator"] = operator.get("vision") is True
     if not capabilities["reasoning"]:
         capabilities["reasoningEfforts"] = []
-    price = {to_camel(k): prices.get(k, raw.get(k)) for k in Pricing.model_fields}
-    price["currency"] = currency
     return {
         "model": row["model"],
         "displayName": row["display_name"],
         "capabilities": capabilities,
-        "price": price,
+        "price": _price(_stored(row, "pricing"), prices, standard),
         "privacyMode": row["privacy_mode"],
         "traits": row["traits"],
         "state": row["state"],
@@ -170,12 +217,13 @@ def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)
         ).begin() as work:
-            if not await work.connection.fetchval(
-                "SELECT true FROM model_connections WHERE id=$1", connection_id
-            ):
+            provider = await work.connection.fetchrow(
+                "SELECT kind,auth_kind,base_url FROM model_connections WHERE id=$1", connection_id
+            )
+            if not provider:
                 raise Problem(404)
             return [
-                project(r)
+                project(r, provider)
                 for r in await work.connection.fetch(
                     "SELECT * FROM model_catalog WHERE model_connection_id=$1 ORDER BY model",
                     connection_id,
@@ -193,11 +241,13 @@ def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
             raise Problem(400, "Name the model." if not name else "The model name is too long.")
         async with TenantScope(pool.raw_pool, TenantContext(space, user.user_id)).begin() as work:
             db = work.connection
-            kind = await db.fetchval(
-                "SELECT kind FROM model_connections WHERE id=$1 FOR UPDATE", connection
+            provider = await db.fetchrow(
+                "SELECT kind,auth_kind,base_url FROM model_connections WHERE id=$1 FOR UPDATE",
+                connection,
             )
-            if not kind:
+            if not provider:
                 raise Problem(404)
+            kind = provider["kind"]
             if isinstance(body, (Vision, Voice)) and kind != "openai_compatible":
                 raise Problem(400, "This provider reports its own capabilities.")
             entry = await db.fetchrow(
@@ -266,10 +316,12 @@ def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
             )
             if not result:
                 raise Problem(409)
+            if prices != _stored(entry, "operator_pricing"):
+                await db.execute("UPDATE spaces SET usage_priced_at=NULL WHERE id=$1", space)
             if isinstance(body, (Settings, str)):
                 await keep_index(work, space)
             await work.commit()
-            return project(result)
+            return project(result, provider)
 
     @router.put("/model-settings")
     async def settings(
