@@ -141,6 +141,7 @@ def accept_reference_names(env: MutableMapping[str, str]) -> None:
     no desktops in both servers.
     """
     # Imported here because the adapters that list these names read their secrets with this module.
+    from drover.mail import SETTINGS as MAIL_SETTINGS
     from drover.memory.registry import SETTINGS as MEMORY_SETTINGS
 
     folded = {name.lower(): name for name in env}
@@ -149,7 +150,7 @@ def accept_reference_names(env: MutableMapping[str, str]) -> None:
         found = folded.get(name.lower())
         return None if found is None else env[found]
 
-    for name in (*_SAME_NAME, *MEMORY_SETTINGS):
+    for name in (*_SAME_NAME, *MEMORY_SETTINGS, *MAIL_SETTINGS):
         if name not in env and (value := given(name)) is not None:
             env[name] = value
     for name in [name for name in env if name.lower().startswith(_GITHUB)]:

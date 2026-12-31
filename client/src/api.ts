@@ -743,6 +743,7 @@ export function createDroverClient(options: DroverClientOptions) {
         origin: () => session.address(),
         registrationStatus: (address: string) => session.registrationStatus(address),
         register: (address: string, body: Registration) => enter(() => session.register(address, body)),
+        requestPasswordReset: (address: string, email: string) => session.requestPasswordReset(address, email),
         async resetPassword(address: string, body: PasswordReset) {
             const signed = await session.resetPassword(address, body)
             if (signed) await syncActivePush()

@@ -285,6 +285,22 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       <<: *server-environment
+      # Account mail is sent by the API before a space is selected.
+      Drover__Policy__Rules__MaxAccountEmailsPerRecipientPerHour: ${Drover__Policy__Rules__MaxAccountEmailsPerRecipientPerHour:-6}
+      Drover__Policy__Rules__MaxAccountEmailsPerHour: ${Drover__Policy__Rules__MaxAccountEmailsPerHour:-500}
+      Drover__Email__Provider: ${Drover__Email__Provider:-}
+      Drover__Email__Smtp__Host: ${Drover__Email__Smtp__Host:-}
+      Drover__Email__Smtp__From: ${Drover__Email__Smtp__From:-}
+      Drover__Email__Smtp__Port: ${Drover__Email__Smtp__Port:-}
+      Drover__Email__Smtp__Security: ${Drover__Email__Smtp__Security:-}
+      Drover__Email__Smtp__Username: ${Drover__Email__Smtp__Username:-}
+      Drover__Email__Smtp__Password: ${Drover__Email__Smtp__Password:-}
+      Drover__Email__Smtp__PasswordFile: ${Drover__Email__Smtp__PasswordFile:-}
+      Drover__Email__Smtp__TimeoutSeconds: ${Drover__Email__Smtp__TimeoutSeconds:-}
+      Drover__Email__Resend__From: ${Drover__Email__Resend__From:-}
+      Drover__Email__Resend__ApiKey: ${Drover__Email__Resend__ApiKey:-}
+      Drover__Email__Resend__ApiKeyFile: ${Drover__Email__Resend__ApiKeyFile:-}
+      Drover__Email__Resend__TimeoutSeconds: ${Drover__Email__Resend__TimeoutSeconds:-}
       # The Claude plan works with nothing to set: the API reaches the claude-runner service below. To turn it off,
       # set DROVER_CLAUDE_RUNNER_URL= (empty) in .env. docs/self-hosting.md#claude-plan explains it.
       DROVER_CLAUDE_RUNNER_URL: ${DROVER_CLAUDE_RUNNER_URL-http://claude-runner:8080}

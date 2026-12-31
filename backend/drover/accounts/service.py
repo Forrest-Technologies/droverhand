@@ -445,6 +445,11 @@ class Accounts:
             return user
 
     async def issue_reset(self, email: str) -> str | None:
+        issued = await self.reset_for_delivery(email)
+        return issued[1] if issued else None
+
+    async def reset_for_delivery(self, email: str) -> tuple[str, str] | None:
+        """Use the stored mailbox even when the caller supplied a different spelling."""
         user = await self._find_user(email)
         if not user:
             return None
@@ -452,17 +457,18 @@ class Accounts:
         salt = secrets.token_bytes(16)
         digest = await asyncio.to_thread(_reset_digest, code, salt)
         async with self._begin(user) as work:
-            await work.connection.execute(
+            address = await work.connection.fetchval(
                 """INSERT INTO user_tokens(user_id,login_provider,name,value)
                    VALUES($1,'Drover','PasswordReset',
                    floor(extract(epoch FROM now()))::bigint + 900 || ':0:' || $2::text || ':' || $3::text)
-                   ON CONFLICT (user_id,login_provider,name) DO UPDATE SET value=excluded.value""",
+                   ON CONFLICT (user_id,login_provider,name) DO UPDATE SET value=excluded.value
+                   RETURNING (SELECT email FROM users WHERE id=$1)""",
                 user,
                 salt.hex().upper(),
                 digest,
             )
             await work.commit()
-        return f"{code[:4]}-{code[4:8]}-{code[8:]}"
+        return address, f"{code[:4]}-{code[4:8]}-{code[8:]}"
 
     async def redeem_reset(self, email: str, code: str, replacement: str) -> None:
         user = await self._find_user(email) or uuid4()

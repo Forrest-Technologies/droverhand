@@ -572,6 +572,18 @@
       "enforcedBy": "POST /api/register"
     },
     {
+      "rule": "MaxAccountEmailsPerRecipientPerHour",
+      "setting": "6",
+      "isEnforced": true,
+      "enforcedBy": "Account mail, before sending a code"
+    },
+    {
+      "rule": "MaxAccountEmailsPerHour",
+      "setting": "500",
+      "isEnforced": true,
+      "enforcedBy": "Account mail, before sending a code"
+    },
+    {
       "rule": "RequireEmailVerification",
       "setting": "false",
       "isEnforced": true,

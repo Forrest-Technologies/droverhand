@@ -782,6 +782,22 @@
     "type": "Permission"
   },
   {
+    "name": "MaxAccountEmailsPerRecipientPerHour",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxAccountEmailsPerHour",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
     "name": "RequireEmailVerification",
     "isLocked": true,
     "isLimit": false,

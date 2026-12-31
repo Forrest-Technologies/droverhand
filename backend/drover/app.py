@@ -16,6 +16,7 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from drover.accounts.credentials import Tickets
+from drover.accounts.mail import AccountMail
 from drover.accounts.preferences import preference_routes
 from drover.accounts.routes import Authentication, account_routes
 from drover.accounts.service import Accounts
@@ -43,6 +44,7 @@ from drover.git.board import routes as repository_routes
 from drover.git.command import GitCommands
 from drover.http import Boundary, Problem, Stopping, problem_reply
 from drover.knowledge.routes import knowledge_routes
+from drover.mail import load_sender
 from drover.mcp import mcp_routes
 from drover.meaning.routes import meaning_routes
 from drover.memory import memory_routes, shared_memory_routes
@@ -298,13 +300,15 @@ def create_app(
         available.clear()
         return PlainTextResponse("Unhealthy", status_code=503)
 
-    app.include_router(account_routes(auth, setup_code, policy))
+    mail = AccountMail(auth.accounts, policy, load_sender(), os.getenv("DROVER_PUBLIC_URL"))
+    app.include_router(account_routes(auth, setup_code, policy, mail))
     app.include_router(
         status_routes(
             auth,
             pool,
             policy,
             scheduler,
+            mail=mail,
             sandbox=sandbox_provider is not None,
             keys=vault is not None,
             push=push is not None,

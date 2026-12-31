@@ -1,0 +1,15 @@
+{
+  "provenance": "hand-written",
+  "source": "RFC 5321, RFC 4954",
+  "responses": {
+    "greeting": "220 localhost ESMTP",
+    "EHLO": "250-localhost\r\n250 AUTH PLAIN",
+    "AUTH": "235 Authentication succeeded",
+    "MAIL": "250 Sender OK",
+    "RCPT": "250 Recipient OK",
+    "DATA": "354 End with a dot",
+    "accepted": "250 Queued",
+    "RSET": "250 OK",
+    "QUIT": "221 Bye"
+  }
+}

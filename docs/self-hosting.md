@@ -180,6 +180,30 @@ The provider list on Connect a model includes servers that run on a computer of 
 - Set `Drover__Policy__Rules__AllowPrivateAddresses=false` on the `drover` service if you do not need model and tool connections to private networks. DroverHand refuses to start with open registration and private addresses both enabled. The services you name in the server's own configuration (the speech container of `compose.voice.yaml`, a search service beside the server) keep working either way: the rule covers addresses a space, a person, or a bot supplies, not yours.
 - Keep database and key ring backups private. Together they can be used to read stored secrets.
 
+## Account email
+
+Choose one provider for the server. Leave the provider and SMTP host empty to keep email off. An operator can always run `docker compose run --rm drover --reset-password person@example.com` at a terminal and give the person the one-time code privately.
+
+Set `DROVER_PUBLIC_URL` to the address people use to reach the server. For SMTP, put these settings in the Compose `.env` file, replacing the example addresses with your relay and sender.
+
+```dotenv
+Drover__Email__Provider=smtp
+Drover__Email__Smtp__Host=smtp.example.org
+Drover__Email__Smtp__From=accounts@example.org
+Drover__Email__Smtp__Port=587
+Drover__Email__Smtp__Security=StartTls
+```
+
+If the relay requires sign-in, set `Drover__Email__Smtp__Username` and `Drover__Email__Smtp__PasswordFile`. The default requires STARTTLS. For TLS from the first byte, use `SslOnConnect` and the relay’s TLS port. Only a loopback relay can use `None`.
+
+For Resend, set `Drover__Email__Provider=resend`, `Drover__Email__Resend__From` to a sender on your verified domain and `Drover__Email__Resend__ApiKeyFile` to the key file.
+
+File paths refer to files inside the `drover` container. Mount the file read-only in a Compose override, readable by the service with mode `0600`. To supply a credential through the environment instead, remove the `File` suffix from its setting and omit the file setting. Keep credentials out of version control. Each provider defaults to a 30-second timeout, adjustable with its `TimeoutSeconds` setting.
+
+The API accepts up to six requests per address and 500 overall per hour. Set `Drover__Policy__Rules__MaxAccountEmailsPerRecipientPerHour` and `Drover__Policy__Rules__MaxAccountEmailsPerHour` to adjust these limits. The hosted preset only allows lower limits.
+
+Run `docker compose up -d drover` to apply changes. Check **Email** in server status for the sending domain or the most recent delivery failure. Request a reset for your own account to check delivery. A code works once within 15 minutes. Requesting another code replaces it.
+
 ## The public address
 
 `DROVER_PUBLIC_URL` is the address people open DroverHand at. It is empty by default, which is fine on one machine. Tool server sign-ins need it, because the tool server sends the person back to this address. The overlay sets it for you from `DROVER_DOMAIN`.

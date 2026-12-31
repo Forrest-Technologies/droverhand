@@ -43,6 +43,7 @@ _ACCOUNT_PATHS = frozenset(
         "/api/account/appearance",
         "/api/account/style",
         "/api/password-reset",
+        "/api/password-reset/request",
         "/api/native/session",
         "/api/native/refresh",
         "/api/connector/pair",

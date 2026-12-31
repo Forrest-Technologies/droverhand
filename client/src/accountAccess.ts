@@ -64,6 +64,10 @@ export function accountProblem(action: string, error: unknown): ApiError {
         if (refused) return new ApiError(status, 'Check your name and email address, then enter your password again.')
         return new ApiError(status, 'Couldn’t confirm account creation. Try signing in before creating another account.')
     }
+    if (action === 'requestPasswordReset') {
+        if (status === 404) return new ApiError(status, 'Ask the server operator for a reset code.')
+        return new ApiError(status, 'Couldn’t request a reset code. Check your email address and try again.')
+    }
     if (action === 'resetPassword') {
         if (refused) return new ApiError(status,
             'Check the email and reset code. If the code expired or was already used, ask the operator for a new one.')

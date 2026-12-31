@@ -23,7 +23,7 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 149
+    assert len(overrides) == 151
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
@@ -122,6 +122,8 @@ MATRIX = (
     ("DecisionModelKinds", "All", "OperatorList"),
     ("AllowedDecisionModelKinds", "None", "None"),
     ("OpenRegistration", "false", "false"),
+    ("MaxAccountEmailsPerRecipientPerHour", "6", "6"),
+    ("MaxAccountEmailsPerHour", "500", "500"),
     ("RequireEmailVerification", "false", "true"),
     ("RequireTermsAcceptance", "false", "true"),
     ("RequireSetupCode", "true", "true"),
@@ -216,6 +218,12 @@ def _failure(start: Callable[[], Policy]) -> str:
 # policy it is given cannot run. It does not start, and the message names the rule.
 
 
+@pytest.mark.parametrize("rule", ["MaxAccountEmailsPerRecipientPerHour", "MaxAccountEmailsPerHour"])
+def test_account_mail_limits_can_be_lowered_on_hosted_or_removed_on_self_hosted(rule: str) -> None:
+    assert _hosted({rule: "2"}).limit(rule) == 2
+    assert _self_hosted({rule: str(UNLIMITED)}).values[rule] == "No limit"
+
+
 def test_hosted_without_key_ring_protection_does_not_start_and_names_the_rule() -> None:
     message = _failure(lambda: Policy.load({"DROVER_POLICY": "hosted"}))
 
@@ -298,6 +306,8 @@ def test_hosted_without_a_list_offers_no_kind_of_model_provider() -> None:
         ("RequireSetupCode", "false"),
         ("KeyRingProtection", "FilePermissions"),
         ("RequireEmailVerification", "false"),
+        ("MaxAccountEmailsPerRecipientPerHour", "7"),
+        ("MaxAccountEmailsPerHour", "501"),
         ("SpaceQuotas", "Unlimited"),
         ("ModelProviders", "All"),
         ("LoosestApprovalLevel", "NeverAsk"),
@@ -339,6 +349,8 @@ def test_hosted_with_a_rule_set_looser_than_the_preset_does_not_start_and_names_
 @pytest.mark.parametrize(
     ("rule", "setting"),
     [
+        ("MaxAccountEmailsPerRecipientPerHour", "20"),
+        ("MaxAccountEmailsPerHour", "1000"),
         ("MaxRulesPerBot", "500"),
         ("MaxSandboxRetentionDays", "365"),
         ("MaxRulesPerBot", "2147483647"),

@@ -6,11 +6,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, SecretStr
+from starlette.background import BackgroundTask
 
 from drover.accounts.credentials import LIFETIME, Identity, Tickets
+from drover.accounts.mail import AccountMail
 from drover.accounts.service import Accounts
 from drover.http import Problem
-from drover.policy import DEFAULT, Policy
+from drover.policy import Policy
 from drover.precedence import admitted
 
 _SESSION = "__Host-Drover.Session"
@@ -39,6 +41,10 @@ class Setup(SignIn):
 class PasswordChange(BaseModel):
     currentPassword: SecretStr
     newPassword: SecretStr
+
+
+class EmailRequest(BaseModel):
+    email: SecretStr
 
 
 class Reset(BaseModel):
@@ -200,7 +206,7 @@ async def _counted(request: Request) -> bool:
 
 
 def account_routes(
-    auth: Authentication, setup_code: str | None, policy: Policy = DEFAULT
+    auth: Authentication, setup_code: str | None, policy: Policy, mail: AccountMail
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -313,6 +319,15 @@ def account_routes(
         )
         auth.cookies(response, renewed)
         return None
+
+    @router.post("/password-reset/request", status_code=202)
+    async def request_reset(request: Request, body: EmailRequest) -> Response:
+        await auth.identify(request, cookie_only=True)
+        if mail.sender is None:
+            raise Problem(404)
+        return Response(
+            status_code=202, background=BackgroundTask(mail.reset, body.email.get_secret_value())
+        )
 
     @router.post("/password-reset", status_code=204)
     async def reset_password(request: Request, body: Reset) -> None:
