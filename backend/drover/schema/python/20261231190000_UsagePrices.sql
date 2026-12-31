@@ -1,6 +1,8 @@
 -- Existing spaces need one pass. Spaces created after this upgrade have no history.
 ALTER TABLE spaces ADD COLUMN IF NOT EXISTS usage_priced_at timestamp with time zone;
 ALTER TABLE spaces ALTER COLUMN usage_priced_at SET DEFAULT now();
+ALTER TABLE spaces ADD COLUMN IF NOT EXISTS usage_pricing_revision bigint NOT NULL DEFAULT 0;
+
 -- A single public price list shared by the API and workers. No identifiers from
 -- any space and no credentials, requests or responses from model connections.
 CREATE TABLE IF NOT EXISTS model_price_cache (

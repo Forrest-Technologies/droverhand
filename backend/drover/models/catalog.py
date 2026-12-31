@@ -317,7 +317,11 @@ def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
             if not result:
                 raise Problem(409)
             if prices != _stored(entry, "operator_pricing"):
-                await db.execute("UPDATE spaces SET usage_priced_at=NULL WHERE id=$1", space)
+                await db.execute(
+                    """UPDATE spaces SET usage_priced_at=NULL,
+                           usage_pricing_revision=usage_pricing_revision+1 WHERE id=$1""",
+                    space,
+                )
             if isinstance(body, (Settings, str)):
                 await keep_index(work, space)
             await work.commit()

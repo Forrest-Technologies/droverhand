@@ -26,7 +26,7 @@ async def limits(
     policy: Policy,
 ) -> list[dict[str, object]]:
     result: list[dict[str, object]] = []
-    plans: list[tuple[Quotas, dict[str, object], list[dict[str, object]]]] = []
+    plans: list[tuple[Quotas, dict[str, object]]] = []
     async with scope.begin() as work:
         rows = await work.connection.fetch(
             """SELECT c.id,c.name,c.kind,c.auth_kind,c.base_url,c.quota_windows AS shared,
@@ -63,13 +63,10 @@ async def limits(
                 (
                     Quotas(row["id"], row["kind"], row["quota_generation"]),
                     entry,
-                    snapshot.get("windows", []),
                 )
             )
 
-    async def refresh(
-        reading: Quotas, item: dict[str, object], previous: list[dict[str, object]]
-    ) -> None:
+    async def refresh(reading: Quotas, item: dict[str, object]) -> None:
         if not vault:
             return
         item["refresh"] = "unavailable"
@@ -78,37 +75,49 @@ async def limits(
                 item["refresh"] = "runs"
                 return
         except (ProviderError, ValueError, OSError, aiohttp.ClientError):
-            return
-        if not reading.windows:
-            return
-        windows = list(reading.windows.values())
-        # Copilot's account snapshots can omit the separate limits on model requests.
-        older = [
-            w
-            for w in previous
-            if reading.kind == "copilot_signin"
-            and w["label"] in ("Session", "Weekly")
-            and w["label"] not in reading.windows
-        ]
-        snapshot = {
-            "checkedAt": max(str(w["checkedAt"]) for w in windows),
-            "windows": windows + older,
-        }
+            reading.windows.clear()
+
+        # A run or a new sign-in can finish during the provider request. Merge only
+        # with the current reading for this same login, including on a failed refresh.
         async with scope.begin() as work:
-            changed = await work.connection.execute(
-                """UPDATE model_connection_credentials SET quota_windows=$4::jsonb
+            row = await work.connection.fetchrow(
+                """SELECT quota_windows FROM model_connection_credentials
                    WHERE model_connection_id=$1 AND audience_user_id=$2 AND quota_generation=$3
-                     AND status='active' AND coalesce(quota_windows->>'checkedAt','') < $4::jsonb->>'checkedAt'""",
+                     AND status='active' FOR UPDATE""",
+                reading.connection,
+                viewer,
+                reading.generation,
+            )
+            if not row:
+                item["windows"] = []
+                return
+            latest = json.loads(row["quota_windows"] or "{}")
+            previous = latest.get("windows", [])
+            item["windows"] = previous
+            if not reading.windows:
+                return
+            windows = list(reading.windows.values())
+            checked = max(str(w["checkedAt"]) for w in windows)
+            if latest.get("checkedAt", "") >= checked:
+                return
+            # Copilot can omit the separate limits on model requests.
+            older = [
+                w
+                for w in previous
+                if reading.kind == "copilot_signin"
+                and w["label"] in ("Session", "Weekly")
+                and w["label"] not in reading.windows
+            ]
+            snapshot = {"checkedAt": checked, "windows": windows + older}
+            await work.connection.execute(
+                """UPDATE model_connection_credentials SET quota_windows=$4::jsonb
+                   WHERE model_connection_id=$1 AND audience_user_id=$2 AND quota_generation=$3""",
                 reading.connection,
                 viewer,
                 reading.generation,
                 json.dumps(snapshot),
             )
             await work.commit()
-        if changed == "UPDATE 0":
-            # A newer report or a replacement login won the race.
-            item["windows"] = []
-            return
         item["refresh"] = "partial" if older else "live"
         item["windows"] = snapshot["windows"]
 

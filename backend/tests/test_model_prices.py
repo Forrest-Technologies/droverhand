@@ -242,9 +242,35 @@ async def test_override_requeues_unknown_host_and_plan_equivalents_stay_out_of_l
             json={"model": "unknown", "pricing": {"inputPerMillion": 5, "outputPerMillion": 0}},
         )
         assert saved.status_code == 200
+    async with scope.begin() as work:
+        assert await work.connection.fetchval("SELECT usage_pricing_revision FROM spaces") == 1
     await price_history(app_pool)
     async with scope.begin() as work:
         assert await work.connection.fetchval(
             "SELECT cost FROM usage_records WHERE model='unknown'"
         ) == Decimal("0.0005")
         assert await work.connection.fetchval("SELECT count(cost) FROM usage_records") == 2
+
+
+async def test_old_worker_cannot_commit_outdated_prices(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    await _history(app_pool, seed)
+    scope = TenantScope(app_pool.raw_pool, TenantContext(seed.space))
+    newer = _catalog("openai", "gpt-6.2-sol", 3)
+    async with scope.begin() as work:
+        await work.connection.execute(
+            "UPDATE model_price_cache SET changed_at=now(), prices=$1::jsonb",
+            model_prices.codec.dump_json(newer).decode(),
+        )
+        await work.commit()
+    await price_history(app_pool)
+    async with scope.begin() as work:
+        assert await work.connection.fetchval("SELECT count(cost) FROM usage_records") == 1
+    await price_cache.load(app_pool)
+    await price_history(app_pool)
+    async with scope.begin() as work:
+        assert await work.connection.fetchval(
+            "SELECT min(cost) FROM usage_records WHERE input_tokens=250000"
+        ) == Decimal("0.635")

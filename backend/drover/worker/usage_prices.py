@@ -55,10 +55,23 @@ FROM totals t LEFT JOIN own o ON o.run_id=t.id WHERE r.id=t.id
 async def price_space(pool: DatabasePool, space: UUID) -> None:
     scope = TenantScope(pool.raw_pool, TenantContext(space))
     version = price_cache.version
+    revision: int | None = None
     after = UUID(int=0)
     while True:
         async with scope.begin() as work:
             db = work.connection
+            # A stale worker must not turn old rates into permanent ledger entries.
+            # Hold only this batch's snapshot, never a lock across the whole pass.
+            current = await db.fetchval(
+                """SELECT usage_pricing_revision FROM spaces CROSS JOIN model_price_cache
+                   WHERE id=$1 AND changed_at IS NOT DISTINCT FROM $2::timestamptz
+                   FOR SHARE OF model_price_cache FOR NO KEY UPDATE OF spaces""",
+                space,
+                version,
+            )
+            if current is None or (revision is not None and current != revision):
+                return
+            revision = current
             rows = await db.fetch(_CALLS, after, _BATCH, list(PLAN_KINDS))
             models: dict[tuple[UUID, str], Selection] = {}
             costs: dict[UUID, Decimal] = {}
@@ -81,10 +94,9 @@ async def price_space(pool: DatabasePool, space: UUID) -> None:
             if len(rows) < _BATCH:
                 await db.execute(
                     """UPDATE spaces SET usage_priced_at=now() WHERE id=$1
-                       AND (SELECT changed_at FROM model_price_cache)
-                           IS NOT DISTINCT FROM $2::timestamptz""",
+                       AND usage_pricing_revision=$2""",
                     space,
-                    version,
+                    revision,
                 )
                 await work.commit()
                 return

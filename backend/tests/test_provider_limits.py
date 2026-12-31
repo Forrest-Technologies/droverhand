@@ -218,6 +218,7 @@ async def test_personal_quota_stays_with_login(
         OAuthTokens(secrets.token_urlsafe(), details={"flow": "code", "account_id": account_id}),
     )
     calls: list[str] = []
+    replace_during_request = False
 
     async def reply(
         self: SecureTransport, method: str, path: str, **kwargs: object
@@ -243,6 +244,9 @@ async def test_personal_quota_stays_with_login(
                 },
             )
         if path == "/copilot_internal/user":
+            if replace_during_request:
+                await service._store(attempt, OAuthTokens(secrets.token_urlsafe()))
+                raise TimeoutError
             assert url == "https://api.github.com/copilot_internal/user"
             if calls.count(path) > 1:
                 return JsonResponse(403, {})
@@ -308,6 +312,21 @@ async def test_personal_quota_stays_with_login(
         assert by_name["GitHub Copilot"] == dict(copilot, refresh="unavailable")
         assert by_name["Grok plan"] == dict(credits, refresh="unavailable")
         assert by_name["ChatGPT plan"]["refresh"] == "live"
+        assert calls.count("/wham/usage") == 2
+        # A bot run can report a newer snapshot before the manual request finishes.
+        async with scope.begin() as work:
+            await work.connection.execute(
+                """UPDATE model_connection_credentials SET quota_windows=jsonb_set(
+                    quota_windows,'{checkedAt}',to_jsonb('2099-01-01T00:00:00+00:00'::text))
+                    WHERE model_connection_id IN (SELECT id FROM model_connections WHERE kind='openai_signin')"""
+            )
+            await work.commit()
+        replace_during_request = True
+        raced = {row["provider"]: row for row in (await client.get("usage/limits")).json()}
+        assert raced["ChatGPT plan"]["windows"] == by_name["ChatGPT plan"]["windows"]
+        assert raced["GitHub Copilot"]["windows"] == []
+        assert calls.count("/wham/usage") == 3
+        replace_during_request = False
         await service._store(
             replace(attempt, kind="openai_signin"),
             OAuthTokens(secrets.token_urlsafe(), details={"flow": "browser"}),
@@ -315,7 +334,7 @@ async def test_personal_quota_stays_with_login(
         again = (await client.get("usage/limits")).json()
         browser = next(item for item in again if item["provider"] == "ChatGPT plan")
         assert browser["refresh"] == "runs" and browser["windows"] == []
-        assert calls.count("/wham/usage") == 2
+        assert calls.count("/wham/usage") == 3
 
 
 async def test_plan_stream_updates_usage_without_changing_the_reply() -> None:
