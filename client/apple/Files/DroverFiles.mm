@@ -6,7 +6,7 @@
 #import <React/RCTEventEmitter.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#import <ImageIO/ImageIO.h>
+#import "PasteImage.h"
 
 static NSString *const DroverFilesError = @"DroverFiles";
 static const NSUInteger DroverFilesChunk = 64 * 1024;
@@ -145,13 +145,7 @@ RCT_EXPORT_METHOD(takePaste:(nonnull NSNumber *)ticket
     NSItemProvider *provider = pasteProvider;
     pasteProvider = nil;
     NSNumber *session = pasteSession;
-    UTType *format = nil;
-    for (UTType *type in @[ UTTypePNG, UTTypeJPEG, UTTypeGIF, UTTypeWebP ]) {
-        if ([provider hasItemConformingToTypeIdentifier:type.identifier]) {
-            format = type;
-            break;
-        }
-    }
+    UTType *format = PasteFormat(provider);
     if (!format) {
         reject(DroverFilesError, @"Paste a PNG, JPEG, GIF or WebP image.", nil);
         return;
@@ -164,24 +158,33 @@ RCT_EXPORT_METHOD(takePaste:(nonnull NSNumber *)ticket
         NSNumber *regular = nil;
         [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
         [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-        CGSize pixels = !error && regular.boolValue && size.longLongValue > 0 ? [self pixelSize:url] : CGSizeZero;
-        // Match the shared attachment limit before copying or decoding a local preview.
-        BOOL oversized = pixels.width * pixels.height > 32000000;
-        BOOL copied = !oversized && pixels.width > 0 && pixels.height > 0 &&
-            [NSFileManager.defaultManager copyItemAtURL:url toURL:staged error:nil];
+        CGSize pixels = CGSizeZero;
+        BOOL copied = NO;
+        UTType *upload = format;
+        if (!error && regular.boolValue && size.longLongValue > 0) {
+            if ([format isEqual:UTTypeTIFF]) {
+                upload = UTTypePNG;
+                copied = PasteTIFFAsPNG(url, staged, &pixels) &&
+                    [staged getResourceValue:&size forKey:NSURLFileSizeKey error:nil] && size.longLongValue > 0;
+            } else {
+                pixels = [self pixelSize:url];
+                copied = pixels.width > 0 && pixels.height > 0 && !PasteTooLarge(pixels) &&
+                    [NSFileManager.defaultManager copyItemAtURL:url toURL:staged error:nil];
+            }
+        }
         NSString *preview = copied ? PasteThumbnail(staged) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!copied || ![session isEqual:self->pasteSession]) {
                 [NSFileManager.defaultManager removeItemAtURL:staged error:nil];
                 if (![session isEqual:self->pasteSession]) resolve(nil);
-                else if (oversized) reject(DroverFilesError, @"This picture has more than 32 million pixels.", nil);
+                else if (PasteTooLarge(pixels)) reject(DroverFilesError, @"This picture has more than 32 million pixels.", nil);
                 else reject(DroverFilesError, @"The pasted image could not be read.", nil);
                 return;
             }
-            NSString *name = [@"Pasted image" stringByAppendingPathExtension:format.preferredFilenameExtension];
+            NSString *name = [@"Pasted image" stringByAppendingPathExtension:upload.preferredFilenameExtension];
             self->held[localId] = staged;
             resolve(@{ @"localId": localId, @"name": name, @"thumbnail": preview ?: @"",
-                       @"contentType": format.preferredMIMEType, @"size": size,
+                       @"contentType": upload.preferredMIMEType, @"size": size,
                        @"width": @(pixels.width), @"height": @(pixels.height) });
         });
     }];
@@ -355,12 +358,9 @@ RCT_EXPORT_METHOD(save:(NSString *)name
 {
     CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
     if (!source) return CGSizeZero;
-    NSDictionary *props = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+    CGSize pixels = ImagePixelSize(source);
     CFRelease(source);
-    NSNumber *width = props[(NSString *)kCGImagePropertyPixelWidth];
-    NSNumber *height = props[(NSString *)kCGImagePropertyPixelHeight];
-    if (!width || !height) return CGSizeZero;
-    return CGSizeMake(width.doubleValue, height.doubleValue);
+    return pixels;
 }
 
 @end
