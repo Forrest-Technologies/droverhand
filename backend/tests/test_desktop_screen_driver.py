@@ -762,6 +762,48 @@ async def test_foreground_refusal_clipboard_fields_and_validation(
 
 
 @pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        ({}, DriverFailedError),
+        ({"effect": "none"}, ConnectorRefusedError),
+        ({"effect": "unexpected"}, DriverFailedError),
+    ],
+)
+async def test_a_driver_reply_must_acknowledge_input(
+    tmp_path: Path, reply: dict[str, object], error: type[Exception]
+) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(CLICK_TOOL, reply)
+    screen = await fake.start()
+    try:
+        with pytest.raises(error):
+            await screen.click(WINDOW, ScreenTarget(None, 5, 5), ScreenButton.LEFT, False, False)
+    finally:
+        await screen.aclose()
+
+
+@pytest.mark.parametrize("failed", ["read", "picture"])
+async def test_an_unsuccessful_look_retires_the_element_token(tmp_path: Path, failed: str) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "old", "tree_markdown": "- [1] button"})
+    fake.answers(CLICK_TOOL, {"effect": "confirmed"})
+    screen = await fake.start()
+    target = ScreenTarget("1", None, None)
+    try:
+        assert await screen.read_tree(WINDOW)
+        assert await screen.click(WINDOW, target, ScreenButton.LEFT, False, False) is ScreenAct.DONE
+        fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "unseen"}, is_error=failed == "read")
+        with pytest.raises(DriverFailedError):
+            await screen.capture(WINDOW)
+        with pytest.raises(ConnectorRefusedError) as stale:
+            await screen.click(WINDOW, target, ScreenButton.LEFT, False, False)
+        assert str(stale.value) == STALE_ELEMENT_SENTENCE
+        assert [tool for tool, _ in fake.calls()].count(CLICK_TOOL) == 1
+    finally:
+        await screen.aclose()
+
+
+@pytest.mark.parametrize(
     "named",
     [
         {"is_password": True},

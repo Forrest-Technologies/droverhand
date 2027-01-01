@@ -7,6 +7,7 @@ import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -924,6 +925,46 @@ async def test_an_action_from_before_a_pause_does_not_run_after_resume() -> None
     assert screen.actions == []
 
 
+@pytest.mark.parametrize("phase", ["watch", "tree", "picture"])
+async def test_a_pause_cancels_a_queued_read_and_preserves_completed_actions(phase: str) -> None:
+    class Hanging(FakeScreen):
+        async def read_tree(self, window: str) -> str | None:
+            reading.set()
+            await asyncio.Event().wait()
+            return None
+
+        async def capture(
+            self, window: str | None, ask: ScreenPictureAsk | None = None
+        ) -> ScreenCapture:
+            reading.set()
+            await asyncio.Event().wait()
+            return await super().capture(window, ask)
+
+    reading = asyncio.Event()
+    screen = Hanging()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    step: dict[str, object] = (
+        {"do": "click", "on": "Reply"} if phase == "watch" else {"do": "click", "element": "e12"}
+    )
+    request = _queue([step], picture=phase == "picture")
+    pending = asyncio.create_task(jobs.do("screen_queue", request, CALLER))
+    await asyncio.wait_for(reading.wait(), 2.0)
+    jobs.pause()
+    jobs.resume()
+
+    stopped = await asyncio.wait_for(pending, 0.5)
+    ran = 0 if phase == "watch" else 1
+    assert stopped.result == {
+        "ran": ran,
+        "stop": "refused",
+        "note": TAKEN_BACK_SENTENCE,
+        "reason": REFUSAL_PAUSED,
+    }
+    assert stopped.picture is None
+    assert len(screen.actions) == ran
+
+
 async def test_pause_focus_and_take_over_stop_and_release() -> None:
     screen = FakeScreen()
     screen.need_foreground.add(FakeScreen.MAIL)
@@ -1322,7 +1363,7 @@ async def test_navigation_repeat_and_queue_behavior() -> None:
     assert no_steps.result["ran"] == 0 and no_steps.result["stop"] == "refused"
 
 
-async def test_queue_wait_touch_picture_and_time_budget() -> None:
+async def test_queue_wait_touch_picture_and_time_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     screen = FakeScreen()
     jobs = _jobs(screen)
     await _listed(jobs)
@@ -1403,6 +1444,18 @@ async def test_queue_wait_touch_picture_and_time_budget() -> None:
 
     # Queue steps together taking too long time out and keep the executed prefix.
     budget = _jobs(screen, max_queue_time=0.001, watch_every=0.01)
+    # Charge only the wait to the queue budget, keeping asyncio's own clock real.
+    elapsed = 0.0
+    sleep = budget._sleep
+
+    async def measured_sleep(seconds: float) -> None:
+        nonlocal elapsed
+        await sleep(seconds)
+        elapsed += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: elapsed)
+    monkeypatch.setattr("drover.desktop_screen.jobs.time", clock)
+    monkeypatch.setattr(budget, "_sleep", measured_sleep)
     await _listed(budget)
     timed = await budget.do(
         "screen_queue",
@@ -1417,6 +1470,7 @@ async def test_queue_wait_touch_picture_and_time_budget() -> None:
     )
     assert timed.result["stop"] == "timeout"
     assert timed.result["ran"] == 1
+    assert elapsed == 0.001
     assert timed.result["note"] == "The steps took too long together, so the rest were not done."
 
 

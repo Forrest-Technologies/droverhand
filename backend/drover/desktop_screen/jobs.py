@@ -1274,7 +1274,7 @@ class ScreenJobs:
             self._logger.warning("A screen job failed (%s).", type(error).__name__)
             return _unqueued(msg.FAILED_SENTENCE) if queued else _error(msg.FAILED_SENTENCE)
 
-    async def _read(self, work: Callable[[], Awaitable[LocalJobOutcome]]) -> LocalJobOutcome:
+    async def _read[Read](self, work: Callable[[], Awaitable[Read]]) -> Read:
         """Runs a job that only reads. Nothing it saw is sent after the person paused."""
         acting = _Acting(asyncio.Event(), asyncio.get_running_loop())
         with self._lock:
@@ -2115,6 +2115,9 @@ class ScreenJobs:
             return self._failure(await inner.work())
         except _ClosedError:
             raise
+        except _ScreenStopped:
+            self._stopped_by_the_person()
+            return _QueueEnd(QUEUE_REFUSED, msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
         except NotAmongError as refusal:
             return _QueueEnd(QUEUE_REFUSED, str(refusal), names=refusal.names)
         except ConnectorRefusedError as refusal:
@@ -2156,7 +2159,7 @@ class ScreenJobs:
                 return _QueueEnd(QUEUE_REFUSED, msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
             with self._lock:
                 self._pictures.pop(window, None)
-            tree = ScreenTreeText.read(await self._screen.read_tree(window))
+            tree = ScreenTreeText.read(await self._read(partial(self._screen.read_tree, window)))
             shown_now = (step.see is None or tree.shows(step.see)) and (
                 step.gone is None or not tree.shows(step.gone)
             )
@@ -2314,13 +2317,12 @@ class ScreenJobs:
             return _ok(_queue_result(ran, end.stop, end.note, end.reason))
         if end.reason is None and ran > 0 and await self._locked_safe():
             return _ok(_queue_result(ran, end.stop, end.note, end.reason))
-        if ran > 0 and job.settle_ms is not None and job.settle_ms > 0:
-            await self._sleep(min(job.settle_ms, MAX_SETTLE_MS) / 1000.0)
         # A person who paused meanwhile keeps the screen to themselves. What ran is still said.
         paused = _queue_result(ran, QUEUE_REFUSED, msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
-        if self._interrupted():
-            return _ok(paused)
         try:
+            if ran > 0 and job.settle_ms is not None and job.settle_ms > 0:
+                await self._read(partial(self._sleep, min(job.settle_ms, MAX_SETTLE_MS) / 1000.0))
+            self._stop_if_interrupted()
             if job.picture:
                 ask = ScreenPictureAsk(
                     max(
@@ -2329,9 +2331,7 @@ class ScreenJobs:
                     ),
                     job.quality if job.quality is not None and 1 <= job.quality <= 100 else None,
                 )
-                capture = await self._capture(window, ask)
-                if self._interrupted():
-                    return _ok(paused)
+                capture = await self._read(partial(self._capture, window, ask))
                 if self._can_be_sent(capture, ask):
                     with self._lock:
                         self._pictures[window] = ScreenSize(capture.width, capture.height)
@@ -2357,9 +2357,7 @@ class ScreenJobs:
                 )
             with self._lock:
                 self._pictures.pop(window, None)
-            tree = await self._screen.read_tree(window)
-            if self._interrupted():
-                return _ok(paused)
+            tree = await self._read(partial(self._screen.read_tree, window))
             return _ok(
                 _queue_result(
                     ran,
@@ -2372,6 +2370,8 @@ class ScreenJobs:
             )
         except _ClosedError:
             raise
+        except _ScreenStopped:
+            return _ok(paused)
         except ConnectorRefusedError as unread:
             return _ok(_queue_result(ran, end.stop, end.note or str(unread), end.reason))
         except Exception as error:  # noqa: BLE001 - screen boundary hides driver text
