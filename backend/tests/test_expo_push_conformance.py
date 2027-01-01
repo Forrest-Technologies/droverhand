@@ -94,7 +94,7 @@ async def test_send_accepted_fixture_uses_fixed_url_and_generic_payload(
     [
         ("gone", PushOutcome.SUBSCRIPTION_GONE),
         ("malformed", PushOutcome.RETRY_LATER),
-        ("refused", PushOutcome.RETRY_LATER),
+        ("refused", PushOutcome.REFUSED),
         ("too_many_requests", PushOutcome.RETRY_LATER),
         ("unavailable", PushOutcome.RETRY_LATER),
     ],
@@ -110,6 +110,23 @@ async def test_send_error_fixtures(
     assert result.outcome is expected
     assert result.ticket_id is None
     assert push_addr not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (401, b""),
+        (403, b""),
+        (200, b'{"data":{"status":"error","details":{"error":"InvalidCredentials"}}}'),
+    ],
+)
+async def test_refused_credentials_are_terminal(status: int, body: bytes) -> None:
+    async def post(address: str, raw: bytes, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        return status, body
+
+    result = await ExpoPushChannel(post).send("ExponentPushToken[synthetic]")
+    assert result.outcome is PushOutcome.REFUSED
+    assert result.ticket_id is None
 
 
 @pytest.mark.asyncio
