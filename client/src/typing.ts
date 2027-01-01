@@ -58,9 +58,10 @@ export const defaults: ChatPreferences = {
     time: 'TwelveHour',
     toolCalls: 'Simple',
 }
+export const standardColumn = 724
 export function readingStyle(value: ChatPreferences, document?: boolean, desktop?: Desktop) {
     return {
         document: value.layout === 'Document' || (value.layout === 'Theme' && !!document),
-        maxWidth: value.width === 'Full' ? undefined : value.width === 'Wide' ? desktop?.wideColumn ?? 864 : desktop?.column ?? 724,
+        maxWidth: value.width === 'Full' ? undefined : value.width === 'Wide' ? desktop?.wideColumn ?? 864 : desktop?.column ?? standardColumn,
     }
 }
