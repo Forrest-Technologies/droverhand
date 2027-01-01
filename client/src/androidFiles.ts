@@ -7,6 +7,7 @@ import type { PickedAndroidFile, PickFileRequest } from './bridge.android.ts'
 
 export type AndroidFilesNative = {
     pick(options: PickFileRequest): Promise<PickedAndroidFile | null>
+    takePaste?(ticket: number): Promise<PickedAndroidFile | null>
     read(localId: string, offset: number, length: number): Promise<string>
     release(localId: string): Promise<void>
     save?(name: string, bytesBase64: string): Promise<void>
@@ -17,9 +18,15 @@ const portraitMaxBytes = 4 * 1024 * 1024
 
 export function createAndroidFileOperations(native: AndroidFilesNative | null | undefined): HostFileOperations {
     return {
-        async pick(request) {
+        async pick({ ticket, purpose, onThumbnail }) {
             if (!native) throw new Error(unavailable)
-            const picked = await native.pick(pickRequest(request.purpose))
+            let picked: PickedAndroidFile | null
+            if (ticket === undefined) picked = await native.pick(pickRequest(purpose))
+            else {
+                if (purpose !== 'attachment' || !native.takePaste) throw new Error('Paste the image again.')
+                picked = await native.takePaste(ticket)
+                if (picked?.thumbnail) onThumbnail?.(picked.thumbnail)
+            }
             if (!picked) return null
             if (picked.problem) return { problem: picked.problem }
             return androidHandle(native, picked)

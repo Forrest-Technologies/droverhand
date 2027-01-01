@@ -44,6 +44,8 @@ export type FixturePickedFile = {
     previewDataUri?: string
     previewText?: string
     previewCut?: boolean
+    /** Small picture of a pasted image, made by the host. */
+    thumbnail?: string
     problem?: string
 }
 
@@ -56,6 +58,8 @@ export type FixturePickOptions = {
 export type AndroidFixtureHost = {
     secureStorage: FixtureSecureStorage
     pickFile: (options: FixturePickOptions) => Promise<FixturePickedFile | null>
+    /** Takes a picture pasted into the composer by its one-use ticket. */
+    takePaste?: (ticket: number) => Promise<FixturePickedFile | null>
     now?: () => number
     stepDelayMs?: number
 }
@@ -793,17 +797,23 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
 
             case 'attach': {
                 const { store } = requireSpace(args)
-                const picked = await host.pickFile({
-                    mimeTypes: ['*/*'],
-                    maxBytes: 10 * 1024 * 1024,
-                    purpose: 'attachment',
-                })
+                // A pasted picture arrives as a ticket and never opens the picker.
+                const pasted = typeof args.ticket === 'number'
+                if (pasted && !host.takePaste) return { problem: 'Paste the image again.' } as T
+                const picked = pasted
+                    ? await host.takePaste!(args.ticket as number)
+                    : await host.pickFile({
+                          mimeTypes: ['*/*'],
+                          maxBytes: 10 * 1024 * 1024,
+                          purpose: 'attachment',
+                      })
                 if (!picked) return null as T
                 if (picked.problem) return { problem: picked.problem } as T
+                if (pasted && picked.thumbnail && typeof args.onThumbnail === 'function') args.onThumbnail(picked.thumbnail)
                 if (typeof args.start === 'function') args.thread = await args.start()
                 onEvent?.({ kind: 'upload', sent: picked.size || 1, total: picked.size || 1 })
                 const previewValue: StoredPreview =
-                    picked.previewDataUri ??
+                    picked.previewDataUri ?? (pasted ? picked.thumbnail : undefined) ??
                     (picked.previewText !== undefined
                         ? { text: picked.previewText, cut: Boolean(picked.previewCut) }
                         : null)

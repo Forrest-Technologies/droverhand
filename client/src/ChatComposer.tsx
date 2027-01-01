@@ -406,7 +406,8 @@ export default React.memo(function ChatComposer({
             fileProblem('Wait until the chat is ready, then attach the file again.')
             return
         }
-        const imagePaste = Platform.OS === 'ios' && ticket !== undefined
+        // A picture pasted on a phone keeps the keyboard up, so the person can go on typing while it uploads.
+        const imagePaste = (Platform.OS === 'ios' || Platform.OS === 'android') && ticket !== undefined
         const keepFocus = imagePaste || (Platform.OS === 'ios' && !!remove)
         if (touchMobile && !keepFocus) Keyboard.dismiss()
         if (imagePaste) setPasting({})

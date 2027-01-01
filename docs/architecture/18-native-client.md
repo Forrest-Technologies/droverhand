@@ -1101,6 +1101,26 @@ longest side. The composer keeps the preview in memory, outside saved drafts, an
 focused while the image uploads. The usual attachment path
 checks the file against the conversation’s rules, reads it in chunks and releases the staged copy.
 
+### Pasting a picture on Android
+
+The focused chat composer accepts a single PNG, JPEG, GIF or WebP from the system Paste action or from a
+keyboard that inserts images, by the same one-use ticket as iOS. While the composer is mounted the Android
+host puts a content listener on its field. The listener runs only for content the person chose to insert;
+nothing reads the clipboard in the background. Text, and anything that carries no picture, goes on to the
+field as it did before, and the listener never lets a picture’s address land in the draft as text.
+
+A pasted picture must be an address of another app’s content provider. A file path, or an address into this
+app’s own staged files, is refused. The host opens the picture at once, because a keyboard takes its grant
+back when the listener returns, and holds it for five seconds. The composer gets a ticket. Only that ticket
+takes the picture, once, and a second paste while one waits says "Paste one image at a time." Anything the
+composer does not claim, a new composer session or a sign-out closes. A format other than the four, a
+picture of more than 32 million pixels or a file over the upload limit is refused with a sentence and
+nothing stays staged. The host makes a PNG preview of at most 144 pixels on its longest side, which the
+composer keeps in memory outside saved drafts, and the keyboard stays open while the picture uploads. The
+usual attachment path then checks the file against the conversation’s rules, reads it in chunks and releases
+the staged copy. The labeled sample build takes the same ticket, shows the preview and keeps the picture in
+memory, so a paste never opens the file picker there either.
+
 ### Find in a conversation
 
 This part describes the current React client, in the browser and in the Apple, Android and Windows apps.

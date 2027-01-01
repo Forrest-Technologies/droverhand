@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { BackHandler, Linking, NativeEventEmitter, NativeModules } from 'react-native'
+import { BackHandler, findNodeHandle, Linking, NativeEventEmitter, NativeModules } from 'react-native'
 import { createBackStack } from './androidBackStack'
+import { createComposerTransfers, type ComposerPasteEvents } from './androidComposerPaste'
 import type { AndroidSocketNative } from './androidCallSocket'
 import type { AndroidStreamingNative } from './androidLiveEntry'
 import type { AndroidVoiceNativeModule } from './call/androidVoice'
@@ -26,6 +27,8 @@ export type PickedAndroidFile = {
     kind: string
     width?: number
     height?: number
+    /** Small picture of a pasted image, made by the host. Never part of a saved draft. */
+    thumbnail?: string
     previewDataUri?: string
     previewText?: string
     previewCut?: boolean
@@ -64,6 +67,8 @@ type NativeDroverAndroid = {
     secureRemove?: (key: string) => Promise<void>
     secureClearPrefix?: (prefix: string) => Promise<void>
     pickFile?: (options: PickFileRequest) => Promise<PickedAndroidFile | null>
+    takePaste?: (ticket: number) => Promise<PickedAndroidFile | null>
+    setPasteSession?: (session: number, tag: number) => void
     readFile?: (localId: string, offset: number, length: number) => Promise<string>
     releaseFile?: (localId: string) => Promise<void>
     saveFile?: (name: string, bytesBase64: string) => Promise<void>
@@ -110,6 +115,7 @@ export function androidVoiceNative(): AndroidVoiceNativeModule | undefined {
 
 export function androidFilesNative(): {
     pick: (options: PickFileRequest) => Promise<PickedAndroidFile | null>
+    takePaste?: (ticket: number) => Promise<PickedAndroidFile | null>
     read: (localId: string, offset: number, length: number) => Promise<string>
     release: (localId: string) => Promise<void>
     save?: (name: string, bytesBase64: string) => Promise<void>
@@ -117,6 +123,7 @@ export function androidFilesNative(): {
     if (!native?.pickFile || !native.readFile || !native.releaseFile) return undefined
     return {
         pick: (options) => native.pickFile!(options),
+        takePaste: native.takePaste ? (ticket) => native.takePaste!(ticket) : undefined,
         read: (localId, offset, length) => native.readFile!(localId, offset, length),
         release: (localId) => native.releaseFile!(localId),
         save: native.saveFile ? (name, bytesBase64) => native.saveFile!(name, bytesBase64) : undefined,
@@ -135,9 +142,12 @@ function ensureBackListener() {
 }
 
 // The Android host supplies files through Storage Access Framework (ACTION_OPEN_DOCUMENT).
-export function composerTransfers(_receive: (ticket?: number, problem?: string) => void) {
-    return () => {}
-}
+// Pictures pasted into the composer, from the Paste action or a keyboard, arrive as one-use tickets.
+export const composerTransfers = createComposerTransfers({
+    native,
+    events: events as ComposerPasteEvents | undefined,
+    tagOf: (field) => findNodeHandle(field as Parameters<typeof findNodeHandle>[0]),
+})
 
 export async function copyText(text: string): Promise<void> {
     if (!native?.copyText) throw new Error('Clipboard is unavailable on this device.')
@@ -238,6 +248,14 @@ export function createAndroidSecureStorage(): SecureStorageBinding {
         remove: (key) => native.secureRemove!(key),
         clearPrefix: (prefix) => native.secureClearPrefix!(prefix),
     }
+}
+
+/** Sample builds never read the bytes of a pasted picture, so its staged copy is released at once. */
+export async function takeAndroidPaste(ticket: number): Promise<PickedAndroidFile | null> {
+    if (!native?.takePaste) return { id: '', name: '', size: 0, contentType: '', kind: 'file', problem: 'Paste the image again.' }
+    const picked = await native.takePaste(ticket)
+    if (picked?.id) await native.releaseFile?.(picked.id)
+    return picked
 }
 
 export async function pickAndroidFile(options: PickFileRequest): Promise<PickedAndroidFile | null> {

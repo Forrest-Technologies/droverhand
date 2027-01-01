@@ -113,3 +113,37 @@ test('Android forwards the project picker purpose to the host', async () => {
     await createAndroidFileOperations(native).pick({ purpose: 'project' })
     assert.deepEqual(native.picks, [{ mimeTypes: ['*/*'], purpose: 'project' }])
 })
+
+test('a composer paste takes its ticket once, reports the thumbnail and never opens the picker', async () => {
+    const bytes = new Uint8Array([1, 2, 3])
+    const native = nativeFor(bytes, { name: 'Pasted image.png', contentType: 'image/png', width: 3, height: 1 })
+    const stage = native.pick
+    native.pick = () => assert.fail('Unexpected picker')
+    let available = true
+    native.takePaste = async (ticket) => {
+        assert.equal(ticket, 42)
+        if (!available) throw new Error('Paste the image again.')
+        available = false
+        return { ...(await stage()), thumbnail: 'data:image/png;base64,AAAA' }
+    }
+    const files = createAndroidFileOperations(native)
+    const request = { purpose: 'attachment', ticket: 42 }
+    await assert.rejects(files.pick({ ...request, purpose: 'portrait' }), /Paste/)
+    const thumbnails = []
+    const image = await files.pick({ ...request, onThumbnail: (uri) => thumbnails.push(uri) })
+    assert.deepEqual(thumbnails, ['data:image/png;base64,AAAA'])
+    assert.equal(image.contentType, 'image/png')
+    assert.equal(image.width, 3)
+    const chunks = []
+    for await (const chunk of image.read(new AbortController().signal)) chunks.push(chunk)
+    assert.deepEqual(chunks, [bytes])
+    await image.release()
+    assert.deepEqual(native.released, ['android-file-1'])
+    await assert.rejects(files.pick(request), /Paste/)
+    native.takePaste = async () => null
+    assert.equal(await files.pick(request), null)
+    native.takePaste = async () => ({ id: '', name: '', size: 0, contentType: '', kind: 'file', problem: 'Paste one image at a time.' })
+    assert.deepEqual(await files.pick(request), { problem: 'Paste one image at a time.' })
+    delete native.takePaste
+    await assert.rejects(files.pick(request), /Paste/)
+})
