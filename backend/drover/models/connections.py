@@ -8,6 +8,7 @@ import asyncpg
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, SecretStr
 
+from drover import audit
 from drover.accounts.routes import Authentication
 from drover.catalog.kinds import KINDS
 from drover.data import DatabasePool, TenantContext, TenantScope
@@ -255,6 +256,15 @@ def model_routes(
             )
             if not row:
                 raise Problem(409)
+            await audit.record(
+                work.connection,
+                space_id,
+                user,
+                "model.connection_created",
+                "model_connection",
+                row["id"],
+                about={"kind": row["kind"]},
+            )
             await work.commit()
         response.headers["location"] = f"/api/spaces/{space_id}/model-connections"
         return _view(row)
@@ -288,6 +298,15 @@ def model_routes(
                 await db.execute(
                     "DELETE FROM secrets WHERE id=$1 AND kind='model_key'", old["secret_id"]
                 )
+            await audit.record(
+                work.connection,
+                space_id,
+                user,
+                "model.connection_key_set",
+                "model_connection",
+                row["id"],
+                about={"kind": row["kind"]},
+            )
             await work.commit()
             return _view(row)
 
