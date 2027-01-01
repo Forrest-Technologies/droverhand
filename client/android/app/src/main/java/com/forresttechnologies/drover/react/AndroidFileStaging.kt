@@ -113,7 +113,7 @@ object AndroidFileStaging {
                     totalBytes += read
                     if (totalBytes > effectiveLimit) break
                     out.write(chunk, 0, read)
-                    if (purpose == "share") continue
+                    if (skipsPreview(purpose)) continue
                     if (kind == "image" && totalBytes <= MAX_IMAGE_PREVIEW_BYTES) {
                         previewBuffer.write(chunk, 0, read)
                     } else if (kind == "text" && previewBuffer.size() < MAX_TEXT_PREVIEW_CHARS * 4) {
@@ -135,10 +135,10 @@ object AndroidFileStaging {
         var previewText: String? = null
         var previewCut = false
 
-        if (purpose != "share" && kind == "image" && mime in PREVIEWABLE_IMAGE_TYPES && totalBytes <= MAX_IMAGE_PREVIEW_BYTES) {
+        if (!skipsPreview(purpose) && kind == "image" && mime in PREVIEWABLE_IMAGE_TYPES && totalBytes <= MAX_IMAGE_PREVIEW_BYTES) {
             val encoded = Base64.getEncoder().encodeToString(previewBuffer.toByteArray())
             previewDataUri = "data:$mime;base64,$encoded"
-        } else if (purpose != "share" && kind == "text") {
+        } else if (!skipsPreview(purpose) && kind == "text") {
             val decoded = String(previewBuffer.toByteArray(), StandardCharsets.UTF_8)
             if (decoded.length > MAX_TEXT_PREVIEW_CHARS || totalBytes > previewBuffer.size()) {
                 previewText = decoded.take(MAX_TEXT_PREVIEW_CHARS)
@@ -160,6 +160,9 @@ object AndroidFileStaging {
             previewCut = previewCut,
         )
     }
+
+    /** Shares and pastes never send a preview across the bridge. A paste makes its own small thumbnail. */
+    private fun skipsPreview(purpose: String): Boolean = purpose == "share" || purpose == "paste"
 
     fun cleanupStaleFiles(cacheDir: File) {
         val dir = File(cacheDir, STAGED_DIR_NAME)

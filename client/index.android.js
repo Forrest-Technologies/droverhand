@@ -26,6 +26,7 @@ import {
     androidVoiceNative,
     createAndroidSecureStorage,
     pickAndroidFile,
+    takeAndroidPaste,
 } from './src/bridge.android'
 
 // Debug stays on the labeled sample unless -Pdrover.liveTransport=true.
@@ -52,6 +53,7 @@ const request = createAndroidEntryTransport({
     }) : undefined,
     secureStorage: createAndroidSecureStorage(),
     pickFile: pickAndroidFile,
+    takePaste: takeAndroidPaste,
     fetch: liveFetch,
     attachmentFetch: live ? createAndroidAttachmentFetch(http) : undefined,
     files: live ? createAndroidFileOperations(androidFilesNative()) : undefined,

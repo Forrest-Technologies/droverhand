@@ -248,3 +248,69 @@ test('streaming run, tool approval, cancellation, and undo turn are deterministi
     const afterUndo = await request('history', { ...scope, thread: 'sample-thread-main' })
     assert.equal(afterUndo.messages.some((m) => m.id === sent.message.id), true)
 })
+
+test('a pasted picture takes its ticket, shows its thumbnail and never opens the picker', async () => {
+    let picks = 0
+    const taken = []
+    const thumbnails = []
+    const host = {
+        secureStorage: createMemoryStorage(false),
+        pickFile: async () => {
+            picks += 1
+            return null
+        },
+        takePaste: async (ticket) => {
+            taken.push(ticket)
+            return {
+                id: 'android-paste-1',
+                name: 'Pasted image.png',
+                size: 2048,
+                contentType: 'image/png',
+                kind: 'image',
+                thumbnail: 'data:image/png;base64,BBBB',
+            }
+        },
+        stepDelayMs: 5,
+    }
+    const request = createAndroidFixtureTransport(host)
+    const person = await request('login', {
+        address: 'https://sample.droverhand.local',
+        email: 'op@example.com',
+        password: 'sample-password',
+    })
+    const scope = { account: person.account, space: person.spaces[0].id }
+
+    const attached = await request('attach', {
+        ...scope,
+        thread: 'sample-thread-main',
+        ticket: 7,
+        onThumbnail: (uri) => thumbnails.push(uri),
+    })
+    assert.equal(attached.name, 'Pasted image.png')
+    assert.deepEqual(taken, [7])
+    assert.deepEqual(thumbnails, ['data:image/png;base64,BBBB'])
+    assert.equal(picks, 0)
+    const preview = await request('preview', { ...scope, file: attached.id, kind: 'image' })
+    assert.equal(preview, 'data:image/png;base64,BBBB')
+})
+
+test('a pasted picture without a host that can take it asks to paste again', async () => {
+    let picks = 0
+    const request = createAndroidFixtureTransport({
+        secureStorage: createMemoryStorage(false),
+        pickFile: async () => {
+            picks += 1
+            return null
+        },
+        stepDelayMs: 5,
+    })
+    const person = await request('login', {
+        address: 'https://sample.droverhand.local',
+        email: 'op@example.com',
+        password: 'sample-password',
+    })
+    const scope = { account: person.account, space: person.spaces[0].id }
+    const result = await request('attach', { ...scope, thread: 'sample-thread-main', ticket: 3 })
+    assert.deepEqual(result, { problem: 'Paste the image again.' })
+    assert.equal(picks, 0)
+})

@@ -67,6 +67,7 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         return createAndroidFixtureTransport({
             secureStorage: host.secureStorage,
             pickFile: host.pickFile,
+            takePaste: host.takePaste,
             now: host.now,
             stepDelayMs: host.stepDelayMs,
         })
