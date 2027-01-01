@@ -39,6 +39,7 @@ import { checkUnifiedPushPreferences } from './unifiedPushPreferences.mjs'
 import { checkWebNotifications } from './webNotifications.mjs'
 import { checkAboutPreferences } from './aboutPreferences.mjs'
 import { checkWorkspaceSettings } from './workspaceSettings.mjs'
+import { checkFileStorage } from './fileStorage.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 import { checkSkills } from './skills.mjs'
 import { checkFind } from './find.mjs'
@@ -198,6 +199,7 @@ async function main() {
     await close.click({ timeout: 5000 })
     await checkNotificationPreference(page)
     await checkWorkspaceSettings(owned.browser, origin, await context.storageState())
+    await checkFileStorage(owned.browser, built.out)
     await checkWaitingRuns(page)
     await checkSkills(owned.browser, built.out)
     await checkFind(owned.browser, built.out)

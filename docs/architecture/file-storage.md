@@ -23,6 +23,8 @@ Use `/api/spaces/{space_id}/file-storage`. GET returns the selected public field
 
 Credentials are write-only and required for each remote submission. Never store them on a device. Invalid configuration returns 400, non-admin access returns 403, and connection failures return 503. An unsuccessful probe leaves the selection unchanged.
 
+Owners and admins use **Settings**, **This space**, **Storage**. The screen keeps credentials in memory only, clears them after a successful test or save, and reads the selection again after a save attempt. A save with no definite answer is shown as unconfirmed until the person checks again. A read can't confirm replaced credentials. A refusal with 403 stops test and save until a read is allowed.
+
 ## Sandbox access
 
 The sandbox has no mount of the server volume and receives no provider credentials. Both Docker images expose `/data` as the `data` folder in the sandbox's own mounted home. An authorized `sandbox.run` may specify one canonical `attachment_id`. The server checks that the message is still in the active conversation and its audience covers the sandbox, then stages the file at `$HOME/data/<attachment_id>`. It checks again after reading storage. Private data cannot enter a multi-member sandbox. A shared conversation exposes only sent attachments. The sandbox copy follows the existing home volume lifecycle. Use `sandbox.share_file` to publish edits as a new conversation file. Changes do not automatically overwrite the original.

@@ -202,7 +202,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): implemented. Verify paging and member turn-off with multiple live accounts and on native devices.
 - [Defaults for new and existing bots](capabilities.md#spacebot-defaults): implemented. Bot defaults and impact previews are in Settings. Verify live changes and conflict recovery.
 - [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): implemented. Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
-- [Choose and test a destination for new space files](capabilities.md#spacefile-storage): missing. The server supports local, S3, Azure Blob and WebDAV storage. DROVER-107 tracks the space settings screen and connection test.
+- [Choose and test a destination for new space files](capabilities.md#spacefile-storage): implemented. Verify Storage against a running server with each provider, and check the native apps on devices.
 
 Check before closing:
 
