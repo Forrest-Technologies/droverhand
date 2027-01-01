@@ -148,6 +148,7 @@ type Props = {
     delivery?: import('./ShareReview').DraftDelivery
     reloadBots: () => void
     prefs: ChatPreferences
+    widthMenu: React.ReactNode
     change: { history: boolean; reactions: string[] }
     started: (thread: Thread, initial?: UnconfirmedSend | AttachedDraft) => void
     initialSend?: UnconfirmedSend | AttachedDraft
@@ -189,6 +190,7 @@ export default function Chat({
     delivery,
     reloadBots,
     prefs,
+    widthMenu,
     change,
     forked,
     started,
@@ -391,7 +393,7 @@ export default function Chat({
     const viewportSize = useRef({ width: 0, height: 0 })
     const runningOrVoice = !!run || speech.dictating || !!voices?.listen.selected
     const [metrics, setMetrics] = useState<ViewportMetrics>(() =>
-        measureViewport(0, 0, runningOrVoice, fontScale, width),
+        measureViewport(0, 0, runningOrVoice, fontScale, width, desktop?.column),
     )
     useEffect(() => {
         const next = measureViewport(
@@ -400,9 +402,10 @@ export default function Chat({
             runningOrVoice,
             fontScale,
             width,
+            desktop?.column,
         )
         setMetrics((previous) => (sameViewportMetrics(previous, next) ? previous : next))
-    }, [runningOrVoice, fontScale, width])
+    }, [runningOrVoice, fontScale, width, desktop?.column])
     const { short, inline, maxHeight, narrow } = metrics
 
     React.useLayoutEffect(() => {
@@ -1982,6 +1985,7 @@ export default function Chat({
                     </T>
                 )}
             </View>
+            {metrics.canWiden && widthMenu}
             {dial}
             {!!id && <Button
                 ref={findButton}
@@ -2030,7 +2034,7 @@ export default function Chat({
             onLayout={(event) => {
                 const { width: w, height: h } = event.nativeEvent.layout
                 viewportSize.current = { width: w, height: h }
-                const next = measureViewport(w, h, runningOrVoice, fontScale, width)
+                const next = measureViewport(w, h, runningOrVoice, fontScale, width, desktop?.column)
                 setMetrics((previous) => (sameViewportMetrics(previous, next) ? previous : next))
             }}
         >

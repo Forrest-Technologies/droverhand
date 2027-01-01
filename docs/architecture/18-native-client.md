@@ -115,6 +115,8 @@ does not send or overwrite them. If storage is unavailable, changes last for the
   updates existing messages and the thinking indicator without replacing the composer.
 - **Chat width** sets a maximum for messages, live activity, the jump control and the composer.
   Standard uses the reading measure, Wide uses the work area measure and Full width uses the available space.
+  When the conversation pane is wider than Standard, the **Chat width** menu beside the call and search
+  controls changes the same device preference without leaving the conversation.
 - **Long replies** normally pause when the first line reaches the top. Follow the latest words keeps the end
   in view until the reader scrolls up. Jump to latest returns to the end in either mode.
 - **While the bot works** defaults to Queue messages for each signed-in user on this device. A queued message shows **Steer now** beneath it.

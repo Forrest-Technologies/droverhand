@@ -3,9 +3,16 @@ import React, { useState, useEffect } from 'react'
 import { SafeAreaView, ScrollView, View } from 'react-native'
 import { type Request } from './client'
 import { actionName, defaults, type ChatPreferences } from './typing'
-import { useTheme } from './theme'
-import { Button, Row, SettingSwitch, T, s } from './ui'
+import { layout, useTheme } from './theme'
+import { Button, Icon, Row, SettingSwitch, T, s } from './ui'
+import { Floating } from './KnowledgePieces'
 import { keyboardShortcuts, syncShortcut } from './deviceSettings'
+
+const widths: Record<ChatPreferences['width'], string> = {
+    Standard: 'Standard',
+    Wide: 'Wide',
+    Full: 'Full width',
+}
 
 export function useChatDisplay(request: Request) {
     const keyboard = keyboardShortcuts()
@@ -39,14 +46,16 @@ export function useChatDisplay(request: Request) {
             active = false
         }
     }, [request])
-    async function select<K extends keyof ChatPreferences>(key: K, next: ChatPreferences[K]) {
+    async function select<K extends keyof ChatPreferences>(key: K, next: ChatPreferences[K], onSaved?: () => void) {
         if (saving) return
         if (key === 'moreOpen') set(current => ({ ...current, moreOpen: !!next }))
         settling(true)
         try {
             const prefs = await request<ChatPreferences>('typing', { [key]: next })
             set(prefs)
-            failed(prefs[key] !== next)
+            const saved = prefs[key] === next
+            failed(!saved)
+            if (saved) onSaved?.()
         } catch {
             failed(true)
         } finally {
@@ -54,6 +63,39 @@ export function useChatDisplay(request: Request) {
         }
     }
     return { value: keyboard ? value : { ...value, shortcut: 'Modified' as const }, keyboard, saving, error, select }
+}
+
+function PreferenceError() {
+    const c = useTheme()
+    return (
+        <View accessibilityRole="alert">
+            <T kind="sub" color={c.error}>Couldn’t access chat preferences. Choose a setting to try again.</T>
+        </View>
+    )
+}
+
+export function ChatWidthMenu({ value, saving, error, select }: ReturnType<typeof useChatDisplay>) {
+    const c = useTheme()
+    return (
+        <Floating title={'Chat width, ' + widths[value.width]} button={<Icon name="Width" color={c.sub} />}>
+            {close => <>
+                <View style={{ paddingHorizontal: layout.inset, paddingVertical: layout.gap }}>
+                    <T kind="name">Chat width</T>
+                </View>
+                {error && <View style={{ padding: layout.inset }}><PreferenceError /></View>}
+                {(Object.keys(widths) as ChatPreferences['width'][]).map(width => (
+                    <Button key={width} title={widths[width]} active={value.width === width} disabled={saving}
+                        style={s.row} press={() => {
+                            if (width === value.width && !error) close()
+                            else void select('width', width, close)
+                        }}>
+                        <View style={s.fill}><T>{widths[width]}</T></View>
+                        {value.width === width && <T color={c.live}>✓</T>}
+                    </Button>
+                ))}
+            </>}
+        </Floating>
+    )
 }
 
 export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
@@ -109,23 +151,13 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                             <T kind="name">Chat on this device</T>
                         </View>
                         <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
-                            {error && (
-                                <View accessibilityRole="alert">
-                                    <T kind="sub" color={c.error}>
-                                        Couldn’t access chat preferences. Choose a setting to try again.
-                                    </T>
-                                </View>
-                            )}
+                            {error && <PreferenceError />}
                             {group('Message layout', 'layout', {
                                 Theme: 'Follow theme',
                                 Bubbles: 'Bubbles',
                                 Document: 'Document',
                             })}
-                            {group('Chat width', 'width', {
-                                Standard: 'Standard',
-                                Wide: 'Wide',
-                                Full: 'Full width',
-                            })}
+                            {group('Chat width', 'width', widths)}
                             {sidebar && group('Sidebar width', 'sidebar', {
                                 Narrow: 'Narrow',
                                 Regular: 'Regular',

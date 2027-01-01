@@ -92,6 +92,19 @@ test('viewport metrics stay equal across keyboard animation pixel steps', () => 
     assert.equal(measureViewport(800, 720, false, 1, 800).narrow, false)
 })
 
+test('the chat width menu appears only when the measured pane can exceed Standard', () => {
+    const pane = (width, column) => measureViewport(width, 720, false, 1, 1280, column)
+    assert.equal(pane(0).canWiden, false)
+    assert.equal(pane(360).canWiden, false)
+    assert.equal(pane(725).canWiden, true)
+    const full = pane(960, 960)
+    const room = pane(960, 776)
+    assert.equal(full.canWiden, false)
+    assert.equal(room.canWiden, true)
+    assert.equal(sameViewportMetrics(full, room), false)
+    assert.equal(sameViewportMetrics(room, pane(961, 776)), true)
+})
+
 test('soft keyboard dismissal targets touch mobile without interrupting desktop or hardware Return', () => {
     assert.equal(isTouchKeyboardPlatform('ios', false), true)
     assert.equal(isTouchKeyboardPlatform('android', false), true)

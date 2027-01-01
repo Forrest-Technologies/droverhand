@@ -207,6 +207,12 @@ async function exercise(page, width, mode, fresh) {
         }
         await composer.fill('')
     }
+    if ((fresh && width === 1280) || width === 2000) {
+        await checkChatWidth(page, fresh, capture)
+        await strong.waitFor()
+    } else {
+        assert.equal(await page.getByRole('button', { name: /^Chat width,/ }).count(), 0)
+    }
     if (width >= 1000) {
         await checkMetrics(strong, fresh ? ['17px', '27px'] : ['19px', '29px'])
         const pane = await history.boundingBox()
@@ -329,6 +335,68 @@ async function exercise(page, width, mode, fresh) {
         }
     }
     assert.deepEqual(errors, [])
+}
+
+async function checkChatWidth(page, fresh, capture) {
+    const button = name => page.getByRole('button', { name, exact: true })
+    const history = page.getByTestId('chat-history')
+    const composer = page.getByTestId('chat-composer')
+    const pane = await history.boundingBox()
+    await composer.fill('Sample unsent note')
+    const menu = button('Chat width, Standard')
+    assert.equal((await menu.innerText()).trim(), '')
+    assert.equal(await menu.locator('feFlood').getAttribute('flood-color'),
+        await button('Find in conversation').locator('feFlood').getAttribute('flood-color'))
+    await menu.press('Enter')
+    await page.getByText('Chat width', { exact: true }).waitFor()
+    assert.equal(await button('Standard').getAttribute('aria-pressed'), 'true')
+    await capture('width-menu')
+    await page.keyboard.press('Escape')
+    await button('Standard').waitFor({ state: 'detached' })
+    assert.ok(await menu.evaluate(node => node === document.activeElement))
+    await menu.click()
+    if (fresh) {
+        // A refused write should leave the old selection in place and allow retry.
+        await page.evaluate(() => {
+            const set = Storage.prototype.setItem
+            Storage.prototype.setItem = function (key, value) {
+                if (key === 'drover.chat.typing.v1') {
+                    Storage.prototype.setItem = set
+                    throw new Error('Sample storage failure')
+                }
+                return set.call(this, key, value)
+            }
+        })
+        await button('Wide').click()
+        await page.getByText(/Couldn’t access chat preferences/).waitFor()
+        assert.equal(await button('Standard').getAttribute('aria-pressed'), 'true')
+        await capture('width-retry')
+    }
+    const original = await composer.boundingBox()
+    await button('Wide').click()
+    await button('Chat width, Wide').waitFor()
+    const wide = (await history.boundingBox()).width
+    assert.equal(wide, fresh ? 1004 : 1300)
+    assert.equal((await composer.boundingBox()).width - original.width, wide - pane.width)
+    await capture('width-wide')
+    await button('Chat width, Wide').press('Space')
+    assert.equal(await button('Wide').getAttribute('aria-pressed'), 'true')
+    await button('Full width').press('Enter')
+    await button('Chat width, Full width').waitFor()
+    assert.equal((await history.boundingBox()).width, fresh ? 1004 : 1680)
+    assert.equal(await composer.inputValue(), 'Sample unsent note')
+    await capture('width-full')
+    await composer.fill('')
+    await page.reload()
+    await button('Chat width, Full width').waitFor()
+    await button('Settings').click()
+    await button('Chat on this device').click()
+    assert.equal(await button('Full width').getAttribute('aria-pressed'), 'true')
+    await button('Standard').click()
+    await page.locator('[aria-label="Standard"][aria-pressed="true"]').waitFor()
+    await button('Close chat preferences').click()
+    await page.goto(origin + '/chats/' + threads[0].id)
+    await menu.waitFor()
 }
 
 async function checkMetrics(strong, expected) {

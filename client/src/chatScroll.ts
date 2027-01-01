@@ -11,12 +11,14 @@ import {
     type LineBox,
     type ReadingPosition,
 } from './reading.ts'
+import { standardColumn } from './typing.ts'
 
 export type ViewportMetrics = {
     short: boolean
     inline: boolean
     maxHeight: number
     narrow: boolean
+    canWiden: boolean
 }
 
 export function measureViewport(
@@ -25,13 +27,15 @@ export function measureViewport(
     runningOrVoice: boolean,
     fontScale: number,
     windowWidth: number,
+    column = standardColumn,
 ): ViewportMetrics {
     const { short, inline, maxHeight } = typingLayout(width, height, runningOrVoice, fontScale)
-    return { short, inline, maxHeight, narrow: (width || windowWidth) < 420 }
+    return { short, inline, maxHeight, narrow: (width || windowWidth) < 420, canWiden: width > column }
 }
 
 export function sameViewportMetrics(a: ViewportMetrics, b: ViewportMetrics) {
-    return a.short === b.short && a.inline === b.inline && a.maxHeight === b.maxHeight && a.narrow === b.narrow
+    return a.short === b.short && a.inline === b.inline && a.maxHeight === b.maxHeight &&
+        a.narrow === b.narrow && a.canWiden === b.canWiden
 }
 
 /** Whether soft keyboard dismissal should run on this platform. Desktop and Catalyst keep focus. */

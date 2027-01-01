@@ -52,7 +52,7 @@ import { NotificationContent, useNotificationContent } from './NotificationChoic
 import { NotificationOnboarding, watchInbox } from './Notifications'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
-import { ChatDisplay, useChatDisplay } from './ChatDisplay'
+import { ChatDisplay, ChatWidthMenu, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
 import Skills from './SkillScreens'
@@ -1650,6 +1650,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         delivery={shared.delivery}
                                         reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
                                         prefs={display.value}
+                                        widthMenu={<ChatWidthMenu {...display} />}
                                         change={change}
                                         forked={(made) => {
                                             show(made)
