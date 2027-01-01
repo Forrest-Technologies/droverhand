@@ -30,7 +30,7 @@ The Gradle wrapper is the pinned one in `client/android`; there is no second wra
 
 ## Signed APK
 
-Every merge to `develop` runs [Android Play internal](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-play-internal.yml?query=branch%3Adevelop), which calls the Android Companion release workflow (`.github/workflows/android-companion-release.yml`) in the same run. That workflow has no trigger of its own and cannot be started by hand; if it fails, re-run the failed jobs of that run. The version code is 3000 plus the Play workflow run number. It:
+Every merge to `develop` runs [Android Play internal](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-play-internal.yml?query=branch%3Adevelop), which builds, signs and publishes the companion in the same run. The companion has no trigger of its own and cannot be started by hand; if a job fails, re-run the failed jobs of that run. The version code is 3000 plus the Play workflow run number. It:
 
 1. runs `:core:test`, `:app:verifyLicenses`, `:app:verifyReleaseApk`, and `:app:lintDebug`;
 2. checks the APK's package, version, and accessibility/notification/Shizuku components;
