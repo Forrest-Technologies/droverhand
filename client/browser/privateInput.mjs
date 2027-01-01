@@ -40,7 +40,7 @@ async function exercise(browser, width, mode, personal = false) {
     const host = personal ? { id: space.id, name: 'Your chats' } : bot
     const conversation = personal ? { ...thread, botId: host.id, isMain: false, isYours: true, title: 'Sample build' } : thread
     const second = randomUUID()
-    let current = requestId, revokes = 0
+    let current = requestId, revokes = 0, declines = 0
     const detail = () => inputs + '/' + current
     const options = { viewport: { width, height: 800 }, hasTouch: width === 360,
         colorScheme: mode, reducedMotion: 'reduce', serviceWorkers: 'block' }
@@ -147,12 +147,20 @@ async function exercise(browser, width, mode, personal = false) {
             assert.ok(body.githubToken === token)
             delete body.githubToken
             assert.deepEqual(body, sample.submissionBeforeAddingToken)
+            if (submissions === 1) {
+                await signal()
+                return reply({}, 400)
+            }
             status = 'submitted'
             if (lost) { offline = true; return route.abort() }
             return reply({ status, expiresAt: new Date(Date.now() + 300000).toISOString() })
         }
         if (path === detail() + '/revoke' || path === detail() + '/decline') {
             assert.equal(req.postData(), null)
+            if (path.endsWith('/decline') && ++declines === 1) {
+                await signal()
+                return reply({}, 503)
+            }
             if (path.endsWith('/revoke') && ++revokes === 1) {
                 await signal()
                 return reply({}, 503)
@@ -235,8 +243,13 @@ async function exercise(browser, width, mode, personal = false) {
             await button('Send input').evaluate(node => { node.click(); node.click() })
         }
         await submit()
-        await button('Revoke').waitFor()
+        await card.getByRole('alert').getByText(/Input refused/).waitFor()
+        assert.equal(await field.inputValue(), '')
+        assert.equal(await answer.inputValue(), '')
         assert.equal(submissions, 1)
+        await submit()
+        await button('Revoke').waitFor()
+        assert.equal(submissions, 2)
         assert.equal(await field.count(), 0)
         await capture('submitted')
         const beforeRevoke = reads
@@ -273,7 +286,7 @@ async function exercise(browser, width, mode, personal = false) {
         await act('Check status')
         await button('Revoke').waitFor()
         assert.equal(await card.getByRole('alert').count(), 0)
-        assert.equal(submissions, 2)
+        assert.equal(submissions, 3)
         // A separate browser context receives only the wait, without a tool event or local draft.
         const before = collections
         const fresh = await browser.newPage(options)
@@ -312,7 +325,7 @@ async function exercise(browser, width, mode, personal = false) {
             await act('Back from run')
             await act('Close runs')
         }
-        assert.equal(submissions, 2)
+        assert.equal(submissions, 3)
         for (const [state, words] of [['consuming', /claimed/], ['used', /consumed/], ['unavailable', /failed/],
             ['cancelled', /cancelled/], ['expired', /expired/], ['unknown', /closed/]]) {
             status = state
@@ -338,6 +351,13 @@ async function exercise(browser, width, mode, personal = false) {
         await field.waitFor()
         assert.equal(await card.getByRole('link').count(), 0)
         assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && document.body.scrollWidth <= innerWidth))
+        await field.fill(token)
+        await answer.fill('Release')
+        await act('Decline')
+        await card.getByRole('alert').getByText(/Couldn’t decline this request/).waitFor()
+        assert.equal(await field.inputValue(), '')
+        assert.equal(await answer.inputValue(), '')
+        assert.equal(declines, 1)
         await act('Decline')
         await card.getByText(/Request declined/).waitFor()
         await capture('declined')
@@ -351,7 +371,7 @@ async function exercise(browser, width, mode, personal = false) {
         refused = true
         await signal()
         await card.waitFor({ state: 'detached' })
-        assert.equal(submissions, 2)
+        assert.equal(submissions, 3)
         assert.ok(reads > 0)
         await clean()
         console.log('Private input passed', width, mode, personal ? 'personal' : 'bot')

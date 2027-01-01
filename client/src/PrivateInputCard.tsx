@@ -35,7 +35,7 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
     const [dismissed, dismiss] = useState(false)
     const [hidden, hide] = useState(AppState.currentState !== 'active')
     const [refresh, retry] = useState(0)
-    const [notice, inform] = useState('')
+    const [notice, inform] = useState<{ requestId: string; message: string }>()
     const [failedRevoke, setFailedRevoke] = useState<string>()
     const writing = useRef(false)
     const revision = useRef(0)
@@ -72,7 +72,6 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
             target.current = undefined
             show(undefined)
             dismiss(false)
-            inform('')
             report('')
         }
         if (!active) {
@@ -88,10 +87,7 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
         const isCurrent = () => current === revision.current
         void currentPrivateInput(request, threadId, botId, runId, known, waiting, isCurrent).then(next => {
             if (!isCurrent()) return
-            if (next?.requestId !== known) {
-                dismiss(false)
-                inform('')
-            }
+            if (next?.requestId !== known) dismiss(false)
             target.current = next && { run: next.runId, call: next.requestId, hint: call }
             report('')
             show(next)
@@ -133,7 +129,7 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
         writing.current = true
         setBusy(true)
         show(undefined)
-        inform('')
+        inform(undefined)
         setFailedRevoke(undefined)
         Keyboard.dismiss()
         request<Receipt>(action, {
@@ -146,10 +142,13 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
                 setFailedRevoke(card.requestId)
                 return
             }
-            if (current !== revision.current) return
-            inform(error instanceof ApiError && [400, 413].includes(error.status)
-                ? 'Input refused. Check the fields and enter fresh values.'
-                : 'The change was not confirmed. If still pending, enter fresh values.')
+            // A thread signal can invalidate the read revision while this write is pending.
+            const message = action === 'declinePrivateInput'
+                ? 'Couldn’t decline this request. Try again if still pending.'
+                : error instanceof ApiError && [400, 413].includes(error.status)
+                    ? 'Input refused. Check the fields and enter fresh values.'
+                    : 'The change was not confirmed. If still pending, enter fresh values.'
+            inform({ requestId: card.requestId, message })
         }).finally(() => {
             writing.current = false
             setBusy(false)
@@ -182,7 +181,8 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
                         {pending && dismissed ? (
                             <Button title="Review private request" press={() => dismiss(false)} />
                         ) : pending ? (
-                            <PrivateForm key={card.confirmation} card={card} notice={notice} respond={respond}
+                            <PrivateForm key={card.confirmation} card={card} respond={respond}
+                                notice={notice?.requestId === card.requestId ? notice.message : ''}
                                 close={() => dismiss(true)} />
                         ) : card.status === 'submitted' ? (
                             <>
