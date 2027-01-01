@@ -29,6 +29,7 @@ from drover.vault import Vault
 from drover.worker import titles
 from drover.worker.ledger import Claim, roll_up_usage
 from drover.worker.options import RunOptions
+from drover.worker.shaping import anthropic_settings
 
 MAX_SUMMARY_TOKENS = 1_000
 MAX_SUMMARY_CHARACTERS = 8_000
@@ -285,7 +286,7 @@ class ConversationSummarizer:
             )
             return _Pending(
                 plan,
-                config,
+                anthropic_settings(config, capabilities) if config else None,
                 sign_in,
                 row["model_connection_id"],
                 row["model"],

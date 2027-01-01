@@ -67,6 +67,8 @@ class ModelInfo:
     owned_by: str | None = None
     reasoning_efforts: tuple[str, ...] | None = None
     default_reasoning_effort: str | None = None
+    max_output_tokens: int | None = None
+    reasoning: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -154,6 +154,11 @@ def discovery_routes(
                             "reasoning_efforts": levels,
                             "default_reasoning_effort": model_info.default_reasoning_effort,
                         }
+                    if model_info.reasoning is not None:
+                        detected.setdefault(model_info.model_id, {}).update(
+                            reasoning=model_info.reasoning,
+                            max_output_tokens=model_info.max_output_tokens,
+                        )
                 success = True
                 if test:
                     message = f"Connected. The endpoint lists {len(models)} models."

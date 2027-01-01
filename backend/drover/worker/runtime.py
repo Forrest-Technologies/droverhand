@@ -91,6 +91,7 @@ from drover.worker.shaping import (
     DIRECT_TOOL_LIMIT,
     TOOL_FIND_LIMIT,
     LookupCalls,
+    anthropic_settings,
     applied,
     fit_options,
     note_memory_unavailable,
@@ -411,6 +412,8 @@ class Runtime:
             )
             catalog_view = project(catalog, row) if catalog else {}
             capabilities = catalog_view.get("capabilities", {})
+            if config:
+                config = anthropic_settings(config, capabilities, row["model_settings"])
             if config and config.openai_api and isinstance(capabilities, dict):
                 overrides = catalog_view.get("operatorSet")
                 if isinstance(overrides, list) and (
