@@ -320,6 +320,7 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
     | _columns("users", "SELECT", "id normalized_email")
     | _columns("memberships", "SELECT", "space_id user_id role")
     | _columns("spaces", "SELECT", "id kind name slug search_backfilled_at usage_priced_at")
+    | _columns("spaces", "UPDATE", "kind")
     | _columns(
         "oauth_flows",
         "SELECT",

@@ -136,8 +136,20 @@ async def test_shared_throughput_and_rotated_key(
             await work.commit()
         assert await runner.run_one()
         assert (await client.get("usage/limits")).json()[0]["windows"] == []
+        successor = await seed_runs(database, 0)
         async with scope.begin() as work:
-            await work.connection.execute("UPDATE memberships SET role='member'")
+            await work.connection.execute(
+                "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'owner')",
+                uuid4(),
+                seed.space,
+                successor.user,
+            )
+            updated = await work.connection.execute(
+                "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2",
+                seed.space,
+                seed.user,
+            )
+            assert updated == "UPDATE 1"
             await work.commit()
         assert (await client.get("usage/limits")).json() == []
 

@@ -41,3 +41,4 @@ sys.applied_migration()              # The status page compares the newest appli
 sys.board_sources_due(text, text, text) # Return only space and binding ids for due repository polls or verified deliveries before a tenant is known
 sys.claim_orphan_file_locations()  # Cleanup claims up to 50 expired or removed remote objects across spaces and returns only space and file ids.
 sys.usage_pricing_due(uuid)          # Return only space IDs awaiting pricing after an upgrade, override or public catalog change. All reads and updates of calls run under space isolation.
+sys.preserve_shared_space_owner()    # A membership trigger checks the old space when an owner leaves, including account deletion without a tenant context; returns no data

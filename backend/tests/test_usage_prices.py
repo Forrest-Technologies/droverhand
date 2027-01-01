@@ -281,6 +281,7 @@ async def test_report_respects_viewer_and_plan_kind(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
     seed = await seed_runs(database)
+    successor = await seed_runs(database, 0)
     await _history(app_pool, seed)
     scope = TenantScope(app_pool.raw_pool, TenantContext(seed.space))
     async with scope.begin() as work:
@@ -292,7 +293,18 @@ async def test_report_respects_viewer_and_plan_kind(
         await db.execute(
             "UPDATE usage_records SET run_id=NULL,root_run_id=NULL,model='private' WHERE input_tokens<>250000"
         )
-        await db.execute("UPDATE memberships SET role='member'")
+        await db.execute(
+            "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'owner')",
+            uuid4(),
+            seed.space,
+            successor.user,
+        )
+        updated = await db.execute(
+            "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2",
+            seed.space,
+            seed.user,
+        )
+        assert updated == "UPDATE 1"
         await work.commit()
     async with _client(app_pool, seed) as client:
         url = "usage?period=7d&zone=UTC"
