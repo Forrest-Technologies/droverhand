@@ -1,3 +1,4 @@
+import asyncio
 import json
 import secrets
 from uuid import uuid4
@@ -159,3 +160,65 @@ async def test_model_keys(
         assert (await client.delete(item)).status_code == 204
         assert (await client.get(path)).json() == []
         assert await database.fetchval("SELECT count(*) FROM secrets") == 0
+
+
+async def test_connection_audit_follows_committed_writes_in_each_space(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first("first@example.test", "First", secrets.token_urlsafe(24))
+    other = await accounts.register(
+        "second@example.test", "Second", secrets.token_urlsafe(24), None
+    )
+    membership = "SELECT space_id FROM memberships WHERE user_id=$1"
+    space = await database.fetchval(membership, owner.user_id)
+    second = await database.fetchval(membership, other.user_id)
+    assert space != second
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+        uuid4(),
+        space,
+        other.user_id,
+    )
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets, vault=Vault([secrets.token_bytes(32)]))
+    first_auth = {"authorization": "Bearer " + tickets.issue("access", owner)}
+    second_auth = {"authorization": "Bearer " + tickets.issue("access", other)}
+    path = f"/api/spaces/{space}/model-connections"
+    second_path = f"/api/spaces/{second}/model-connections"
+    body = {"name": "Example", "kind": "openai_compatible", "baseUrl": "https://example.org/v1"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+    ) as client:
+        first = await client.post(path, headers=first_auth, json=body)
+        another = await client.post(second_path, headers=second_auth, json=body)
+        assert first.status_code == another.status_code == 201
+        suffix = f"/{first.json()['id']}/key"
+        change = {"apiKey": secrets.token_urlsafe(24)}
+        denied = await client.put(path + suffix, headers=second_auth, json=change)
+        assert denied.status_code == 403
+        missing = await client.put(second_path + suffix, headers=second_auth, json=change)
+        assert missing.status_code == 404
+        # Each accepted PUT replaces the stored key, even for a repeated value.
+        replies = await asyncio.gather(
+            *(client.put(path + suffix, headers=first_auth, json=change) for _ in range(2))
+        )
+        assert [reply.status_code for reply in replies] == [200, 200]
+
+    for tenant, actor, target, writes in [
+        (space, owner.user_id, first.json()["id"], 2),
+        (second, other.user_id, another.json()["id"], 0),
+    ]:
+        async with TenantScope(app_pool.raw_pool, TenantContext(tenant, actor)).begin() as work:
+            events = await work.connection.fetch(
+                """SELECT space_id,actor_id,target_id,action,data::text AS data
+                   FROM audit_log WHERE action LIKE 'model.connection%' ORDER BY action"""
+            )
+        assert [row["action"] for row in events] == [
+            "model.connection_created",
+            *(["model.connection_key_set"] * writes),
+        ]
+        for row in events:
+            assert row["space_id"] == tenant and row["actor_id"] == actor
+            assert str(row["target_id"]) == target
+            assert json.loads(row["data"]) == {"kind": "openai_compatible", "changes": {}}
