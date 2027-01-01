@@ -370,6 +370,10 @@ The [iPhone notification service](../adr/0066-private-notification-previews.md) 
 
 A signed-in browser with push consent reports focus to `POST /api/push/device/focus` for its subscription. Each visible, focused tab renews a 30-second pause every 15 seconds. Blur or hiding the page releases the pause only if that tab still owns it. The worker excludes paused subscriptions when selecting delivery targets, so other devices stay active and the browser can display every push it receives. An abrupt close can leave up to 30 seconds of quiet time. A push already in transit can still arrive.
 
+The server also accepts an optional `threadId` query parameter. An active report naming a conversation the person can access pauses delivery only for that conversation on that subscription. An unavailable conversation returns 404. A blur with `threadId` also has to match the paused conversation. Reports without `threadId`, including those from the current browser client, keep the endpoint-wide behavior. The native clients do not report focus.
+
+One tab owns the pause on each subscription at a time. When tabs share a subscription, the last active report processed by the server wins, and an earlier tab's blur cannot clear it. A delayed active report can take ownership again. A delayed blur from the same tab for the same conversation can clear a newer lease. Ordering those reports would require information from the client.
+
 On iOS and Mac Catalyst, a previous denial replaces the one-time permission prompt with **Open notification settings**. The app rechecks permission on return and continues that opt-in only for the same session. Leaving alerts off, changing accounts or exceeding the two-minute return window stops the attempt. A person can still revoke an existing registration while the device blocks alerts.
 
 For a new Expo registration the native host generates a random installation UUID. The client keeps it in secure storage and reuses it across token changes and revocation. This is separate from the device identifier used for the Expo exchange. The app records consent only after the signed-in server accepts the token and installation UUID.

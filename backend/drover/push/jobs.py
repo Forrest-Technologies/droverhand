@@ -254,9 +254,11 @@ class PushQueue:
             web_rows = (
                 await db.fetch(
                     """SELECT * FROM push_subscriptions WHERE user_id=$1
-                    AND (focused_until IS NULL OR focused_until <= now())
+                    AND (focused_until IS NULL OR focused_until <= now()
+                         OR (focused_thread_id IS NOT NULL AND focused_thread_id<>$2))
                     ORDER BY created_at DESC LIMIT 10""",
                     c.user,
+                    c.thread,
                 )
                 if self.channel is not None and channel != "expo"
                 else []

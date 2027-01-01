@@ -99,21 +99,45 @@ class Devices:
             )
             await work.commit()
 
-    async def focus(self, endpoint: str, tab: UUID, active: bool) -> None:
+    async def focus(
+        self, endpoint: str, tab: UUID, active: bool, thread: UUID | None = None
+    ) -> None:
         if not 0 < len(endpoint) <= 2048:
             raise Problem(400)
-        async with self.scope.begin() as work:
-            await work.connection.execute(
-                """UPDATE push_subscriptions SET
-                   focused_tab=CASE WHEN $4 THEN $3::uuid END,
-                   focused_until=CASE WHEN $4 THEN now() + interval '30 seconds' END
-                   WHERE user_id=$1 AND endpoint=$2 AND ($4 OR focused_tab=$3)""",
-                self.user,
-                endpoint,
-                tab,
-                active,
-            )
-            await work.commit()
+        scopes = (
+            (self.tenant(space) for space in await self._member_spaces())
+            if active and thread is not None
+            else (self.scope,)
+        )
+        for scope in scopes:
+            async with scope.begin() as work:
+                # For an active thread, check membership and thread RLS in the write's snapshot.
+                allowed = await work.connection.fetchval(
+                    """WITH access AS (
+                           SELECT NOT $4::boolean OR $5::uuid IS NULL OR EXISTS (
+                               SELECT FROM threads t
+                               JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$1
+                               WHERE t.id=$5
+                           ) AS allowed
+                       ), update_focus AS (
+                           UPDATE push_subscriptions SET
+                               focused_tab=CASE WHEN $4 THEN $3::uuid END,
+                               focused_until=CASE WHEN $4 THEN now() + interval '30 seconds' END,
+                               focused_thread_id=CASE WHEN $4 THEN $5::uuid END
+                           WHERE user_id=$1 AND endpoint=$2 AND (SELECT allowed FROM access)
+                           AND ($4 OR (focused_tab=$3 AND ($5 IS NULL OR focused_thread_id=$5)))
+                       )
+                       SELECT allowed FROM access""",
+                    self.user,
+                    endpoint,
+                    tab,
+                    active,
+                    thread,
+                )
+                if allowed:
+                    await work.commit()
+                    return
+        raise Problem(404)
 
     async def find(self, endpoint: str) -> asyncpg.Record | None:
         if not 0 < len(endpoint) <= 2048:
@@ -164,16 +188,18 @@ class Devices:
             raise Problem(409)
         if kind not in _WORDS:
             raise Problem(404)
-        async with self.scope.begin() as work:
-            spaces = await work.connection.fetch(
-                "SELECT space_id FROM memberships WHERE user_id=$1", self.user
-            )
-        for row in spaces:
-            space = row["space_id"]
+        for space in await self._member_spaces():
             result = await self.wake_text(space, kind, thread, registered)
             if result:
                 return result
         raise Problem(404)
+
+    async def _member_spaces(self) -> list[UUID]:
+        async with self.scope.begin() as work:
+            rows = await work.connection.fetch(
+                "SELECT space_id FROM memberships WHERE user_id=$1", self.user
+            )
+        return [row["space_id"] for row in rows]
 
     async def wake_text(
         self, space: UUID, kind: str, thread: UUID, registered: bool, run: UUID | None = None
