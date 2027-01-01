@@ -236,6 +236,12 @@ async def test_decision_requires_membership_after_the_waiting_list_was_read(
     async with _client(app_pool, seed.user_id, tmp_path) as client:
         [listed] = (await _read(client, prefix + _WAITING_CALLS))["calls"]
         assert listed["id"] == str(call)
+        # Keep an owner in the space when the listed principal loses membership.
+        await database.execute(
+            "UPDATE memberships SET role='owner' WHERE space_id=$1 AND user_id=$2",
+            seed.space_id,
+            seed.other_user_id,
+        )
         await database.execute(
             "DELETE FROM memberships WHERE space_id=$1 AND user_id=$2", seed.space_id, seed.user_id
         )
