@@ -207,40 +207,32 @@ class Harness:
             yield Session(work)
 
     async def new_world(self) -> World:
-        world = World(uuid7(), uuid7(), uuid7(), uuid7(), uuid7(), uuid7())
-        await self._join(world.space_a, world.user_a1, "owner", create_space=True, create_user=True)
-        await self._join(
-            world.space_a, world.user_a2, "member", create_space=False, create_user=True
+        world = World(
+            space_a=uuid7(),
+            space_b=uuid7(),
+            user_a1=uuid7(),
+            user_a2=await self.create_user(),
+            user_b1=uuid7(),
+            traveler=await self.create_user(),
         )
-        await self._join(world.space_b, world.user_b1, "owner", create_space=True, create_user=True)
-        await self._join(
-            world.space_a, world.traveler, "member", create_space=False, create_user=True
-        )
-        await self._join(
-            world.space_b, world.traveler, "member", create_space=False, create_user=False
-        )
+        await self._create_space(world.space_a, world.user_a1, world.user_a2, world.traveler)
+        await self._create_space(world.space_b, world.user_b1, world.traveler)
         return world
 
-    async def _join(
-        self, space_id: UUID, user_id: UUID, role: str, *, create_space: bool, create_user: bool
-    ) -> None:
-        async with self.session(space_id, user_id) as session:
-            if create_user:
-                await self.insert_user(session, user_id)
-            if create_space:
-                await session.execute(
-                    "INSERT INTO spaces (id, kind, name, slug) VALUES ($1, 'shared', $2, $3)",
-                    space_id,
-                    f"Space {space_id.hex}",
-                    f"space-{space_id.hex}",
-                )
+    async def _create_space(self, space_id: UUID, owner: UUID, *members: UUID) -> None:
+        """Bootstrap the owner first. Only the owner adds the other, existing users."""
+        async with self.session(space_id, owner) as session:
+            await self.insert_user(session, owner)
             await session.execute(
-                "INSERT INTO memberships (id, space_id, user_id, role) VALUES ($1, $2, $3, $4)",
-                uuid7(),
+                "INSERT INTO spaces (id, kind, name, slug) VALUES ($1, 'shared', $2, $3)",
                 space_id,
-                user_id,
-                role,
+                f"Space {space_id.hex}",
+                f"space-{space_id.hex}",
             )
+            insert = "INSERT INTO memberships (id, space_id, user_id, role) VALUES ($1, $2, $3, $4)"
+            await session.execute(insert, uuid7(), space_id, owner, "owner")
+            for member in members:
+                await session.execute(insert, uuid7(), space_id, member, "member")
             await session.commit()
 
     @staticmethod

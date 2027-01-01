@@ -11,7 +11,7 @@ from test_run_stream import until
 
 from drover.accounts.credentials import Identity, Tickets, hash_password, verify_password
 from drover.app import create_app
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 
 
@@ -448,10 +448,23 @@ async def test_bot_reads_recheck_session_and_membership(
 
     accounts = Accounts(app_pool)
     tickets = Tickets([Fernet.generate_key()])
-    user = await accounts.create_first(
-        f"{uuid4()}@example.test", "Person", secrets.token_urlsafe(24)
+    owner = await accounts.create_first(
+        f"{uuid4()}@example.test", "Owner", secrets.token_urlsafe(24)
     )
     space = await database.fetchval("SELECT id FROM spaces")
+    user = await accounts.register(
+        f"{uuid4()}@example.test", "Person", secrets.token_urlsafe(24), None
+    )
+    scope = TenantScope(app_pool.raw_pool, TenantContext(space, owner.user_id))
+    async with scope.begin() as work:
+        await work.connection.execute("UPDATE spaces SET kind='shared' WHERE id=$1", space)
+        await work.connection.execute(
+            "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'owner')",
+            uuid4(),
+            space,
+            user.user_id,
+        )
+        await work.commit()
     path = f"/api/spaces/{space}/bots"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
@@ -460,11 +473,19 @@ async def test_bot_reads_recheck_session_and_membership(
     ) as client:
         assert (await client.get(path)).status_code == 200
         assert (await client.get(f"/api/spaces/{uuid4()}/bots")).status_code == 404
-        await database.execute(
-            "UPDATE memberships SET role='member' WHERE user_id=$1", user.user_id
-        )
+        async with scope.begin() as work:
+            await work.connection.execute(
+                "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2",
+                space,
+                user.user_id,
+            )
+            await work.commit()
         assert (await client.get(f"{path}/{uuid4()}/definition")).status_code == 403
-        await database.execute("DELETE FROM memberships WHERE user_id=$1", user.user_id)
+        async with scope.begin() as work:
+            await work.connection.execute(
+                "DELETE FROM memberships WHERE space_id=$1 AND user_id=$2", space, user.user_id
+            )
+            await work.commit()
         assert (await client.get(path)).status_code == 404
         await accounts.end(user)
         assert (await client.get(path)).status_code == 401

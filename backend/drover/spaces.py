@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 from zoneinfo import TZPATH, ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
@@ -28,6 +29,53 @@ async def lock_membership(
     if not isinstance(role, str) or role not in {"owner", "admin", "member"}:
         raise Problem(404)
     return role
+
+
+async def lock_membership_change(
+    work: TenantWork, space: UUID, target: UUID, role: Literal["owner", "admin", "member"] | None
+) -> str:
+    """Authorize a role change or departure (None) and return the previous role.
+
+    All membership writers must take the space lock first and write in this transaction.
+    A separate statement after the lock sees the preceding writer's committed changes.
+    """
+    db = work.connection
+    row = await db.fetchrow(
+        """SELECT kind,sys.current_user_id() AS actor,
+                  current_setting('transaction_isolation') AS isolation
+           FROM spaces WHERE id=$1 AND id=sys.current_space() FOR UPDATE""",
+        space,
+    )
+    if not row or row["actor"] is None:
+        raise Problem(404)
+    if row["isolation"] != "read committed":
+        raise RuntimeError("Membership changes require read committed isolation")
+    actor = row["actor"]
+    acting = await lock_membership(work, space, actor, updating=True)
+    if row["kind"] != "shared":
+        raise Problem(409, "Membership changes require a shared space.")
+    if actor == target:
+        if role is not None:
+            raise Problem(403)
+        previous = acting
+    else:
+        if acting == "member":
+            raise Problem(403)
+        previous = await lock_membership(work, space, target, updating=True)
+        if acting == "admin" and (previous == "owner" or role == "owner"):
+            raise Problem(403)
+    if (
+        previous == "owner"
+        and role != "owner"
+        and not await db.fetchval(
+            """SELECT EXISTS(SELECT FROM memberships
+                         WHERE space_id=$1 AND role='owner' AND user_id<>$2)""",
+            space,
+            target,
+        )
+    ):
+        raise Problem(409, "A space needs an owner. Make someone else an owner first.")
+    return previous
 
 
 async def require_space(pool: DatabasePool, identity: Identity, space_id: UUID) -> str:
