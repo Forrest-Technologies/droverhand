@@ -47,6 +47,13 @@ class DroverModule(
     }
 
     @ReactMethod
+    fun setPrivateInputVisible(visible: Boolean) {
+        UiThreadUtil.runOnUiThread {
+            (reactContext.currentActivity as? MainActivity)?.setPrivateInputVisible(visible)
+        }
+    }
+
+    @ReactMethod
     fun appBuild(promise: Promise) {
         promise.resolve(Arguments.createMap().apply {
             putString("version", BuildConfig.VERSION_NAME)

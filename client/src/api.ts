@@ -56,6 +56,7 @@ import { handleExchanges } from './exchangeHandlers.ts'
 import { handleLibrary } from './libraryHandlers.ts'
 import { handlePages } from './pagesHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
+import { handlePrivateInput } from './privateInput.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleWaitingResponse } from './waitingResponseHandlers.ts'
 import { createScreenAccess } from './screenAccessHandlers.ts'
@@ -648,6 +649,10 @@ export function createDroverClient(options: DroverClientOptions) {
             } finally {
                 check()
             }
+        },
+        async privateInput(action: string, args: Record<string, unknown>) {
+            if (!session.origin?.startsWith('https://')) throw new Error('Private input requires HTTPS.')
+            return handlePrivateInput(scopedHttp(), action, args)
         },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)

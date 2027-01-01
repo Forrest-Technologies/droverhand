@@ -1,5 +1,6 @@
 import { Inspector } from './ScreenNavigation'
 import { TimestampLabel, useTimestamp } from './TimestampLabel'
+import { requestsInput } from './privateInput'
 import { reviewInChat } from './chatNotes'
 import { ApprovalDetails } from './ApprovalDetails'
 import React, { useEffect, useState } from 'react'
@@ -667,7 +668,9 @@ function Decision({
             <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" scrollEnabled={!held}>
                 <T kind="name">{call.toolTitle || statusName(call.kind)}</T>
                 {!!call.since && <TimestampLabel prefix="Waiting since " at={call.since} />}
-                {inChat ? (
+                {requestsInput(call.toolName) ? (
+                    <T>Open the chat to review this private request. Approval opens a separate form.</T>
+                ) : inChat ? (
                     <T>Review the note and decide in your chat.</T>
                 ) : proposesSkill(call.toolName) ? (
                     <SkillProposal call={call.id} bot={call.botName} waiting request={request} />
@@ -685,7 +688,7 @@ function Decision({
                     <T>
                         This request is not a sandbox screen handover. Answer it where the bot asked.
                     </T>
-                ) : inChat || proposesSkill(call.toolName) ? null : call.kind === 'approval' ? (
+                ) : inChat || requestsInput(call.toolName) || proposesSkill(call.toolName) ? null : call.kind === 'approval' ? (
                     <View style={controls}>
                         <Button title="Deny" disabled={busy} press={() => decide(false)} />
                         <Button
