@@ -4,7 +4,7 @@ import { readCatalog } from '../src/botEditor.ts'
 import { readCatalogModels, readerChoices } from '../src/botModel.ts'
 import {
     canChoose, conversationChoices, conversationKey, favoritesFirst, findModels, modelChoices, modelFacts, noMatch, noPrice,
-    readerRows, withValue,
+    noLongerOffered, readerRows, withValue,
 } from '../src/modelChoice.ts'
 
 const none = { toolCalling: true, vision: false, reasoning: false, webSearch: false, imageGeneration: false, streaming: true }
@@ -131,6 +131,16 @@ test('The reader choice lists only models that read images', () => {
     assert.deepEqual(list.map(row => [row.key, row.name, row.model]),
         [['', 'Use this bot’s model', ''], [readers[0].value, 'sees', 'sees']])
     assert.deepEqual(findModels(list, 'provider images').map(row => row.name), ['sees'])
+    const gone = readerRows(
+        [{ value: '', label: 'Off' }, { value: connection.id + '/missing', label: 'missing' }, options[1]],
+        readers,
+        'Off',
+    )
+    assert.deepEqual(gone[1], {
+        key: connection.id + '/missing', model: 'missing', name: 'missing', facts: [noLongerOffered], unavailable: true,
+    })
+    assert.equal(canChoose(gone[1], connection.id + '/missing'), true)
+    assert.equal(canChoose(gone[1], ''), false)
 })
 
 test('The conversation’s picker lists only what the server returns, with the bot’s own model first', () => {

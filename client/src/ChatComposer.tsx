@@ -1,5 +1,6 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, FlatList, Image, Keyboard, Platform, View } from 'react-native'
+import { pictureRefusalNeedsAdmin } from './attachmentBounds'
 import { composerReturn, composerTransfers, revealComposerCaret } from './bridge'
 import { createDraftSaver } from './chatDraft'
 import { isTouchKeyboardPlatform, shouldDismissOnSend } from './chatScroll'
@@ -105,6 +106,7 @@ type Props = {
     showModel: boolean
     meter: ReturnType<typeof useContextMeter>
     memory?: { title: string; open: () => void }
+    chooseImageReader?: () => void
     speech: ReturnType<typeof useChatSpeech>
     delivery?: import('./ShareReview').DraftDelivery
     findingOpen: boolean
@@ -162,6 +164,7 @@ export default React.memo(function ChatComposer({
     showModel,
     meter,
     memory,
+    chooseImageReader,
     speech,
     delivery,
     findingOpen,
@@ -202,6 +205,7 @@ export default React.memo(function ChatComposer({
     const [pasting, setPasting] = useState<{ uri?: string }>()
     // Only retain previews for this draft. Never serialize clipboard data into saved parts.
     const [fileError, fileProblem] = useState('')
+    const [fileRefusal, setFileRefusal] = useState('')
     const [percent, progress] = useState<number>()
     const [savingFailed, setSavingFailed] = useState(false)
     const [partsFailed, setPartsFailed] = useState(false)
@@ -404,6 +408,7 @@ export default React.memo(function ChatComposer({
         if (attaching.current || fileBusy || sending) return
         if (!draftReady) {
             fileProblem('Wait until the chat is ready, then attach the file again.')
+            setFileRefusal('')
             return
         }
         // A picture pasted on a phone keeps the keyboard up, so the person can go on typing while it uploads.
@@ -417,6 +422,7 @@ export default React.memo(function ChatComposer({
         setFileBusy(true)
         onFileBusyChange(true)
         fileProblem('')
+        setFileRefusal('')
         progress(undefined)
         try {
             if (remove) {
@@ -436,7 +442,7 @@ export default React.memo(function ChatComposer({
                     thumbnail = uri
                     setPasting({ uri })
                 }
-                const file = await request<(Attachment & { problem?: string }) | null>(
+                const file = await request<(Attachment & { problem?: string; refusal?: string }) | null>(
                     'attach',
                     {
                         thread: id, count: partsRef.current.files.length, ticket, start,
@@ -447,7 +453,18 @@ export default React.memo(function ChatComposer({
                             progress(Math.floor((100 * event.sent) / event.total))
                     },
                 )
-                if (file?.problem) throw new Error(file.problem)
+                if (file?.problem) {
+                    fileProblem(file.problem)
+                    setFileRefusal(file.refusal ?? '')
+                    if (created) {
+                        try {
+                            await discardEmpty()
+                        } catch {
+                            fileProblem(file.problem + ' Check your chats before trying again.')
+                        }
+                    }
+                    return
+                }
                 if (file) {
                     if (thumbnail) thumbnails.set(file, thumbnail)
                     const next = { ...partsRef.current, files: [...partsRef.current.files, file] }
@@ -462,6 +479,7 @@ export default React.memo(function ChatComposer({
             }
         } catch (e) {
             fileProblem(failure(e))
+            setFileRefusal(refusalOf(e))
             if (created) {
                 try {
                     await discardEmpty()
@@ -498,6 +516,7 @@ export default React.memo(function ChatComposer({
     transferRef.current = (ticket?: number, problem?: string) => {
         if (problem) {
             fileProblem(problem)
+            setFileRefusal('')
             return
         }
         if (
@@ -511,6 +530,7 @@ export default React.memo(function ChatComposer({
             paused
         ) {
             fileProblem('Wait until the chat is ready, then attach the file again.')
+            setFileRefusal('')
             return
         }
         if (ticket !== undefined) void attach(undefined, ticket)
@@ -548,6 +568,7 @@ export default React.memo(function ChatComposer({
         // Cancel queued keystroke timers so `send()` doesn't wait behind backlogged Keychain writes.
         saver.current?.cancelPending()
         fileProblem('')
+        setFileRefusal('')
         setOutgoing(draft)
         submitting.current = true
         const currentParts = partsRef.current
@@ -669,13 +690,24 @@ export default React.memo(function ChatComposer({
                 </View>
             ) : null}
             {!!fileError && (
-                <View style={[s.row, { paddingHorizontal: 14 }]}>
-                    <View style={s.fill} accessibilityRole="alert">
-                        <T kind="sub" color={c.error}>
-                            {fileError}
-                        </T>
+                <View style={{ paddingHorizontal: 14 }}>
+                    <View style={s.row}>
+                        <View style={s.fill} accessibilityRole="alert">
+                            <T kind="sub" color={c.error}>
+                                {fileError}
+                            </T>
+                            {fileRefusal === 'model_cannot_read_images' && !chooseImageReader && (
+                                <T kind="sub">{pictureRefusalNeedsAdmin}</T>
+                            )}
+                        </View>
+                        <Button title="Dismiss file error" icon="×" press={() => {
+                            fileProblem('')
+                            setFileRefusal('')
+                        }} />
                     </View>
-                    <Button title="Dismiss file error" icon="×" press={() => fileProblem('')} />
+                    {fileRefusal === 'model_cannot_read_images' && chooseImageReader && (
+                        <Button title="Choose image reader" press={chooseImageReader} />
+                    )}
                 </View>
             )}
             {!pasting && percent !== undefined && (
@@ -1051,3 +1083,8 @@ export default React.memo(function ChatComposer({
         </>
     )
 })
+
+function refusalOf(error: unknown): string {
+    if (!error || typeof error !== 'object' || !('refusal' in error)) return ''
+    return typeof error.refusal === 'string' ? error.refusal : ''
+}

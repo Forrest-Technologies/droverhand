@@ -1665,6 +1665,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                             load('Crew')
                                             configure({ view: 'edit', bot, behavior: true })
                                         } } : { title: 'What ' + bot.name + ' remembers', open: () => side(bot, 'Memory') })}
+                                        chooseImageReader={bot && canManage ? () => {
+                                            load('Crew')
+                                            configure({ view: 'edit', bot, model: true })
+                                        } : undefined}
                                         back={() => load('Chats')}
                                         botMenu={bot && botMenu(bot, thread.id)}
                                         openSkill={openSkills}

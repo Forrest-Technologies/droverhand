@@ -355,7 +355,7 @@ def _upload_problem(problem: str | None, settings: FileSettings) -> Response:
             "This upload took longer than 15 minutes and expired before it finished."
         ),
         "private_conversation": "This private conversation cannot share files with the sandbox.",
-        "model_cannot_read_images": "To read pictures, choose a Chat image reader in Edit bot → Model or use a model that can see images.",
+        "model_cannot_read_images": "This bot can't read pictures. It needs a chat image reader or a model that can see images.",
         "nothing_can_open_it": "This bot has no way to open this file.",
     }
     return JSONResponse(

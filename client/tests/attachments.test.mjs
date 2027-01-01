@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { attachmentReadBytes, attachmentRules, chatPreview, isolatedPreview, localAttachmentRefusal, storedAttachment } from '../src/attachmentBounds.ts'
+import { attachmentReadBytes, attachmentRules, chatPreview, isolatedPreview, localAttachmentRefusal, pictureRefusal, pictureRefusalNeedsAdmin, storedAttachment } from '../src/attachmentBounds.ts'
 import { createAttachmentHandlers } from '../src/attachmentHandlers.ts'
 
 const origin = 'http://127.0.0.1:8080'
@@ -124,7 +124,11 @@ test('bounds, wire mapping, and preview origin are decided without a request', (
     const photo = { name: 'photo.png', size: 12, count: 0, contentType: 'image/png' }
     const missing = localAttachmentRefusal({ ...photo, rules: rules({ hasSandbox: true }) })
     assert.equal(missing?.refusal, 'model_cannot_read_images')
-    assert.match(missing.problem, /Chat image reader/)
+    assert.equal(missing.problem, pictureRefusal)
+    assert.match(pictureRefusal, /can't read pictures/)
+    assert.match(pictureRefusal, /chat image reader/)
+    assert.match(pictureRefusalNeedsAdmin, /space administrator/)
+    assert.match(pictureRefusalNeedsAdmin, /chat image reader/)
     assert.equal(localAttachmentRefusal({ ...photo, rules: rules({ modelReadsImages: true }) }), null)
     assert.equal(
         localAttachmentRefusal({ name: 'bundle.zip', size: 12, count: 0, contentType: 'application/zip', rules: limited })?.refusal,
