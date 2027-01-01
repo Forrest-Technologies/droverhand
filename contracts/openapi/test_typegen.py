@@ -89,7 +89,7 @@ class TypegenTests(unittest.TestCase):
         self.assertEqual(11, len(gaps["unlisted_path_parameters"]["botId"]))
         self.assertEqual(["JsonElement"], gaps["empty_component_schemas"])
         self.assertFalse(gaps["has_security_schemes"])
-        self.assertEqual(12, gaps["enum_count"])
+        self.assertEqual(14, gaps["enum_count"])
         self.assertEqual(["live", "partial", "runs", "unavailable"],
                          self.baseline["components"]["schemas"]["ProviderLimits"]["properties"]["refresh"]["enum"])
 

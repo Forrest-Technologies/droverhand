@@ -1670,6 +1670,7 @@ class Initiative:
             }
             feeds = cast(list[str], _json(row["feeds_text"], []))
         plan = MemoryPlans._plan_entries(stored_plan or {})
+        stop = day.stop_reason
         return BotInitiativeResponse(
             botAllowed=allowed,
             deploymentAllowed=self.policy.enabled("AllowInitiative"),
@@ -1678,8 +1679,9 @@ class Initiative:
             quietHours=QuietHoursBody.model_validate(quiet, strict=False, extra="ignore"),
             briefTime=str(row["brief_time"])[:5] if row else "08:00",
             dailyBudget=_budget_body(day.limit),
-            budgetSpent=day.spent,
-            budgetResetsAt=day.ends_at if day.spent else None,
+            budgetSpent=stop is not None,
+            budgetResetsAt=day.ends_at if stop is not None else None,
+            budgetStopReason=stop,
             spend=InitiativeSpendBody(
                 cost=day.cost,
                 currency=day.currency,
@@ -1687,6 +1689,7 @@ class Initiative:
                 outputTokens=day.output_tokens,
                 hasUnpricedCalls=day.unpriced,
                 hasZeroCostCalls=day.free,
+                costByCurrency=day.cost_by_currency,
             ),
             actAfterUntrusted=row["act_after_untrusted"] if row else "ask",
             mutedTopics=muted,
@@ -1833,7 +1836,9 @@ class Initiative:
         if highest is None or chosen.tokens is not None:
             return
         if chosen.cost is None or chosen.cost > highest:
-            raise ScheduleProblem(f"The highest daily limit allowed here is {highest:.2f} USD.")
+            raise ScheduleProblem(
+                f"The highest daily limit allowed here is {highest:.2f} in the price list's currency."
+            )
 
     async def lead(
         self, access: Access, body: SetInitiativeLeadRequest

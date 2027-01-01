@@ -83,7 +83,9 @@ def introduction(level: str, brief: time | None, cost: Decimal | None, tokens: i
     if tokens is not None:
         said.append(f"This background work stops for the day at {tokens:,} tokens.")
     elif cost is not None:
-        said.append(f"This background work can cost up to USD {cost:.2f} a day.")
+        said.append(
+            f"The daily limit for this background work is {cost:.2f} in the price list's currency."
+        )
     return "\n\n".join(said)
 
 

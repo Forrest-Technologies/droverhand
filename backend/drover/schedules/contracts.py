@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
 
 from drover.memory.contracts import PlanEntryBody
+from drover.schedules.budget import BudgetStop
 from drover.timestamps import format_offset
 
 
@@ -240,6 +241,9 @@ class InitiativeSpendBody(WireModel):
     outputTokens: int
     hasUnpricedCalls: bool
     hasZeroCostCalls: bool = False
+    costByCurrency: dict[str, WireCost] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class FeedChoiceBody(WireModel):
@@ -272,6 +276,9 @@ class BotInitiativeResponse(WireModel):
     lastBriefAt: WireDatetime | None = None
     lastBriefSent: bool | None = None
     budgetResetsAt: WireDatetime | None = None
+    budgetStopReason: BudgetStop | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class InitiativeLeadBody(WireModel):

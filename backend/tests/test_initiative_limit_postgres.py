@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, time, timedelta
+import json
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from decimal import Decimal
-from typing import Any
+from typing import Any, Self
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fixed_authentication import FixedAuthentication
 from test_initiative_outreach import _say
+from test_run_shaping_postgres import _world
 from test_schedules_postgres import _seed
 
 from drover.accounts.credentials import Identity
@@ -31,6 +33,9 @@ from drover.schedules.contracts import (
 )
 from drover.schedules.dispatch import InitiativeDispatcher
 from drover.schedules.service import Access, Initiative, ScheduleProblem
+from drover.worker.execute import Runner
+from drover.worker.ledger import Claim
+from drover.worker.runtime import Runtime
 
 type Person = tuple[Access, UUID]
 NEW_YORK = ZoneInfo("America/New_York")
@@ -40,6 +45,11 @@ NEW_YORK = ZoneInfo("America/New_York")
 async def person(database: asyncpg.Connection[Any]) -> Person:
     """Someone whose lead is due for a check, and who never opened the settings."""
     access, bot = await _seed(database)
+    await _enable(database, access, bot)
+    return access, bot
+
+
+async def _enable(database: asyncpg.Connection[Any], access: Access, bot: UUID) -> None:
     await _say(database, access.space_id, bot, access.user_id, "Hello.")
     await database.execute(
         """INSERT INTO person_initiative(space_id,audience_user_id,lead_bot_id,quiet_hours,
@@ -50,7 +60,6 @@ async def person(database: asyncpg.Connection[Any]) -> Person:
         access.user_id,
         bot,
     )
-    return access, bot
 
 
 async def _run(
@@ -92,6 +101,7 @@ async def _used(
     *,
     at: datetime | None = None,
     connection: UUID | None = None,
+    currency: str = "USD",
 ) -> None:
     access, bot = person
     await database.execute(
@@ -99,7 +109,7 @@ async def _used(
              input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id,created_at)
            SELECT $1,$2,r.id,r.root_run_id,$3,
              coalesce($4,(SELECT id FROM model_connections WHERE space_id=$2 LIMIT 1)),
-             'test',100,20,0,$5,'USD',$6,$7 FROM runs r WHERE r.id=$8""",
+             'test',100,20,0,$5,$9,$6,$7 FROM runs r WHERE r.id=$8""",
         uuid4(),
         access.space_id,
         bot,
@@ -108,6 +118,7 @@ async def _used(
         access.user_id,
         at or datetime.now(UTC),
         run,
+        currency,
     )
 
 
@@ -126,7 +137,9 @@ async def _connection(
     return found
 
 
-async def _pass_starts(database: asyncpg.Connection[Any], pool: DatabasePool) -> bool:
+async def _pass_starts(
+    database: asyncpg.Connection[Any], pool: DatabasePool, policy: Policy = DEFAULT
+) -> bool:
     """Whether something that happened starts a planning pass now."""
     await database.execute("DELETE FROM awareness_events")
     await database.execute(
@@ -137,7 +150,7 @@ async def _pass_starts(database: asyncpg.Connection[Any], pool: DatabasePool) ->
     await database.execute(
         "UPDATE person_initiative SET next_check_at=now()-interval '1 minute',events_seen_at=now()"
     )
-    return await InitiativeDispatcher(pool).run_due() == 1
+    return await InitiativeDispatcher(pool, policy).run_due() == 1
 
 
 async def _settings(
@@ -185,7 +198,7 @@ async def test_a_pass_and_the_runs_it_started_use_up_the_limit_until_midnight(
     today = datetime.combine(datetime.now(NEW_YORK).date(), time.min, NEW_YORK)
     # A second before midnight where the person is, which is hours into the day in UTC.
     await _used(database, person, root, "4", at=today - timedelta(seconds=1))
-    await _used(database, person, root, "3", at=today)
+    await _used(database, person, root, "3", at=today, currency="usd")
     await _used(database, person, child, "1.99", at=today)
     found = await _settings(app_pool, person)
     assert found.spend.cost == Decimal("4.99") and not found.budgetSpent
@@ -247,9 +260,11 @@ async def test_calls_through_a_plan_count_as_nothing(
     home = await _connection(database, person, "openai_compatible", "http://10.0.0.4:8000/v1")
     root = await _run(database, person, "initiative")
     for connection in (plan, home):
-        await _used(database, person, root, None, connection=connection)
+        await _used(database, person, root, None, connection=connection, currency="EUR")
+    await _used(database, person, root, "0", currency="JPY")
     found = await _settings(app_pool, person)
     assert found.spend.cost == 0 and found.spend.hasZeroCostCalls
+    assert found.spend.costByCurrency is None
     assert not found.spend.hasUnpricedCalls and not found.budgetSpent
     assert await _pass_starts(database, app_pool)
 
@@ -258,9 +273,10 @@ async def test_a_paid_call_without_a_price_uses_up_a_cost_limit_but_not_a_token_
     person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
     root = await _run(database, person, "initiative")
-    await _used(database, person, root, None)
+    await _used(database, person, root, None, currency="EUR")
     found = await _settings(app_pool, person)
     assert found.budgetSpent and found.spend.hasUnpricedCalls and not found.spend.hasZeroCostCalls
+    assert found.spend.costByCurrency is None
     assert not await _pass_starts(database, app_pool)
 
     service = Initiative(app_pool, DEFAULT)
@@ -269,15 +285,281 @@ async def test_a_paid_call_without_a_price_uses_up_a_cost_limit_but_not_a_token_
     assert not (await service.set_person(person[0], _choice())).budgetSpent
 
 
-async def test_the_amount_is_the_one_usage_reports_for_the_same_runs(
-    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+@pytest.mark.parametrize(
+    ("charges", "subtotal", "breakdown", "stop"),
+    [
+        ({"EUR": "1"}, ("EUR", "1"), None, None),
+        ({"eur": "4", "EUR": "0.99", "USD": "0"}, ("EUR", "4.99"), None, None),
+        ({"EUR": "5.00"}, ("EUR", "5.00"), None, "limit"),
+        ({"USD": "4.99"}, ("USD", "4.99"), None, None),
+        ({"USD": "5.00"}, ("USD", "5.00"), None, "limit"),
+        ({"USD": "2", "EUR": "1"}, ("USD", "2"), {"EUR": 1, "USD": 2}, "currency_mismatch"),
+        ({"GBP": "4", "EUR": "2"}, ("EUR", "2"), {"EUR": 2, "GBP": 4}, "currency_mismatch"),
+    ],
+    ids=["eur-one", "eur-below", "eur-at", "usd-below", "usd-at", "mixed-usd", "mixed-no-usd"],
+)
+async def test_daily_cost_limit_uses_the_charged_currency(
+    person: Person,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    charges: dict[str, str],
+    subtotal: tuple[str, str],
+    breakdown: dict[str, int] | None,
+    stop: str | None,
+) -> None:
+    access, bot = person
+    root = await _run(database, person, "initiative")
+    child = await _run(database, person, "delegation", root)
+    for currency, cost in charges.items():
+        await _used(database, person, child, cost, currency=currency)
+    plan = await _connection(database, person, "anthropic_signin")
+    await _used(database, person, root, None, connection=plan, currency="JPY")
+
+    found = await _settings(app_pool, person)
+    assert found.dailyBudget.cost == 5
+    assert (found.spend.currency, found.spend.cost) == (subtotal[0], Decimal(subtotal[1]))
+    assert found.spend.costByCurrency == breakdown
+    assert found.spend.hasZeroCostCalls and not found.spend.hasUnpricedCalls
+    assert found.budgetStopReason == stop
+    assert found.budgetSpent is (stop is not None)
+    assert await _pass_starts(database, app_pool) is (stop is None)
+
+    gate = InitiativeDispatcher(app_pool).stop_before_inference
+    assert await gate(access.space_id, bot, access.user_id) == stop
+    assert await gate(access.space_id, None, access.user_id) == stop
+
+
+@pytest.mark.parametrize(
+    ("tokens", "maximum", "unpriced", "stop"),
+    [
+        (None, False, False, None),
+        (241, False, False, None),
+        (240, False, False, "limit"),
+        (241, True, False, "currency_mismatch"),
+        (240, True, False, "limit"),
+        (None, True, True, "limit"),
+    ],
+    ids=[
+        "unlimited",
+        "tokens-available",
+        "tokens-spent",
+        "effective-cost",
+        "token-first",
+        "unpriced-first",
+    ],
+)
+async def test_mixed_spend_only_pauses_when_a_cost_comparison_is_required(
+    person: Person,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    tokens: int | None,
+    maximum: bool,
+    unpriced: bool,
+    stop: str | None,
 ) -> None:
     access, _ = person
     root = await _run(database, person, "initiative")
+    await _used(database, person, root, "2")
+    await _used(database, person, root, "3", currency="JPY")
+    if unpriced:
+        await _used(database, person, root, None, currency="GBP")
+    await Initiative(app_pool, DEFAULT).set_person(access, _choice(tokens=tokens))
+    policy = (
+        Policy.resolve(overrides={"MaxInitiativeDailyCostCents": "500"}) if maximum else DEFAULT
+    )
+
+    found = await _settings(app_pool, person, policy)
+    assert (found.spend.currency, found.spend.cost) == ("USD", Decimal(2))
+    assert found.spend.costByCurrency == {"JPY": Decimal(3), "USD": Decimal(2)}
+    assert found.spend.hasUnpricedCalls is unpriced
+    calls = 3 if unpriced else 2
+    assert (found.spend.inputTokens, found.spend.outputTokens) == (100 * calls, 20 * calls)
+    assert found.budgetStopReason == stop and found.budgetSpent is (stop is not None)
+    assert await _pass_starts(database, app_pool, policy) is (stop is None)
+    gate = InitiativeDispatcher(app_pool, policy).stop_before_inference
+    assert await gate(access.space_id, None, access.user_id) == stop
+
+
+@pytest.mark.parametrize(
+    ("midnight", "hours"),
+    [
+        (datetime(2026, 3, 8, 5, tzinfo=UTC), 23),
+        (datetime(2026, 11, 1, 4, tzinfo=UTC), 25),
+    ],
+    ids=["spring-forward", "fall-back"],
+)
+async def test_currency_mismatch_resets_at_local_midnight_across_dst(
+    person: Person,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    midnight: datetime,
+    hours: int,
+) -> None:
+    from drover.schedules import service
+
+    access, _ = person
+    root = await _run(database, person, "initiative")
     child = await _run(database, person, "delegation", root)
+    await _used(database, person, root, "2", at=midnight)
+    await _used(database, person, child, "3", at=midnight + timedelta(hours=1), currency="EUR")
+    reset = midnight + timedelta(hours=hours)
+    now = reset - timedelta(seconds=1)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            return cls.fromtimestamp(now.timestamp(), tz)
+
+    monkeypatch.setattr(service, "datetime", Clock)
+    gate = InitiativeDispatcher(app_pool, clock=lambda: now).stop_before_inference
+    found = await _settings(app_pool, person)
+    assert found.budgetStopReason == "currency_mismatch" and found.budgetResetsAt == reset
+    assert await gate(access.space_id, None, access.user_id) == "currency_mismatch"
+    now = reset
+    found = await _settings(app_pool, person)
+    assert found.budgetStopReason is None and found.budgetResetsAt is None
+    assert found.spend.cost == 0 and found.spend.costByCurrency is None
+    assert await gate(access.space_id, None, access.user_id) is None
+
+
+@pytest.mark.parametrize(
+    ("usage", "choice", "subtotal", "breakdown", "reason"),
+    [
+        pytest.param([("USD", "4.99")], None, ("USD", 4.99), None, None, id="usd-below"),
+        pytest.param([("USD", "5.00")], None, ("USD", 5), None, "budget_exceeded", id="usd-at"),
+        pytest.param([("EUR", "4.99")], None, ("EUR", 4.99), None, None, id="eur-below"),
+        pytest.param([("EUR", "5.00")], None, ("EUR", 5), None, "budget_exceeded", id="eur-at"),
+        pytest.param(
+            [("USD", "2"), ("EUR", "1")],
+            None,
+            ("USD", 2),
+            {"EUR": 1, "USD": 2},
+            "initiative_currency_mismatch",
+            id="mixed-below",
+        ),
+        pytest.param(
+            [("USD", "2"), ("EUR", "1")],
+            _choice(),
+            ("USD", 2),
+            {"EUR": 1, "USD": 2},
+            None,
+            id="mixed-unlimited",
+        ),
+        pytest.param(
+            [("EUR", None)], None, ("USD", 0), None, "budget_exceeded", id="unknown-price"
+        ),
+        pytest.param([("EUR", "0")], None, ("EUR", 0), None, None, id="zero-foreign"),
+    ],
+)
+async def test_descendant_budget_gate_before_recording_provider(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    usage: list[tuple[str, str | None]],
+    choice: UpdateInitiativeRequest | None,
+    subtotal: tuple[str, float],
+    breakdown: dict[str, int] | None,
+    reason: str | None,
+) -> None:
+    async with _world(database, app_pool) as world:
+        user = await database.fetchval(
+            "SELECT user_id FROM memberships WHERE space_id=$1", world.space
+        )
+        access, bot = Access(world.space, user, "owner"), UUID(world.bot)
+        person = (access, bot)
+        await _enable(database, access, bot)
+        if choice is not None:
+            await Initiative(app_pool, DEFAULT).set_person(access, choice)
+
+        paid = await _connection(database, person, "openai")
+        root = await _run(database, person, "initiative")
+        # The daily budget spans initiative trees. Keep the child's tree in one currency.
+        for currency, cost in usage:
+            run = root if currency == usage[0][0] else await _run(database, person, "initiative")
+            await _used(database, person, run, cost, connection=paid, currency=currency)
+        # Keep the token boundary exact in the token-choice cases.
+        if choice is None:
+            included = await _connection(database, person, "anthropic_signin")
+            await _used(database, person, root, None, connection=included, currency="EUR")
+        made = await world.client.post(
+            f"{world.prefix}/bots/{bot}/threads", json={"title": "Descendant"}
+        )
+        assert made.status_code == 201, made.text
+        thread = UUID(made.json()["id"])
+        sent = await world.client.post(
+            f"{world.prefix}/threads/{thread}/messages", json={"text": "Work"}
+        )
+        assert sent.status_code == 202, sent.text
+        child = UUID(sent.headers["location"].rsplit("/", 1)[1])
+        await database.execute(
+            """UPDATE runs SET status='running',attempt=1,lease_owner='test',
+               lease_expires_at=now()+interval '1 minute' WHERE id IN ($1,$2)""",
+            root,
+            child,
+        )
+        await database.execute(
+            """UPDATE runs SET trigger='delegation',root_run_id=$1,parent_run_id=$1,depth=1
+               WHERE id=$2""",
+            root,
+            child,
+        )
+
+        for route in ("me/initiative", f"bots/{bot}/initiative"):
+            settings = await world.client.get(f"{world.prefix}/{route}")
+            assert settings.status_code == 200, settings.text
+            body = settings.json()
+            spend = body["spend"]
+            assert (spend["currency"], spend["cost"]) == subtotal
+            assert spend.get("costByCurrency") == breakdown
+            assert ("costByCurrency" in spend) is (breakdown is not None)
+            assert spend["hasUnpricedCalls"] is any(cost is None for _, cost in usage)
+            assert spend["hasZeroCostCalls"] is (choice is None)
+            assert body["budgetSpent"] is (reason is not None)
+            assert (body["budgetResetsAt"] is not None) is (reason is not None)
+            if reason is None:
+                assert "budgetStopReason" not in body
+            else:
+                expected = "currency_mismatch" if reason.endswith("currency_mismatch") else "limit"
+                assert body["budgetStopReason"] == expected
+
+        claim = Claim(child, world.space, user, "test", 1, thread, bot, user, root)
+        await Runner(app_pool, Runtime(app_pool, world.vault).execute).run(claim)
+        row = await world.status(child)
+        assert len(world.called) == (1 if reason is None else 0)
+        if reason is None:
+            assert row["status"] == "completed", row["error"]
+        else:
+            assert row["status"] == "failed"
+            error = json.loads(row["error"])
+            assert error["code"] == reason
+            assert (
+                await database.fetchval("SELECT status_reason FROM runs WHERE id=$1", child)
+                == reason
+            )
+            if reason == "initiative_currency_mismatch":
+                assert (
+                    "multiple currencies" in error["message"]
+                    and "local midnight" in error["message"]
+                )
+
+
+@pytest.mark.parametrize(
+    ("root_currency", "child_currency"), [("USD", "USD"), ("EUR", "EUR"), ("USD", "EUR")]
+)
+async def test_the_amount_is_the_one_usage_reports_for_the_same_runs(
+    person: Person,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    root_currency: str,
+    child_currency: str,
+) -> None:
+    access, bot_id = person
+    root = await _run(database, person, "initiative")
+    child = await _run(database, person, "delegation", root)
+    paid = await database.fetchval("SELECT model_connection_id FROM bots WHERE id=$1", bot_id)
     plan = await _connection(database, person, "openai_signin")
-    await _used(database, person, root, "0.123456789")
-    await _used(database, person, child, "1.5")
+    await _used(database, person, root, "0.123456789", currency=root_currency, connection=paid)
+    await _used(database, person, child, "1.5", currency=child_currency, connection=paid)
     await _used(database, person, child, None, connection=plan)
     app = FastAPI()
     identity = Identity(access.user_id, uuid4(), "stamp")
@@ -286,13 +568,26 @@ async def test_the_amount_is_the_one_usage_reports_for_the_same_runs(
         transport=httpx.ASGITransport(app=app), base_url="https://usage.test"
     ) as client:
         answer = await client.get(
-            f"/api/spaces/{access.space_id}/usage", params={"period": "today", "zone": "UTC"}
+            f"/api/spaces/{access.space_id}/usage",
+            params={"period": "today", "zone": "America/New_York"},
         )
     assert answer.status_code == 200, answer.text
-    (bot,) = answer.json()["crew"]
+    usage = answer.json()
+    (bot,) = usage["crew"]
     total = bot["own"]
     spend = (await _settings(app_pool, person)).spend
-    assert spend.cost is not None and float(spend.cost) == float(total["cost"])
+    by_currency = {
+        row["currency"]: Decimal(str(row["cost"]))
+        for row in usage["usageByModel"]
+        if row["cost"] is not None
+    }
+    if root_currency == child_currency:
+        assert spend.costByCurrency is None
+        assert spend.currency == usage["currency"] == root_currency
+        assert spend.cost == Decimal(str(total["cost"])) == by_currency[root_currency]
+    else:
+        assert spend.costByCurrency == by_currency
+        assert spend.cost == by_currency[spend.currency]
     assert (spend.inputTokens, spend.outputTokens) == (total["inputTokens"], total["outputTokens"])
 
 
@@ -365,7 +660,9 @@ async def test_nobody_goes_above_a_highest_limit(
     service = Initiative(app_pool, policy)
     assert (await _settings(app_pool, person, policy)).dailyBudget.cost == 3, "no limit is lowered"
     for refused in (_choice(), _choice("3.01")):
-        with pytest.raises(ScheduleProblem, match=r"allowed here is 3\.00 USD"):
+        with pytest.raises(
+            ScheduleProblem, match=r"allowed here is 3\.00 in the price list's currency"
+        ):
             await service.set_person(access, refused)
     assert (await service.set_person(access, _choice("3"))).dailyBudget.cost == 3
 
