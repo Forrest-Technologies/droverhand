@@ -6,7 +6,7 @@ export const sections = {
     look: ['Look', 'generate picture image character symbol portrait expressions family color colour tilt eyes beacon fox sprout orbit randomize'],
     voice: ['Voice', 'speak read aloud calls live speech dictation space defaults'],
     avatar: ['Live avatar', 'face video calls simli talking still'],
-    model: ['Model', 'connection identifier provider reasoning effort built-in web search structured output screen reader vision space default'],
+    model: ['Model', 'connection identifier provider reasoning effort built-in web search structured output screen reader chat image reader vision space default'],
     fallbacks: ['Fallback models', 'backup model chain order inherit space list'],
     limits: ['Response limits', 'temperature maximum output tokens length model defaults'],
     behavior: ['Memory and initiative', "personal notes characters in one person's limits remember learn from across conversations memory service search by meaning passages knowledge pages requests other bots suggest rules skill reviews minutes of quiet messages before a review behavior"],

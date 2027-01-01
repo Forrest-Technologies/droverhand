@@ -34,6 +34,7 @@ test('the unfiltered profile exposes every section and supports finding hidden f
         'idle timeout': 'sandbox',
         desktop: 'sandbox',
         'screen reader': 'model',
+        'chat image reader': 'model',
         'reasoning effort': 'model',
         simli: 'avatar',
         'inherited checks': 'rules',

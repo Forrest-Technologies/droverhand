@@ -42,6 +42,10 @@ export type StoredAttachment = {
 
 export type AttachmentRefusal = { problem: string; refusal?: string }
 
+export const pictureRefusal = "This bot can't read pictures. It needs a chat image reader or a model that can see images."
+export const pictureRefusalNeedsAdmin =
+    'A space administrator needs to choose a chat image reader or a model that can see images.'
+
 export type AttachmentCheck = {
     name: string
     size: number
@@ -303,7 +307,7 @@ function typeRefusal(kind: DeclaredKind, rules: AttachmentRules): AttachmentRefu
     if (kind === 'image') {
         if (rules.modelReadsImages) return null
         return {
-            problem: "To read pictures, choose a Chat image reader in Edit bot → Model or use a model that can see images.",
+            problem: pictureRefusal,
             refusal: 'model_cannot_read_images',
         }
     }

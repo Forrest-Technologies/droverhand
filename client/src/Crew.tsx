@@ -86,7 +86,7 @@ export type CrewPanel = Panel | { view: 'initiative'; bot: Bot } | { view: 'skil
 type Panel =
     | { view: 'create' }
     | { view: 'console'; bot: Bot }
-    | { view: 'edit' | 'move' | 'tools'; bot: Bot; sandbox?: boolean; behavior?: boolean; routine?: string; copied?: boolean; imported?: boolean }
+    | { view: 'edit' | 'move' | 'tools'; bot: Bot; sandbox?: boolean; behavior?: boolean; model?: boolean; routine?: string; copied?: boolean; imported?: boolean }
 const wrap = [s.row, { gap: 6, flexWrap: 'wrap' as const }]
 export default function Crew({
     openSource,
@@ -468,6 +468,7 @@ function Profile({
     const [behavior, modify] = useState<Partial<Behavior>>({})
     const [section, select] = useState<Section | undefined>(
         panel.view === 'edit' && panel.sandbox ? 'sandbox' :
+        panel.view === 'edit' && panel.model ? 'model' :
         panel.view === 'edit' && panel.routine
             ? 'routines'
             : panel.view === 'edit' && panel.behavior
@@ -1265,6 +1266,7 @@ function Profile({
                                     }}
                                     change={(edit) => tune((current) => ({ ...current, ...edit }))}
                                     retry={modelOptions.refresh}
+                                    connect={connections}
                                 />
                             )}
                             {!!connection && !model.trim() && (

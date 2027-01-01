@@ -10,8 +10,17 @@ import {
     applyModelChoice,
     capabilityProblem,
     followsSpaceModel,
+    imageReaderInactive,
+    imageReaderNeeded,
+    imageReaderProblem,
+    imageReaderUnavailable,
+    imageReaderUnavailableEmpty,
+    imageReaderUnknown,
+    imageReadersNotKnown,
     keepWhatModelSupports,
     modelEditsFrom,
+    modelSaveProblem,
+    noImageReaders,
     projectModel,
     readCatalogModels,
     readSpaceModels,
@@ -550,6 +559,11 @@ test('a text-only bot can save and clear its chat image reader independently of 
         }),
     }
     const tune = (initial, reader) => tuneModel(initial, ids.connection, bot.model, { imageReader: reader }, context, false)
+    const empty = projectModel(bot, context)
+    assert.equal(empty.imageReader.options[0].value, '')
+    assert.equal(empty.imageReader.options[0].label, 'Off')
+    assert.equal(empty.imageReader.valueKey, '')
+    assert.equal(empty.imageReader.options.some((option) => option.value === ids.eyes + '/sample/eyes'), true)
     const draft = tune(bot, imageReader)
     assert.equal(draft.projection.imageReader.shown, true)
     assert.equal(draft.projection.imageReader.valueKey, ids.eyes + '/sample/eyes')
@@ -559,4 +573,74 @@ test('a text-only bot can save and clear its chat image reader independently of 
     const loaded = saved({ modelSettings: body.modelSettings })
     assert.deepEqual(updateRequest(loaded, { modelSettings: { temperature: 0.5 } }).modelSettings.imageReader, imageReader)
     assert.equal(updateRequest(loaded, editsFromAction(tune(loaded, null).edits)).modelSettings.imageReader, null)
+    const screen = { modelConnectionId: ids.eyes, model: 'sample/eyes' }
+    const withScreen = saved({ sandboxSettings: { ...saved().sandboxSettings, screenReader: screen } })
+    const keptScreen = tuneModel(withScreen, ids.connection, bot.model, { imageReader }, context, true)
+    assert.equal(updateRequest(withScreen, editsFromAction(keptScreen.edits)).sandboxSettings, null)
+    assert.deepEqual(
+        previewDefinition(withScreen, editsFromAction(keptScreen.edits)).sandboxSettings.screenReader,
+        screen,
+    )
+    assert.equal(draft.projection.imageReader.hint, `Each new chat picture goes to sample/eyes for a description. The selected provider receives the picture and may charge for it. The conversation stays with this bot’s model.`)
+    assert.equal(tune(bot, null).projection.imageReader.hint, imageReaderNeeded)
+})
+
+test('chat image reader stays visible and inactive when the primary model already reads pictures', () => {
+    const imageReader = { connectionId: ids.eyes, model: 'sample/eyes' }
+    const readers = readerChoices([connection(ids.eyes, 'Eyes')], {
+        [ids.eyes]: readCatalogModels([catalogEntry(imageReader.model, { capabilities: { vision: true } })]),
+    })
+    const seeing = saved({
+        modelSettings: { ...saved().modelSettings, imageReader },
+    })
+    const hidden = projectModel(saved(), {
+        catalog: readCatalogModels([catalogEntry('night-planner', { capabilities: { vision: true } })]),
+        readers,
+    })
+    assert.equal(hidden.imageReader.shown, false)
+    const kept = projectModel(seeing, {
+        catalog: readCatalogModels([catalogEntry('night-planner', { capabilities: { vision: true } })]),
+        readers,
+    })
+    assert.equal(kept.imageReader.shown, true)
+    assert.equal(kept.imageReader.inactive, true)
+    assert.equal(kept.imageReader.hint, imageReaderInactive)
+    assert.equal(kept.imageReader.valueKey, ids.eyes + '/sample/eyes')
+})
+
+test('chat image reader names a missing saved model, an empty catalog, and a failed load', () => {
+    const imageReader = { connectionId: ids.eyes, model: 'gone-eyes' }
+    const bot = saved({ modelSettings: { ...saved().modelSettings, imageReader } })
+    const catalog = readCatalogModels([catalogEntry(bot.model, { capabilities: { vision: false } })])
+    const missing = projectModel(bot, { catalog, readers: [] })
+    assert.equal(missing.imageReader.unavailable, true)
+    assert.equal(missing.imageReader.noReaders, true)
+    assert.equal(missing.imageReader.hint, imageReaderUnavailableEmpty)
+    assert.equal(missing.imageReader.options[1].label, 'gone-eyes')
+    assert.match(imageReaderProblem(imageReader, []) ?? '', /gone-eyes/)
+    assert.match(modelSaveProblem(bot, { modelSettings: { imageReader } }, { catalog, readers: [] }) ?? '', /gone-eyes/)
+    assert.equal(modelSaveProblem(bot, { modelSettings: { imageReader: null } }, { catalog, readers: [] }), null)
+    const listed = readerChoices([connection(ids.eyes, 'Eyes')], {
+        [ids.eyes]: readCatalogModels([catalogEntry('sample/eyes', { capabilities: { vision: true } })]),
+    })
+    const gone = projectModel(bot, { catalog, readers: listed })
+    assert.equal(gone.imageReader.unavailable, true)
+    assert.equal(gone.imageReader.noReaders, false)
+    assert.equal(gone.imageReader.hint, imageReaderUnavailable)
+    const empty = projectModel(saved(), { catalog, readers: [] })
+    assert.equal(empty.imageReader.noReaders, true)
+    assert.equal(empty.imageReader.hint, noImageReaders)
+    const failed = projectModel(bot, { catalog, readers: null })
+    assert.equal(failed.imageReader.readersKnown, false)
+    assert.equal(failed.imageReader.hint, imageReadersNotKnown)
+    assert.equal(failed.imageReader.valueKey, ids.eyes + '/gone-eyes')
+    const unknown = projectModel(saved({ model: 'typed-elsewhere' }), {
+        catalog,
+        readers: readerChoices([connection(ids.eyes, 'Eyes')], {
+            [ids.eyes]: readCatalogModels([catalogEntry('sample/eyes', { capabilities: { vision: true } })]),
+        }),
+    })
+    assert.equal(unknown.unknownModel, true)
+    assert.equal(unknown.imageReader.shown, true)
+    assert.equal(unknown.imageReader.hint, imageReaderUnknown)
 })

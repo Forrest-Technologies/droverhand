@@ -180,6 +180,7 @@ type Props = {
     /** Where the bot's memory is set up, for the link beside what fills its context. */
     memory?: { title: string; open: () => void }
     manage?: boolean
+    chooseImageReader?: () => void
 }
 
 export default function Chat({
@@ -217,6 +218,7 @@ export default function Chat({
     took,
     memory,
     manage = false,
+    chooseImageReader,
 }: Props) {
     const c = useTheme()
     const { width, fontScale } = useWindowDimensions()
@@ -2529,6 +2531,7 @@ export default function Chat({
                     showModel={showModel}
                     meter={meter}
                     memory={memory}
+                    chooseImageReader={chooseImageReader}
                     speech={speech}
                     delivery={delivery}
                     findingOpen={finding.open}

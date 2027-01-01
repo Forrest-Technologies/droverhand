@@ -8,6 +8,7 @@ import {
     type BotDefinition,
     type DefinitionEdits,
     type DefinitionLocks,
+    type ModelFallback,
     type ModelSettings,
     type ModelSettingsEdit,
     type ScreenReader,
@@ -27,6 +28,19 @@ export const unknownModelNotice =
 export const readersNotKnown = 'The models that can read the screen are not known yet.'
 export const noReaders =
     'This model cannot see images, and no model of this space is listed as reading them, so no other model can read the screen for this bot.'
+export const imageReadersNotKnown = 'Couldn’t load chat image readers. Retry to load them.'
+export const noImageReaders =
+    'No model in this space is listed as reading images. Connect a model that can read images to describe pictures in chat.'
+export const imageReaderInactive =
+    'This model reads pictures itself. The saved chat image reader stays until you turn it Off.'
+export const imageReaderUnavailable =
+    'The saved chat image reader is no longer listed. Choose another model that can read images, or turn it Off.'
+export const imageReaderUnavailableEmpty =
+    'The saved chat image reader is no longer listed. Connect a model that can read images, or turn it Off.'
+export const imageReaderNeeded =
+    'This model can’t read images. Choose a vision model to describe pictures for it. The selected provider receives each picture and may charge for it. The conversation stays with this bot’s model.'
+export const imageReaderUnknown =
+    'If this model can’t read images, choose a vision model to describe pictures for it. The selected provider receives each picture and may charge for it. The conversation stays with this bot’s model.'
 export const needsScreen = 'This setting applies when the bot has a screen. Turn on Desktop in the Sandbox section first.'
 export const ownModelSees = 'Its own model'
 export const ownModelBlind = 'Its own model (cannot read images)'
@@ -107,6 +121,11 @@ export type ModelProjection = {
         shown: boolean
         valueKey: string
         options: { value: string; label: string; detail?: string }[]
+        hint: string
+        readersKnown: boolean
+        unavailable: boolean
+        inactive: boolean
+        noReaders: boolean
     }
     screenReader: ModelField<ScreenReader | null> & {
         valueKey: string
@@ -263,6 +282,26 @@ export function screenReaderProblem(
     return null
 }
 
+export function imageReaderProblem(
+    reader: ModelFallback | null | undefined,
+    readers: ScreenReaderChoice[] | null | undefined,
+): string | null {
+    if (!reader) return null
+    if (!uuidPattern.test(reader.connectionId) || reader.connectionId === emptyId) {
+        return 'Choose a model connection of this space to read chat pictures, or turn the chat image reader off.'
+    }
+    const model = reader.model.trim()
+    if (!model || model.length > modelLimit) {
+        return 'Choose a model to read chat pictures, or turn the chat image reader off.'
+    }
+    if (readers == null) return null
+    const match = readers.find((choice) => choice.connectionId === reader.connectionId && choice.model === model)
+    if (!match) {
+        return `DroverHand does not know whether ${model} can read images, so it cannot describe chat pictures. Choose a model its connection lists as reading images, or turn the reader off.`
+    }
+    return null
+}
+
 export function readerChoices(
     connections: Connection[],
     catalogs: Record<string, CatalogModel[]>,
@@ -295,10 +334,15 @@ export function projectModel(bot: BotDefinition, context: ModelContext = {}): Mo
     const sees = modelSeesImages(catalog, bot.model)
     const readers = context.readers
     const image = bot.modelSettings.imageReader
-    const imageOptions = readerOptions(
-        image ? { modelConnectionId: image.connectionId, model: image.model } : null, readers, sees,
-    )
+    const imageStored = image ? { modelConnectionId: image.connectionId, model: image.model } : null
+    const imageOptions = readerOptions(imageStored, readers, sees)
     imageOptions[0] = { value: '', label: 'Off' }
+    const imageChosen =
+        image && readers
+            ? readers.find((choice) => choice.connectionId === image.connectionId && choice.model === image.model)
+            : undefined
+    const imageUnavailable = !!image && readers != null && !imageChosen
+    const imageNoReaders = readers != null && readers.length === 0 && sees !== true
     const reader = bot.sandboxSettings.screenReader
     const locked = readerLocked(context.locks, context.spaceDefault)
     const shownReader =
@@ -350,6 +394,11 @@ export function projectModel(bot: BotDefinition, context: ModelContext = {}): Mo
             shown: sees !== true || !!image,
             valueKey: image ? readerValue(image.connectionId, image.model) : '',
             options: imageOptions,
+            hint: imageReaderHint(sees, image, readers, imageChosen, imageUnavailable, imageNoReaders, unknownModel),
+            readersKnown: readers != null,
+            unavailable: imageUnavailable,
+            inactive: sees === true && !!image,
+            noReaders: imageNoReaders,
         },
         screenReader: {
             value: reader,
@@ -469,9 +518,34 @@ export function modelSaveProblem(
         if (readerLocked(context.locks, context.spaceDefault) && preview.sandboxSettings.screenReader) {
             return 'This space keeps bots without a screen. An owner or admin can change that under Bot defaults.'
         }
-        return screenReaderProblem(preview.sandboxSettings.screenReader, context.readers)
+        const screen = screenReaderProblem(preview.sandboxSettings.screenReader, context.readers)
+        if (screen) return screen
+    }
+    if (edits.modelSettings && 'imageReader' in edits.modelSettings) {
+        return imageReaderProblem(preview.modelSettings.imageReader, context.readers)
     }
     return null
+}
+
+function imageReaderHint(
+    sees: boolean | null,
+    image: ModelFallback | null | undefined,
+    readers: ScreenReaderChoice[] | null | undefined,
+    chosen: ScreenReaderChoice | undefined,
+    unavailable: boolean,
+    noReadersListed: boolean,
+    unknownModel: boolean,
+): string {
+    if (readers == null) return imageReadersNotKnown
+    if (sees === true && image) return imageReaderInactive
+    if (unavailable) return readers.length === 0 ? imageReaderUnavailableEmpty : imageReaderUnavailable
+    if (noReadersListed) return noImageReaders
+    if (chosen) {
+        return `Each new chat picture goes to ${chosen.displayName} for a description. The selected provider receives the picture and may charge for it. The conversation stays with this bot’s model.`
+    }
+    if (unknownModel || sees == null) return imageReaderUnknown
+    if (sees === false) return imageReaderNeeded
+    return imageReaderUnknown
 }
 
 function readerLocked(locks?: DefinitionLocks, spaceDefault?: SpaceModelDefault): boolean {

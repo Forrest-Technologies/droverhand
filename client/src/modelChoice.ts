@@ -87,7 +87,7 @@ export function conversationKey(model?: string, connection = ''): string {
     return model ? connection + '/' + model : ''
 }
 
-/** The models that can read the screen for a bot, below its own. */
+/** The models that can read pictures for a bot, below its own or Off. */
 export function readerRows(
     options: { value: string; label: string; detail?: string }[],
     readers: ScreenReaderChoice[] | null | undefined,
@@ -95,12 +95,13 @@ export function readerRows(
 ): ModelChoice[] {
     return options.map(({ value, label, detail }) => {
         const reader = readers?.find(item => item.value === value)
+        const missing = !!value && readers != null && !reader
         return {
             key: value,
             model: value ? reader?.model ?? label : '',
             name: value ? label : emptyLabel,
-            facts: [...(detail ? [detail] : []), ...(reader?.facts ?? [])],
-            unavailable: false,
+            facts: missing ? [noLongerOffered, ...(detail ? [detail] : [])] : [...(detail ? [detail] : []), ...(reader?.facts ?? [])],
+            unavailable: missing,
         }
     })
 }
