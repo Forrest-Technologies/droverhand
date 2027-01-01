@@ -117,8 +117,63 @@ test('reading projects the settings, the plan and what was used today', async ()
         assert.equal(found.lastBriefSent, null)
         assert.deepEqual(found.spend, { cost: 0.42, currency: 'USD', tokens: 1000, unpriced: false, zeroCost: false })
         assert.equal(found.limitedUntil, null)
+        assert.equal(found.budgetStopReason, undefined)
         assert.deepEqual(await request('botPlan', scope), [wireEntry])
         assert.equal(calls.length, 2)
+    }
+})
+
+test('reading keeps the budget stop reason and each priced currency subtotal', async () => {
+    const resetsAt = '2027-01-05T00:00:00Z'
+    let budgetStopReason = 'currency_mismatch'
+    let costByCurrency = { USD: 2, EUR: '1.25', GBP: '-0.02', CHF: 0 }
+    const { request } = await signedIn({
+        [read]: () => Response.json({
+            ...wireInitiative,
+            dailyBudget: { cost: '5.00', tokens: null },
+            budgetSpent: true,
+            budgetResetsAt: resetsAt,
+            budgetStopReason,
+            spend: { ...wireInitiative.spend, cost: '2.00', costByCurrency },
+        }),
+    })
+    const mixed = await request('botInitiative', scope)
+    assert.equal(mixed.budgetStopReason, 'currency_mismatch')
+    assert.equal(mixed.limitedUntil, resetsAt)
+    assert.deepEqual(mixed.spend, {
+        cost: 2,
+        currency: 'USD',
+        costByCurrency: { USD: 2, EUR: 1.25, GBP: -0.02, CHF: 0 },
+        tokens: 1000,
+        unpriced: false,
+        zeroCost: false,
+    })
+
+    budgetStopReason = 'limit'
+    costByCurrency = null
+    const reached = await request('botInitiative', scope)
+    assert.equal(reached.budgetStopReason, 'limit')
+    assert.equal(reached.spend.costByCurrency, undefined)
+})
+
+test('unreadable optional spend details leave the legacy subtotal and reset time available', async () => {
+    const resetsAt = '2027-01-05T00:00:00Z'
+    let costByCurrency
+    const { request } = await signedIn({
+        [read]: () => Response.json({
+            ...wireInitiative,
+            budgetSpent: true,
+            budgetResetsAt: resetsAt,
+            budgetStopReason: 'future_reason',
+            spend: { ...wireInitiative.spend, costByCurrency },
+        }),
+    })
+    for (const invalid of [[], { USD: 2, EUR: 'NaN' }, { USD: 2, EUR: null }, { ['__proto__']: 2 }]) {
+        costByCurrency = invalid
+        const readback = await request('botInitiative', scope)
+        assert.equal(readback.budgetStopReason, undefined)
+        assert.equal(readback.limitedUntil, resetsAt)
+        assert.deepEqual(readback.spend, { cost: 0.42, currency: 'USD', tokens: 1000, unpriced: false, zeroCost: false })
     }
 })
 

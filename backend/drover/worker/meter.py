@@ -192,6 +192,13 @@ class Meter:
                 "initiative_off",
                 "Initiative is off or paused for this person, so the planning pass did not run.",
             )
+        if stop == "currency_mismatch":
+            raise Refused(
+                "initiative_currency_mismatch",
+                "Background work paused because today's paid usage spans multiple currencies. "
+                "The daily cost limit resets at local midnight.",
+                is_reason=True,
+            )
         if stop == "limit":
             raise Refused(
                 "budget_exceeded",

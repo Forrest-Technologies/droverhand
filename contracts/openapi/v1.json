@@ -1207,6 +1207,18 @@
           "budgetSpent": {
             "type": "boolean"
           },
+          "budgetStopReason": {
+            "description": "Reason initiative paused for today's budget. currency_mismatch means the effective cost limit could not be compared with spend in multiple currencies.",
+            "enum": [
+              "currency_mismatch",
+              "limit",
+              null
+            ],
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "changeFeeds": {
             "items": {
               "$ref": "#/components/schemas/FeedChoiceBody"
@@ -6152,6 +6164,21 @@
               "string"
             ]
           },
+          "costByCurrency": {
+            "additionalProperties": {
+              "format": "double",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "description": "Subtotals for currencies with positive charges, present when at least two currencies were charged. The legacy cost and currency show one of these subtotals.",
+            "type": [
+              "null",
+              "object"
+            ]
+          },
           "currency": {
             "type": "string"
           },
@@ -9027,6 +9054,18 @@
           },
           "budgetSpent": {
             "type": "boolean"
+          },
+          "budgetStopReason": {
+            "description": "Reason initiative paused for today's budget. currency_mismatch means the effective cost limit could not be compared with spend in multiple currencies.",
+            "enum": [
+              "currency_mismatch",
+              "limit",
+              null
+            ],
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "changeFeeds": {
             "items": {
@@ -16386,7 +16425,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.9.0"
+    "version": "1.10.0"
   },
   "openapi": "3.2.0",
   "paths": {

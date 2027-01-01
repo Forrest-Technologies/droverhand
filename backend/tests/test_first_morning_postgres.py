@@ -185,7 +185,8 @@ async def test_the_lead_says_once_what_it_does(
 
     await asyncio.gather(_deliver(database, app_pool), asyncio.sleep(0))
     [said] = await _introductions(database)
-    assert "lead bot" in said and "On weekdays at 08:00" in said and "USD 5.00 a day" in said
+    assert "lead bot" in said and "On weekdays at 08:00" in said
+    assert "5.00 in the price list's currency" in said
     assert "tools you've already allowed" in said
     outreach = await database.fetchrow("SELECT * FROM initiative_outreach")
     assert outreach is not None and outreach["push_at"] is None
@@ -316,11 +317,21 @@ async def test_the_upgrade_keeps_saved_zones_and_leaves_untouched_rows_to_the_ne
     assert after[off]["next_brief_at"] is None
 
 
+def test_the_introduction_uses_the_price_list_currency() -> None:
+    from decimal import Decimal
+
+    said = words.introduction("suggest", None, Decimal("7.5"), None)
+    assert said.split("\n\n")[-1] == (
+        "The daily limit for this background work is 7.50 in the price list's currency."
+    )
+
+
 def test_the_introduction_says_only_what_holds() -> None:
     from decimal import Decimal
 
-    assert "a day" not in words.introduction("suggest", None, None, None)
+    assert "daily limit" not in words.introduction("suggest", None, None, None)
     assert "draft" not in words.introduction("suggest", None, None, None)
-    assert "5,000 tokens" in words.introduction("draft", None, Decimal(5), 5000)
+    tokens = words.introduction("draft", None, Decimal(5), 5000)
+    assert "5,000 tokens" in tokens and "5.00" not in tokens
     assert "weekdays" not in words.introduction("draft", None, Decimal(5), None)
     assert str(uuid4()) not in words.introduction("act", time(8), None, None)

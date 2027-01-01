@@ -25,6 +25,8 @@ export type DailyBudget = { cost: number | null; tokens: number | null }
 export type InitiativeSpend = {
     cost: number
     currency: string
+    /** Subtotals when today's charges used more than one currency. */
+    costByCurrency?: Record<string, number>
     tokens: number
     /** A call that costs money had no price, which uses up a limit in cost. */
     unpriced: boolean
@@ -72,8 +74,9 @@ export type BotInitiative = InitiativeSettings & {
     deploymentAllowed: boolean
     changeFeeds: ChangeFeed[]
     spend: InitiativeSpend
-    /** When the reached limit starts again, or null while there is some left. */
+    /** When a budget pause ends, or null while background work can continue. */
     limitedUntil: string | null
+    budgetStopReason?: 'limit' | 'currency_mismatch'
     plan: BotPlanEntry[]
     pausedUntil: string | null
     nextCheckAt: string | null
@@ -214,6 +217,7 @@ export function readBotInitiative(value: unknown): BotInitiative {
     const quiet = objectOf(record.quietHours, 'quiet hours')
     const budget = objectOf(record.dailyBudget, 'daily budget')
     const kinds = objectOf(record.kinds, 'initiative kinds')
+    const { budgetStopReason } = record
     return {
         lead: readLead(record.lead),
         watched: readWatched(record.watched),
@@ -245,6 +249,7 @@ export function readBotInitiative(value: unknown): BotInitiative {
         limitedUntil: flagOf(record.budgetSpent, 'daily budget')
             ? optionalText(record.budgetResetsAt, 'daily budget')
             : null,
+        ...(budgetStopReason === 'limit' || budgetStopReason === 'currency_mismatch' ? { budgetStopReason } : {}),
         plan: readBotPlan(record.plan),
         pausedUntil: optionalText(record.pausedUntil, 'pause time'),
         nextCheckAt: optionalText(record.nextCheckAt, 'next check time'),
@@ -261,13 +266,29 @@ export function readBotInitiative(value: unknown): BotInitiative {
 function readSpend(value: unknown): InitiativeSpend {
     const record = objectOf(value, 'spend')
     const amount = (item: unknown) => optionalNumber(item, 'spend') ?? 0
+    const costByCurrency = readCostByCurrency(record.costByCurrency)
     return {
         cost: amount(record.cost),
         currency: textOf(record.currency, 'spend'),
+        ...(costByCurrency ? { costByCurrency } : {}),
         tokens: amount(record.inputTokens) + amount(record.outputTokens),
         unpriced: flagOf(record.hasUnpricedCalls, 'spend'),
         zeroCost: flagOf(record.hasZeroCostCalls ?? false, 'spend'),
     }
+}
+
+function readCostByCurrency(value: unknown): Record<string, number> | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+    const subtotals = Object.entries(value)
+    if (subtotals.length === 0) return undefined
+
+    const costs: Record<string, number> = {}
+    for (const [currency, amount] of subtotals) {
+        const cost = finiteNumber(amount)
+        if (!/^[A-Za-z]{3}$/.test(currency) || cost === null) return undefined
+        costs[currency] = cost
+    }
+    return costs
 }
 
 /** An older server sends none, and a kind this version cannot name is left out. */
@@ -424,9 +445,14 @@ function optionalText(value: unknown, field: string): string | null {
 // The contract allows a number as itself or as its digits.
 function optionalNumber(value: unknown, field: string): number | null {
     if (value === null || value === undefined) return null
-    const number = typeof value === 'string' && value.trim() ? Number(value) : value
-    if (typeof number !== 'number' || !Number.isFinite(number)) throw unreadable(field)
+    const number = finiteNumber(value)
+    if (number === null) throw unreadable(field)
     return number
+}
+
+function finiteNumber(value: unknown): number | null {
+    const number = typeof value === 'string' && value.trim() ? Number(value) : value
+    return typeof number === 'number' && Number.isFinite(number) ? number : null
 }
 
 function flagOf(value: unknown, field: string): boolean {
