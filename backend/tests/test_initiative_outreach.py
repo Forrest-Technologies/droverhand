@@ -428,6 +428,7 @@ async def _pass(
     user: UUID,
     answer: str,
     *,
+    now: datetime | None = None,
     brief: bool = False,
     status: str = "completed",
     tainted: bool = False,
@@ -469,7 +470,14 @@ async def _pass(
         row = await work.connection.fetchrow("SELECT * FROM runs WHERE id=$1", run)
         assert row is not None
         delivery = await outreach.pass_ended(
-            work.connection, DEFAULT, row, thread, status, tainted, datetime.now(UTC), answer=answer
+            work.connection,
+            DEFAULT,
+            row,
+            thread,
+            status,
+            tainted,
+            now or datetime.now(UTC),
+            answer=answer,
         )
         await work.commit()
     return delivery
@@ -1033,3 +1041,96 @@ async def test_an_open_loop_goes_only_to_the_private_main_conversation(
         "SELECT is_main AND audience_user_id=$2 FROM threads WHERE id=$1", said["thread_id"], user
     )
     assert not await database.fetchval("SELECT count(*) FROM messages WHERE thread_id=$1", shared)
+
+
+@pytest.mark.parametrize("completed", [False, True])
+async def test_a_held_heads_up_rechecks_the_promise_when_the_hour_repeats(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, completed: bool
+) -> None:
+    # New York sees 01:30 twice. Quiet hours end at the first occurrence.
+    night = datetime(2026, 11, 1, 4, 30, tzinfo=UTC)
+    first = night + timedelta(hours=1)
+    second = first + timedelta(hours=1)
+    space, bot, user = await _person(
+        database,
+        quiet_hours=json.dumps({"start": "21:00", "end": "01:30", "time_zone": "America/New_York"}),
+    )
+    item = uuid4()
+    await database.execute(
+        """INSERT INTO awareness_items(id,space_id,audience_user_id,kind,title,due_at)
+           VALUES($1,$2,$3,'promise','Send the quote',$4)""",
+        item,
+        space,
+        user,
+        night - timedelta(hours=1),
+    )
+    assert (
+        await _pass(
+            database,
+            app_pool,
+            space,
+            bot,
+            user,
+            _candidates(("heads_up", "The quote is overdue.", "now", str(item))),
+            now=night,
+        )
+        is None
+    )
+    assert (
+        await database.fetchval(
+            "SELECT send_at FROM initiative_outreach WHERE item_id=$1 AND state='held'", item
+        )
+        == first
+    )
+
+    async def deliver(at: datetime) -> outreach.Delivery | None:
+        async with TenantScope(app_pool.raw_pool, TenantContext(space, user)).begin() as work:
+            result = await outreach.deliver_due(work.connection, DEFAULT, user, at)
+            await work.commit()
+            return result
+
+    before = first - timedelta(seconds=1)
+    assert await deliver(before) is None
+    assert await _spoken(database) == []
+    if completed:
+        await database.execute(
+            "UPDATE awareness_items SET state='done',updated_at=$2 WHERE id=$1", item, before
+        )
+    delivery = await deliver(first)
+    if completed:
+        assert delivery is None
+    else:
+        assert delivery is not None and delivery.push
+    assert await deliver(second) is None
+    assert len(await _spoken(database)) == int(not completed)
+    assert await database.fetchval(
+        "SELECT state FROM initiative_outreach WHERE item_id=$1 AND push_at IS NULL", item
+    ) == ("dismissed" if completed else "sent")
+    assert await database.fetchval("SELECT count(*) FROM board_cards") == 0
+
+
+async def test_a_paused_reminder_survives_a_dispatcher_restart_and_posts_once(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    resume = datetime.now(UTC)
+    due = resume - timedelta(minutes=1)
+    space, bot, user = await _person(database)
+    await _pass(
+        database,
+        app_pool,
+        space,
+        bot,
+        user,
+        _candidates(("prep", "Review the quote.", due.isoformat())),
+        now=due - timedelta(minutes=1),
+    )
+    await database.execute("UPDATE person_initiative SET paused_until=$1", resume)
+    assert await InitiativeDispatcher(app_pool, clock=lambda: due).deliver_due() == 0
+    assert await _spoken(database) == []
+    assert await database.fetchval("SELECT next_outreach_at FROM person_initiative") == due
+
+    assert await InitiativeDispatcher(app_pool, clock=lambda: resume).deliver_due() == 1
+    assert await InitiativeDispatcher(app_pool, clock=lambda: resume).deliver_due() == 0
+    [message] = await _spoken(database)
+    assert "Review the quote." in message["parts"]
+    assert await database.fetchval("SELECT count(*) FROM board_cards") == 0
