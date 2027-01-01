@@ -1,7 +1,6 @@
 """Connection lifecycle, with private sign-in projections and transactional key changes."""
 
 import json
-from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
@@ -10,6 +9,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, SecretStr
 
 from drover.accounts.routes import Authentication
+from drover.catalog.kinds import KINDS
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.meaning.index import keep_index
@@ -18,22 +18,20 @@ from drover.providers.transport import outbound_host, private_literal
 from drover.threads.host import chat_model
 from drover.vault import Vault
 
-_KINDS: list[dict[str, object]] = json.loads(
-    (Path(__file__).parents[1] / "catalog" / "kinds.json").read_bytes()
-)
-_API = {k["kind"]: k for k in _KINDS if not k["signIn"]}
+_API = {k["kind"]: k for k in KINDS if not k["signIn"]}
 
 
 # The previous server left auth_kind at api_key for personal plans. The catalog
 # identifies those providers even when a connection predates the Python server.
-SIGN_IN_KINDS = tuple(str(k["kind"]) for k in _KINDS if k["signIn"])
+SIGN_IN_KINDS = tuple(str(k["kind"]) for k in KINDS if k["signIn"])
 
 
 def uses_sign_in(row: asyncpg.Record) -> bool:
     return row["auth_kind"] == "sign_in" or row["kind"] in SIGN_IN_KINDS
 
 
-_PLAN_KINDS = frozenset(str(k["kind"]) for k in _KINDS if k["personalPlan"])
+PROVIDER_NAMES = {k["kind"]: k["displayName"] for k in KINDS}
+PLAN_KINDS = frozenset(str(k["kind"]) for k in KINDS if k["personalPlan"])
 # Names that never reach a public address: one label, and the endings kept for private networks.
 _PRIVATE_ENDINGS = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
 
@@ -41,7 +39,7 @@ _PRIVATE_ENDINGS = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
 def costs_nothing(kind: str | None, address: str | None) -> bool:
     """Whether a call without a price is known to add no cost: it went through a personal plan, or to
     a private address. A public name that resolves to a private address is not looked up here."""
-    if kind in _PLAN_KINDS:
+    if kind in PLAN_KINDS:
         return True
     if not address:
         return False
@@ -187,7 +185,7 @@ def model_routes(
     @router.get("/model-provider-kinds")
     async def providers(request: Request) -> list[dict[str, object]]:
         await auth.require(request)
-        return [k for k in _KINDS if policy.offers(str(k["kind"]))]
+        return [k for k in KINDS if policy.offers(str(k["kind"]))]
 
     @router.get(path)
     async def connections(request: Request, space_id: UUID) -> list[dict[str, object]]:
@@ -280,7 +278,7 @@ def model_routes(
             secret = await vault.store(work, space_id, user, "model_key", _key(body.apiKey))
             row = await db.fetchrow(
                 """UPDATE model_connections SET secret_id=$2,auth_kind='api_key',status='pending',
-                balance=NULL,last_checked_at=NULL WHERE id=$1 RETURNING *""",
+                quota_windows=NULL,balance=NULL,last_checked_at=NULL WHERE id=$1 RETURNING *""",
                 connection_id,
                 secret,
             )

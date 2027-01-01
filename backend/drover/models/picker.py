@@ -1,7 +1,6 @@
 """Model selection and favorites scoped to a space and the requesting principal."""
 
 import json
-from decimal import Decimal
 from uuid import UUID
 
 import asyncpg
@@ -12,12 +11,11 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.ids import uuid7
-from drover.models.catalog import project
-from drover.models.connections import _KINDS, uses_sign_in
+from drover.models.catalog import project, select_model
+from drover.models.connections import PROVIDER_NAMES, uses_sign_in
 from drover.policy import Policy
 from drover.threads.host import chat_model, follow_choice
 
-_KINDS_BY_ID = {r["kind"]: r["displayName"] for r in _KINDS}
 _LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"]
 
 
@@ -56,7 +54,9 @@ class Choice(BaseModel):
     webSearch: str | None = None
 
 
-def _fits(row: asyncpg.Record, bot: asyncpg.Record, policy: Policy) -> bool:
+def _fits(
+    row: asyncpg.Record, connection: asyncpg.Record, bot: asyncpg.Record, policy: Policy
+) -> bool:
     settings = json.loads(bot["settings"])
     limits = json.loads(bot["run_limits"])
     ceiling = policy.values["MaxTokensPerRun"]
@@ -71,12 +71,9 @@ def _fits(row: asyncpg.Record, bot: asyncpg.Record, policy: Policy) -> bool:
         policy.limit("MaxDelegationTreeCostCents"),
         settings.get("max_delegation_tree_cost_cents") or 2147483647,
     )
-    price = project(row)["price"]
-    if not isinstance(price, dict):
-        return False
+    rates = select_model(connection, row["model"], row).rates_for(tokens)
     return (
-        max(Decimal(str(price.get(k) or 0)) for k in ("inputPerMillion", "outputPerMillion"))
-        * tokens
+        max(rates.input_price or 0, rates.output_price or 0, rates.cached_price or 0) * tokens
         <= budget * 10000
     )
 
@@ -118,7 +115,7 @@ async def _list(
         if bot and not all_connections and cid != bot["bot_connection"]:
             continue
         name = c["name"]
-        kind = _KINDS_BY_ID.get(c["kind"], c["kind"])
+        kind = PROVIDER_NAMES.get(c["kind"], c["kind"])
         needs = uses_sign_in(c) and c["signed"] != "active"
         if not policy.offers(c["kind"]) or c["status"] == "disabled" or needs:
             why = (
@@ -141,10 +138,10 @@ async def _list(
             if (
                 entry["state"] != "available"
                 or (all_connections and "voice-only" in entry["traits"])
-                or (bot and not _fits(entry, bot, policy))
+                or (bot and not _fits(entry, c, bot, policy))
             ):
                 continue
-            cap = project(entry)["capabilities"]
+            cap = project(entry, c)["capabilities"]
             if not isinstance(cap, dict):
                 raise TypeError("Invalid catalog")
             supported = {e.lower() for e in cap["reasoningEfforts"] if isinstance(e, str)}

@@ -268,67 +268,8 @@ async def prepare(request: TurnRequest, folder: Path) -> tuple[str, ...]:
 async def read_models(
     cli: ClaudeCli, profile: str, work_root: Path, limit_seconds: float
 ) -> list[dict[str, str]] | None:
-    request_id = "drover-models"
-    arguments = (
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--setting-sources",
-        "",
-        "--no-session-persistence",
-        "--max-turns",
-        "1",
-        "--disable-slash-commands",
-    )
-    with WorkFolder(work_root) as work:
-        process = await cli.start(profile, arguments, work.path)
-        try:
-            if process.stdin is None or process.stdout is None:
-                return None
-            message = {
-                "type": "control_request",
-                "request_id": request_id,
-                "request": {"subtype": "initialize"},
-            }
-            process.stdin.write((json.dumps(message, separators=(",", ":")) + "\n").encode())
-            await process.stdin.drain()
-            consumed = [0]
-            async with asyncio.timeout(limit_seconds):
-                while (
-                    line := await next_line(
-                        process.stdout,
-                        most_line_bytes=1024 * 1024,
-                        most_bytes=4 * 1024 * 1024,
-                        consumed=consumed,
-                    )
-                ) is not None:
-                    models = _models_from_line(line, request_id)
-                    if models:
-                        return models
-            return None
-        finally:
-            await stop_process(process)
-
-
-def _models_from_line(line: bytes, request_id: str) -> list[dict[str, str]] | None:
-    try:
-        message = json.loads(line)
-        response = message["response"]
-        answer = response["response"]
-    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
-        return None
-    if (
-        message.get("type") != "control_response"
-        or response.get("request_id") != request_id
-        or response.get("subtype") != "success"
-        or not isinstance(answer.get("models"), list)
-    ):
+    answer = await _control(cli, profile, work_root, limit_seconds)
+    if not answer or not isinstance(answer.get("models"), list):
         return None
     result: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -351,3 +292,105 @@ def _models_from_line(line: bytes, request_id: str) -> list[dict[str, str]] | No
             }
         )
     return result or None
+
+
+async def read_usage(cli: ClaudeCli, lease: TurnLease, work_root: Path) -> dict[str, object]:
+    """Ask the CLI for plan windows only. No conversation or transcript scan."""
+    answer = await _control(cli, lease.profile, work_root, 5, lease)
+    if not answer or answer.get("rate_limits_available") is not True:
+        return {}
+    windows = answer.get("rate_limits")
+    if not isinstance(windows, dict):
+        return {}
+    result: dict[str, object] = {}
+    for key in ("five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus"):
+        window = windows.get(key)
+        if not isinstance(window, dict):
+            continue
+        used, reset = window.get("utilization"), window.get("resets_at")
+        if isinstance(used, (int, float)) and not isinstance(used, bool) and 0 <= used <= 100:
+            result[key] = {
+                "usedPercent": used,
+                "resetsAt": reset if isinstance(reset, str) and len(reset) <= 64 else None,
+            }
+    return result
+
+
+async def _control(
+    cli: ClaudeCli,
+    profile: str,
+    work_root: Path,
+    limit_seconds: float,
+    lease: TurnLease | None = None,
+) -> dict[str, Any] | None:
+    arguments = (
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--max-turns",
+        "1",
+        "--disable-slash-commands",
+    )
+    with WorkFolder(work_root) as work:
+        process = await cli.start(profile, arguments, work.path)
+        try:
+            if lease:
+                lease.process = process
+                if lease.stopped:
+                    return None
+            consumed = [0]
+            async with asyncio.timeout(limit_seconds):
+                answer = await _request(
+                    process, "drover-models", {"subtype": "initialize"}, consumed
+                )
+                if lease and answer is not None and not lease.stopped:
+                    return await _request(
+                        process,
+                        "drover-usage",
+                        {"subtype": "get_usage", "skip_behaviors": True},
+                        consumed,
+                    )
+                return answer
+        finally:
+            await stop_process(process)
+
+
+async def _request(
+    process: RunningProcess, request_id: str, request: dict[str, object], consumed: list[int]
+) -> dict[str, Any] | None:
+    if process.stdin is None or process.stdout is None:
+        return None
+    message = {"type": "control_request", "request_id": request_id, "request": request}
+    process.stdin.write((json.dumps(message, separators=(",", ":")) + "\n").encode())
+    await process.stdin.drain()
+    while (
+        line := await next_line(
+            process.stdout,
+            most_line_bytes=1024 * 1024,
+            most_bytes=4 * 1024 * 1024,
+            consumed=consumed,
+        )
+    ) is not None:
+        try:
+            event = json.loads(line)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(event, dict) or event.get("type") != "control_response":
+            continue
+        response = event.get("response")
+        if not isinstance(response, dict) or response.get("request_id") != request_id:
+            continue
+        answer = response.get("response")
+        if response.get("subtype") == "success" and isinstance(answer, dict):
+            return answer
+        return None
+    return None

@@ -13,13 +13,72 @@ import asyncpg
 from fastapi import APIRouter, Request
 
 from drover.accounts.routes import Authentication
+from drover.agents.events import UsageRecorded
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
+from drover.models.catalog import openai_key
+from drover.models.connections import PLAN_KINDS, PROVIDER_NAMES
+from drover.policy import DEFAULT, Policy
+from drover.providers import model_prices, plan_prices
+from drover.runs.contracts import ProviderLimits
+from drover.runs.quotas import limits
+from drover.vault import Vault
 
 _CALLS = """WITH calls AS (
   SELECT u.* FROM usage_records u LEFT JOIN runs r ON r.id=u.run_id
   WHERE u.created_at>=$1 AND ($2::uuid IS NULL OR u.principal_user_id=$2 OR r.principal_user_id=$2)
 ) """
+# Separate context tiers before summing. A week of short calls is never one long call.
+_BY_MODEL = """
+SELECT c.kind,c.name,c.base_url,c.auth_kind,u.model,u.currency,width_bucket(u.input_tokens::bigint-1,$3::bigint[]) AS tier,
+       max(u.input_tokens) AS largest,
+       u.cost IS NULL OR u.cost=0 AS needs_rate,
+       u.input_tokens=0 AND u.output_tokens=0 AS unmetered,
+       count(*) AS calls,sum(u.input_tokens) AS inputs,sum(u.output_tokens) AS outputs,
+       sum(least(greatest(u.cached_tokens,0),u.input_tokens)) AS cached,
+       sum(u.cost) AS cost,count(*) FILTER (WHERE u.cost IS NULL) AS unknown
+FROM calls u LEFT JOIN model_connections c ON c.id=u.model_connection_id
+GROUP BY c.id,u.model,u.currency,tier,needs_rate,unmetered
+ORDER BY c.kind,c.name,u.model,u.currency
+"""
+
+
+def by_model(rows: list[asyncpg.Record]) -> list[dict[str, object]]:
+    """Keep subscription equivalents out of the ledger and out of metered spending."""
+    result = []
+    for row in rows:
+        kind = "openai" if openai_key(row) else row["kind"]
+        plan = kind in PLAN_KINDS
+        inputs, outputs, cached = int(row["inputs"]), int(row["outputs"]), int(row["cached"])
+        cost = row["cost"]
+        unknown = row["unknown"]
+        if plan and row["needs_rate"]:
+            rates = plan_prices.equivalent(kind, row["model"], row["largest"])
+            cost = (
+                rates.cost(UsageRecorded(inputs, outputs, cached, 0))
+                if rates and row["currency"] == "USD"
+                else None
+            )
+            unknown = row["calls"] if cost is None else 0
+        result.append(
+            {
+                "provider": PROVIDER_NAMES.get(kind, "Other usage"),
+                "connection": row["name"],
+                "model": row["model"],
+                "currency": row["currency"],
+                "included": plan,
+                "cost": None if plan else cost,
+                "wouldHaveCost": cost if plan else None,
+                "calls": row["calls"],
+                "unpricedCalls": unknown,
+                "inputTokens": inputs,
+                "outputTokens": outputs,
+                "cachedTokens": cached,
+            }
+        )
+    return result
+
+
 _TOTAL = """sum(input_tokens) AS inputs,sum(output_tokens) AS outputs,sum(cached_tokens) AS cached,
    sum(cost) FILTER (WHERE currency=$3) AS cost,bool_or(cost IS NULL) AS unpriced,
    array_agg(DISTINCT currency) FILTER (WHERE cost IS NOT NULL AND currency<>$3) AS currencies"""
@@ -148,7 +207,9 @@ def rate(events: list[asyncpg.Record]) -> float | None:
     return tokens / elapsed if elapsed else None
 
 
-def usage_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+def usage_routes(
+    auth: Authentication, pool: DatabasePool, vault: Vault | None = None, policy: Policy = DEFAULT
+) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID) -> tuple[TenantScope, UUID | None]:
@@ -157,6 +218,15 @@ def usage_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             "admin",
             "owner",
         } else identity.user_id
+
+    @router.get("/usage/limits", response_model=list[ProviderLimits])
+    async def current_limits(request: Request, space_id: UUID) -> list[dict[str, object]]:
+        identity, role = await auth.require_member(request, space_id)
+        viewer = identity.user_id
+        scope = TenantScope(pool.raw_pool, TenantContext(space_id, viewer))
+        return await limits(
+            pool, scope, space_id, viewer, role in {"owner", "admin"}, vault, policy
+        )
 
     @router.get("/usage")
     async def report(
@@ -173,6 +243,11 @@ def usage_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 user,
                 currency,
             )
+            models = (
+                await db.fetch(_CALLS + _BY_MODEL, start, user, model_prices.thresholds())
+                if sums
+                else []
+            )
             bots = (
                 await db.fetch("SELECT id,name,parent_bot_id,model,status FROM bots")
                 if sums
@@ -183,6 +258,7 @@ def usage_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 "since": start,
                 "currency": currency,
                 "crew": crew(bots, sums),
+                "usageByModel": by_model(models),
                 # What a memory service spent through this space's connections: no bot, no run and
                 # no person, so only an owner or an admin is told, as the filter above decides.
                 "memory": next(

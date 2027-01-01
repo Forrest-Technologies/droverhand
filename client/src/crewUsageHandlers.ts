@@ -1,10 +1,13 @@
 import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
-import { botIdOf, periodOf, readBotRunsUsage, readCrewUsage, usageQuery, zoneOf } from './crewUsage.ts'
+import { botIdOf, periodOf, readBotRunsUsage, readCrewUsage, readProviderLimits, usageQuery, zoneOf } from './crewUsage.ts'
 
-export const crewUsageActions = ['crewUsage'] as const
+export const crewUsageActions = ['crewUsage', 'providerLimits'] as const
 
 export async function handleCrewUsage(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
+    if (action === 'providerLimits') {
+        return readProviderLimits(await call(http, 'GET', spacePath(http, '/usage/limits')))
+    }
     if (action === 'crewUsage') {
         const query = usageQuery(periodOf(args), zoneOf(args))
         const botId = botIdOf(args)

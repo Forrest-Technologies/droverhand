@@ -5428,10 +5428,12 @@
       "operations": [
         "GetRunUsage",
         "GetCrewUsage",
+        "GetProviderLimits",
         "ListCostliestRuns"
       ],
       "actions": [
         "crewUsage",
+        "providerLimits",
         "usage"
       ],
       "legacyRoutes": [
@@ -5442,7 +5444,9 @@
         "src/Drover.Native/Pages/Usage/UsageTable.cs"
       ],
       "sources": [
-        "client/src/Usage.tsx"
+        "client/src/Usage.tsx",
+        "client/src/UsageLimits.tsx",
+        "client/src/UsageOverview.tsx"
       ],
       "tests": [
         "client/tests/crew-usage.test.mjs"

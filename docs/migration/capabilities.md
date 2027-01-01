@@ -1161,11 +1161,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Usage by bot and the costliest runs.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/crew-usage.test.mjs](../../client/tests/crew-usage.test.mjs)
-- Current source: [client/src/Usage.tsx](../../client/src/Usage.tsx)
+- Current source: [client/src/Usage.tsx](../../client/src/Usage.tsx), [client/src/UsageLimits.tsx](../../client/src/UsageLimits.tsx), [client/src/UsageOverview.tsx](../../client/src/UsageOverview.tsx)
 - Old source: [src/Drover.Native/Pages/Usage/UsagePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Usage/UsagePage.cs), [src/Drover.Native/Pages/Usage/UsageTable.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Usage/UsageTable.cs)
 - Old routes: `/usage`
-- Server operations: `GetRunUsage`, `GetCrewUsage`, `ListCostliestRuns`
-- Client actions: `crewUsage`, `usage`
+- Server operations: `GetRunUsage`, `GetCrewUsage`, `GetProviderLimits`, `ListCostliestRuns`
+- Client actions: `crewUsage`, `providerLimits`, `usage`
 - Related issues: [#203](https://github.com/Forrest-Technologies/droverhand/issues/203)
 
 ### system.status

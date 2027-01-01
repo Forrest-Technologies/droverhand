@@ -713,10 +713,15 @@ keyboard text, and the five-item `PhoneNav` dock at 360 pixels.
 
 The share screen (`ShareToPage`, `ShareToViewModel`) reads what is waiting in the one process-wide `ShareInbox.Process`, names the
 chosen bot there with `SendTo`, and opens that bot's conversation; the bot's main `ConversationViewModel` takes the
-share with `TakeFor` when it opens, as the web client's `ConversationPane` does. The usage screen's crew is a table
-at desktop width, with the web's columns, order, and hidden caption, and a block for each bot below the phone
-breakpoint. With no table semantics on this platform, each figure carries its column's name for assistive
-technology (`Tokens in: 100 on its own`), and the drawn column names and phone labels are left out of what is read.
+share with `TakeFor` when it opens, as the web client's `ConversationPane` does.
+
+### Usage
+
+Settings opens Usage on Cost. The space and the viewer's role determine the scope. Cost and Tokens share the same period and provider selection. Selecting a provider shows its models and connections. A single provider opens directly, and a single model shares its summary. Bots opens the crew hierarchy and the existing run drill-down. Servers without `usageByModel` open that hierarchy directly.
+
+Cost keeps estimated spend and the API value of plan calls in separate figures. Totals keep each currency separate, and missing prices are counted. Tokens shows input and output. Both views show cached and uncached input counts and the percentage of input tokens read from cache. The percentage uses the combined counts, so a short prompt and a long prompt contribute in proportion to their lengths. With no input the screen omits the percentage.
+
+Opening Limits and choosing Refresh check the viewer’s plans independently of the historical period. Each connection reports whether its readings are fresh, mixed with bot-run limits, available only from runs, or unavailable for refresh. On failure, a previous reading keeps its original timestamp. It shows the last observation time and counts down locally to provider reset times. Percentages over 15 minutes old for personal plans or one minute old for shared throughput are labeled as last checked. Once the reported reset passes, the app hides the old percentage and waits for a fresh reading.
 
 ### The conversation workspace
 

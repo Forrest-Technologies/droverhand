@@ -14,6 +14,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from isolation_harness import Harness, World, module_harness, user_row
+from isolation_seeders import seed_public_prices
 
 from drover.ids import uuid7
 
@@ -35,6 +36,23 @@ async def ids(harness: Harness, space: UUID | None, user: UUID | None, sql: str)
     async with harness.session(space, user) as session:
         rows = await session.connection.fetch(sql)
     return sorted(row[0] for row in rows)
+
+
+async def test_public_price_cache_has_one_shared_row_and_no_tenant_fields(
+    harness: Harness, world: World
+) -> None:
+    async with harness.session(None, None) as worker:
+        rates = await seed_public_prices(worker)
+        await worker.commit()
+    for space in (world.space_a, world.space_b):
+        async with harness.session(space, None) as session:
+            row = await session.connection.fetchrow(
+                "SELECT * FROM model_price_cache WHERE prices=$1::jsonb", rates
+            )
+            assert row and set(row.keys()) == {"only_row", "prices", "changed_at", "next_fetch"}
+            assert not await session.connection.fetchval(
+                "SELECT has_table_privilege(current_user,'model_price_cache','DELETE,INSERT,TRUNCATE')"
+            )
 
 
 # --- users ---

@@ -1,27 +1,15 @@
+import { UsageLimits } from './UsageLimits'
 import { Pending } from './Feedback'
 import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
 import { FlatList, SafeAreaView, View } from 'react-native'
 import { type Bot, type Thread, type Request, failure } from './client'
 import { Button, Face, Row, T, s, Problem, Icon } from './ui'
-import { useTheme } from './theme'
+import { layout, useTheme } from './theme'
+import { BreakdownRow, Overview, views, type UsageLine, type UsageView } from './UsageOverview'
+import type { CrewUsageView as Data, UsageAmount as Amount, UsageTotal as Total, UsageRun as Run, UsagePeriod as Period } from './crewUsage'
 
 type Props = { request: Request; manage: boolean; bots: Bot[]; show: (thread: Thread) => void }
-type Amount = { cost: string; input: string; output: string; excluded?: string }
-type Total = {
-    isYours?: boolean
-    id: string
-    name: string
-    isRemoved: boolean
-    depth: number
-    model: string
-    own: Amount
-    team?: Amount
-}
-type Run = { id: string; threadId: string; at: string; place: string; own: Amount }
-type Period = { id: string; name: string }
-type Data = { periods?: Period[]; rows: (Total | Run)[]; unopened?: string; empty?: boolean; memory?: Amount }
-
 function zoneName() {
     try {
         return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -39,7 +27,7 @@ function describe(amount: Amount) {
 function Figure({ amount, title }: { amount: Amount; title?: string }) {
     const c = useTheme()
     return (
-        <View style={{ gap: 3 }}>
+        <View style={{ gap: layout.small }}>
             {!!title && <T kind="sub">{title}</T>}
             <T kind="name">{amount.cost}</T>
             <T kind="sub">
@@ -70,13 +58,31 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
     const [zone] = useState(zoneName)
     const [period, pick] = useState('7d')
     const [periods, setPeriods] = useState<Period[]>([])
+    const [view, changeView] = useState<UsageView>('Cost')
+    const [provider, choose] = useState<string>()
     const [selected, select] = useState<Total>()
     const [result, update] = useState<Data>()
     const [error, fail] = useState('')
     const [refresh, reload] = useState(0)
     const [opening, setOpening] = useState(false)
+    const breakdown = !selected && result?.breakdown
+    const limits = view === 'Limits'
+    const [limitRefresh, reloadLimits] = useState(0)
+    const dashboard = breakdown && !limits && view !== 'Bots' ? breakdown : undefined
+    const single = dashboard?.providers.length === 1
+    const group = single ? dashboard.providers[0] : dashboard?.providers.find(p => p.name === provider)
+    const onlyModel = group?.models.size === 1 ? [...group.models.values()][0] : undefined
+    const overview = group?.stats ?? dashboard?.total
+    const rows: (Total | Run | UsageLine)[] = dashboard
+        ? group
+            ? onlyModel ? [] : [...group.models].map(([id, entry]) => ({
+                id, label: entry.model, connection: entry.connection, stats: entry.stats, model: true,
+            }))
+            : dashboard.providers.map(({ name, stats }) => ({ id: name, label: name, stats, model: false }))
+        : result?.rows ?? []
     const back = () => {
         if (selected) select(undefined)
+        else if (group && !single) choose(undefined)
         else close()
     }
     useEffect(() => {
@@ -121,7 +127,7 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                     <View style={[s.bar, { borderColor: c.line }]}>
                         <Button
                             icon="‹"
-                            title={selected ? 'Back to usage' : 'Back to settings'}
+                            title={selected ? 'Back to usage' : group && !single ? 'Show all providers' : 'Back to settings'}
                             press={back}
                             disabled={opening}
                         />
@@ -130,42 +136,61 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                                 {selected?.name || 'Usage'}
                             </T>
                             <T kind="sub" one>
-                                {scope}
+                                {limits ? 'Provider limits' : scope}
                             </T>
                         </View>
                         <Button
                             title="Refresh usage"
                             icon="↻"
-                            press={() => reload((v) => v + 1)}
+                            press={() => limits ? reloadLimits(v => v + 1) : reload(v => v + 1)}
                             disabled={opening || (!result && !error)}
                         />
                     </View>
                     <FlatList
-                        key={selected?.id || 'crew'}
-                        data={result?.empty ? [] : (result?.rows ?? [])}
+                        key={selected?.id || group?.name || view}
+                        data={limits ? [] : rows}
                         keyExtractor={(row) => row.id}
                         contentContainerStyle={[s.inset, c.settings?.inset]}
                         ListHeaderComponent={
                             <View style={s.group}>
-                                <T kind="sub">Period in {zone}</T>
-                                <View style={[s.row, { flexWrap: 'wrap', gap: 3 }]}>
-                                    {periods.map((v) => (
-                                        <Button
-                                            key={v.id}
-                                            title={v.name}
-                                            press={() => pick(v.id)}
-                                            active={v.id === period}
-                                            disabled={opening}
-                                            style={{ paddingHorizontal: 9 }}
-                                        />
-                                    ))}
-                                </View>
-                                {!!selected && <T kind="name">Most expensive runs</T>}
-                                {!!error && <Problem text={error} />}
-                                {!!result?.unopened && <T>{result.unopened}</T>}
+                                {!!breakdown && (
+                                    <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                        <T kind="sub">View</T>
+                                        {views.map(name => (
+                                            <Button key={name} title={name} active={view === name}
+                                                press={() => { changeView(name); if (name === 'Bots' || name === 'Limits') choose(undefined) }} />
+                                        ))}
+                                    </View>
+                                )}
+                                {limits ? <UsageLimits request={request} key={limitRefresh} /> : (
+                                    <>
+                                        <T kind="sub">Period in {zone}</T>
+                                        <View style={[s.row, { flexWrap: 'wrap', gap: layout.small }]}>
+                                            {periods.map((v) => (
+                                                <Button
+                                                    key={v.id}
+                                                    title={v.name}
+                                                    press={() => { pick(v.id); choose(undefined) }}
+                                                    active={v.id === period}
+                                                    disabled={opening}
+                                                    style={{ paddingHorizontal: layout.gap }}
+                                                />
+                                            ))}
+                                        </View>
+                                        {!!overview?.calls && (
+                                            <Overview stats={overview} view={view} provider={group?.name} onlyModel={onlyModel} />
+                                        )}
+                                        {!dashboard && !!(result?.rows.length || result?.memory) && (
+                                            <T kind="sub">Costs are estimates based on model prices.</T>
+                                        )}
+                                        {!!selected && <T kind="name">Most expensive runs</T>}
+                                        {!!error && <Problem text={error} />}
+                                        {!!result?.unopened && <T>{result.unopened}</T>}
+                                    </>
+                                )}
                             </View>
                         }
-                        ListFooterComponent={result?.memory && !selected ? (
+                        ListFooterComponent={!limits && !dashboard && result?.memory && !selected ? (
                             <View style={[s.panel, { backgroundColor: c.panel }]}>
                                 <T kind="name">Memory</T>
                                 <T kind="sub">Used by memory through this space’s connections. It isn’t counted for any bot.</T>
@@ -173,7 +198,7 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                             </View>
                         ) : undefined}
                         ListEmptyComponent={
-                            error || (result?.memory && !selected) ? undefined : !result ? (
+                            limits || error || onlyModel || (result?.memory && !selected) ? undefined : !result ? (
                                 <Pending>Loading usage…</Pending>
                             ) : selected ? (
                                 <T>No runs you can open for this bot in this period.</T>
@@ -182,6 +207,7 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                             )
                         }
                         renderItem={({ item }) => {
+                            if ('stats' in item) return <BreakdownRow item={item} view={view} choose={choose} />
                             if ('name' in item && item.isYours) return (
                                 <View style={s.panel}>
                                     <T kind="name">{item.name}</T>

@@ -17,6 +17,7 @@ from drover.providers.openai_compatible import (
     OpenAICompatibleChatClient,
     ProviderError,
 )
+from drover.providers.quotas import Quotas
 from drover.providers.transport import (
     ConversationConnections,
     OutboundBlockedError,
@@ -25,6 +26,10 @@ from drover.providers.transport import (
 )
 
 OPENAI_ADDRESS = "https://api.openai.com/v1"
+
+
+def is_openai_address(base_url: str | None) -> bool:
+    return (base_url or "").rstrip("/").lower() in (OPENAI_ADDRESS, "https://api.openai.com")
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,14 +43,14 @@ class ProviderConfig:
     allowed_efforts: frozenset[str] | None = None
     # The deployment's MaxModelStreamMinutes.
     stream_seconds: int = 30 * 60
+    quotas: Quotas | None = field(default=None, repr=False, compare=False)
 
     @property
     def openai_api(self) -> bool:
         return self.kind == "openai" or (
             self.kind == "openai_compatible"
             and bool(self.api_key)
-            and (self.base_url or "").rstrip("/").lower()
-            in (OPENAI_ADDRESS, "https://api.openai.com")
+            and is_openai_address(self.base_url)
         )
 
 
@@ -77,6 +82,7 @@ class ProviderClientFactory:
                     max_json_bytes=config.discovery_max_bytes,
                     model_stream_seconds=config.stream_seconds,
                     connections=connections,
+                    quotas=config.quotas,
                 ),
                 model,
                 config.api_key,
@@ -95,6 +101,7 @@ class ProviderClientFactory:
             max_json_bytes=config.discovery_max_bytes,
             model_stream_seconds=config.stream_seconds,
             connections=connections,
+            quotas=config.quotas,
         )
         if kind == "openai":
             allowed = config.allowed_efforts
