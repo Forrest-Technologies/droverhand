@@ -1093,9 +1093,11 @@ from the field, or from anywhere with Ctrl+Shift+F or Cmd+Shift+F, and takes the
   and the rows. `Close search` is not a Tab stop, because Escape does the same.
 - **Refusals.** The server's sentence shows as it is, also for words that are too long: the client has no limit of its own.
 
-### Pasting a picture on iOS
+### Pasting a picture on iOS and Mac
 
 The focused chat composer accepts a single PNG, JPEG, GIF or WebP from the keyboard or the system Paste menu.
+When the clipboard supplies only a single-page TIFF screenshot, the host checks the 32-million-pixel
+limit before converting it locally to PNG. The upload uses the resulting PNG’s size and media type.
 UIKit handles text normally. For a picture, the Apple host sends the active composer a one-use ticket.
 Only an accepted ticket loads the file. The host stages the provider’s temporary file and discards the
 copy if the composer changes during loading. It downsamples a preview to at most 144 pixels on its
