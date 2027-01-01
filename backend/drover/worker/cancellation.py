@@ -56,7 +56,8 @@ async def expire(work: TenantWork, runs: list[UUID], *, child: bool = False) -> 
     await work.connection.execute(
         """UPDATE tool_calls SET status='denied',finished_at=now(),
              is_error=status<>'claimed',
-             result=CASE WHEN status='claimed' THEN
+             result=CASE WHEN tool_name='conversation_request_input' THEN '{"status":"cancelled"}'::jsonb
+                WHEN status='claimed' THEN
                 '{"typed":false,"note":"The value was not confirmed typed."}'::jsonb
                 ELSE jsonb_build_object('error',$2::text) END
            WHERE run_id=ANY($1::uuid[]) AND (status='pending_approval' OR (NOT $3 AND status='claimed'))""",

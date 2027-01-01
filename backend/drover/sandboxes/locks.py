@@ -22,10 +22,10 @@ from uuid import UUID
 import asyncpg
 
 from drover.data import DatabasePool
+from drover.runs.screen import RUN_CLAIM_SEED
 
 _LOG = logging.getLogger(__name__)
 _COMMAND_SEED = 0x44524F564552000B
-_SECRET_SEED = 4923084574618157069
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,9 +196,9 @@ class CommandLocks:
                 # sys.claim_runs probes this run-specific lock before it recovers an
                 # interrupted secret input. It is kept across the external call.
                 await connection.execute(
-                    "SELECT pg_advisory_lock(hashtextextended($1::text,$2))",
+                    "SELECT pg_advisory_lock_shared(hashtextextended($1::text,$2))",
                     str(secret_run),
-                    _SECRET_SEED,
+                    RUN_CLAIM_SEED,
                     timeout=wait + 10,
                 )
         except asyncpg.exceptions.LockNotAvailableError:

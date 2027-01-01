@@ -39,6 +39,7 @@ from drover.mcp import McpAuthorizationError
 from drover.meaning import search as meaning
 from drover.meaning.index import EXTENSION
 from drover.policy import DEFAULT, Policy
+from drover.private_input import scope as private_input
 from drover.redaction import redact, redact_json
 from drover.rules.runtime import RuleRuntime, RuleSet
 from drover.rules.store import RuleStore
@@ -92,6 +93,7 @@ ENABLED = (
     | {
         "conversation.search",
         "conversation.show",
+        private_input.NAME,
         "output.write",
         "conversation.reply_to",
         "conversation.read",
@@ -218,6 +220,7 @@ _SETTLED = """
 SELECT c.model_call_id,c.result::text AS result,c.is_error FROM tool_calls c
 WHERE c.run_id=$1 AND c.approval_request_id IS NOT NULL AND c.model_call_id IS NOT NULL
   AND c.result IS NOT NULL
+  AND NOT (c.status='approved' AND c.tool_name='conversation_request_input')
   AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=$2 AND m.run_id=$1
     AND m.role='tool' AND m.position IS NOT NULL AND m.parts @> jsonb_build_array(
       jsonb_build_object('type','tool_result','tool_call_id',c.id::text)))"""
@@ -471,6 +474,14 @@ class Governor:
                 continue
             if row["definition_hash"] != tool.definitionHash or (
                 tool.name in NAMES and not row["memory"]
+            ):
+                continue
+            if tool.name == private_input.NAME and (
+                c.root
+                or c.audience != c.user
+                or run["trigger"] != "message"
+                or run["parent_run_id"]
+                or not row["reviewed"]
             ):
                 continue
             if tool.name.startswith("plan.") and not (
@@ -949,6 +960,14 @@ class Governor:
         decision: RuleDecision | None,
     ) -> ToolCallDecision:
         verdict = self.verdict(decision)
+        if (
+            grant.tool.name == private_input.NAME
+            and not grant.remote_name
+            and verdict.verdict == "run"
+        ):
+            args = dict(request.arguments if verdict.arguments is None else verdict.arguments)
+            if not private_input.question(args, self.policy):
+                return ToolCallDecision("refuse", "Use a valid private input request.", {})
         if self.looks_up and verdict.rule is not None:
             return ToolCallDecision("refuse", bot_lookup.NEEDS_APPROVAL, {})
         if (
@@ -1182,6 +1201,12 @@ class Governor:
                         "toolCallId": row["id"],
                     },
                 )
+            input_binding = {}
+            if grant.tool.name == private_input.NAME and not grant.remote_name:
+                from drover.private_input.service import binding
+
+                scope = binding(await c.lock(work), row, self.policy)
+                input_binding = {"inputBinding": scope.confirmation}
             if grant.tool.name == "computer.ask_secret":
                 if not self.sandbox:
                     raise ValueError("Sandbox unavailable")
@@ -1205,6 +1230,7 @@ class Governor:
                     "requestId": event.request_id,
                     "callId": event.call_id,
                     "details": details,
+                    **input_binding,
                     **({"aboutYou": about} if about is not None else {}),
                     **({"canApproveFor15Minutes": True} if timed else {}),
                 },
@@ -1482,6 +1508,10 @@ class Governor:
                 return await self._external(grant, request, row["id"], result, False)
             elif grant.tool.name in {"conversation.read", "conversation.search"}:
                 result = await conversation(work, c, request, source)
+            elif grant.tool.name == private_input.NAME:
+                if not row["result"] or row["decided_by_user_id"] != c.user:
+                    return await self._unauthorized(work, request, refused)
+                result = ToolOutcome(json.loads(row["result"]))
             elif grant.tool.name == "conversation.show":
                 result = await show(work, c, self.policy, dict(request.arguments))
             elif grant.tool.name == "output.write":
