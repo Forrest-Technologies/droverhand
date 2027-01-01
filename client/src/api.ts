@@ -1023,21 +1023,22 @@ export function createDroverClient(options: DroverClientOptions) {
             let bound = bindAttachment(args)
             const check = typeof args.start === 'function' ? holdSession() : undefined
             if (action === 'attach') {
-                const picked = await resolveAttachmentHandle(options.files, args)
+                const picked = await resolveAttachmentHandle(options.files, args, bound?.check ?? check)
                 if (picked == null) return null
                 if (isPickProblem(picked)) return picked
-                bound?.check()
                 const next: Params = { ...args, handle: picked }
-                if (typeof args.start === 'function') {
-                    try {
+                delete next.onThumbnail
+                try {
+                    bound?.check()
+                    if (typeof args.start === 'function') {
                         check?.()
                         next.thread = await args.start()
                         check?.()
                         bound = bindAttachment(next)
-                    } catch (error) {
-                        await picked.release()
-                        throw error
                     }
+                } catch (error) {
+                    await picked.release()
+                    throw error
                 }
                 delete next.ticket
                 const uploaded = await attachments.handle('attach', next, onEvent)

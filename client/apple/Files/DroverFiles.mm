@@ -19,6 +19,9 @@ extern "C" UITextView *DroverComposerField(UIView *root, BOOL focused);
 @implementation DroverFiles {
     NSMutableDictionary<NSString *, NSURL *> *held;
     NSNumber *pasteSession;
+    __weak id<UITextPasteDelegate> priorDelegate;
+    UIPasteConfiguration *priorConfiguration;
+    BOOL priorEditingAttributes;
     NSUInteger pasteTicket;
     NSItemProvider *pasteProvider;
     RCTPromiseResolveBlock pendingResolve;
@@ -39,6 +42,8 @@ RCT_EXPORT_MODULE();
         held = [NSMutableDictionary new];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(editing:)
             name:UITextViewTextDidBeginEditingNotification object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(endedEditing:)
+            name:UITextViewTextDidEndEditingNotification object:nil];
     }
     return self;
 }
@@ -62,11 +67,29 @@ RCT_EXPORT_METHOD(setPasteSession:(nonnull NSNumber *)session)
 - (void)editing:(NSNotification *)notification
 {
     UITextView *field = notification.object;
-    if (!DroverComposerField(field, NO)) return;
+    if (!DroverComposerField(field, NO) || field.pasteDelegate == self) return;
+    priorDelegate = field.pasteDelegate;
+    priorConfiguration = field.pasteConfiguration;
+    priorEditingAttributes = field.allowsEditingTextAttributes;
+    // Keyboard suggestions target the text view directly, bypassing the window's Paste action.
+    // Accept image content here and consume it in the delegate before it enters the text.
+    field.allowsEditingTextAttributes = YES;
     UIPasteConfiguration *configuration = [[UIPasteConfiguration alloc] initWithTypeIdentifiersForAcceptingClass:NSString.class];
     [configuration addAcceptableTypeIdentifiers:@[ UTTypeImage.identifier ]];
     field.pasteConfiguration = configuration;
     field.pasteDelegate = self;
+    [field reloadInputViews];
+}
+
+- (void)endedEditing:(NSNotification *)notification
+{
+    UITextView *field = notification.object;
+    // React Native may recycle this view for a plain text field.
+    if (field.pasteDelegate != self) return;
+    field.pasteDelegate = priorDelegate;
+    field.allowsEditingTextAttributes = priorEditingAttributes;
+    field.pasteConfiguration = priorConfiguration;
+    priorConfiguration = nil;
 }
 
 - (void)textPasteConfigurationSupporting:(id<UITextPasteConfigurationSupporting>)target
@@ -91,6 +114,24 @@ RCT_EXPORT_METHOD(setPasteSession:(nonnull NSNumber *)session)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (ticket == self->pasteTicket) self->pasteProvider = nil;
     });
+}
+
+// Downsample on the provider queue. Never send the full picture through the event bridge.
+static NSString *PasteThumbnail(NSURL *url)
+{
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!source) return nil;
+    NSDictionary *options = @{
+        (NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+        (NSString *)kCGImageSourceThumbnailMaxPixelSize: @144
+    };
+    CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!thumbnail) return nil;
+    NSData *png = UIImagePNGRepresentation([UIImage imageWithCGImage:thumbnail]);
+    CGImageRelease(thumbnail);
+    return png ? [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]] : nil;
 }
 
 RCT_EXPORT_METHOD(takePaste:(nonnull NSNumber *)ticket
@@ -124,18 +165,22 @@ RCT_EXPORT_METHOD(takePaste:(nonnull NSNumber *)ticket
         [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
         [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
         CGSize pixels = !error && regular.boolValue && size.longLongValue > 0 ? [self pixelSize:url] : CGSizeZero;
-        BOOL copied = pixels.width > 0 && pixels.height > 0 &&
+        // Match the shared attachment limit before copying or decoding a local preview.
+        BOOL oversized = pixels.width * pixels.height > 32000000;
+        BOOL copied = !oversized && pixels.width > 0 && pixels.height > 0 &&
             [NSFileManager.defaultManager copyItemAtURL:url toURL:staged error:nil];
+        NSString *preview = copied ? PasteThumbnail(staged) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!copied || ![session isEqual:self->pasteSession]) {
                 [NSFileManager.defaultManager removeItemAtURL:staged error:nil];
                 if (![session isEqual:self->pasteSession]) resolve(nil);
+                else if (oversized) reject(DroverFilesError, @"This picture has more than 32 million pixels.", nil);
                 else reject(DroverFilesError, @"The pasted image could not be read.", nil);
                 return;
             }
             NSString *name = [@"Pasted image" stringByAppendingPathExtension:format.preferredFilenameExtension];
             self->held[localId] = staged;
-            resolve(@{ @"localId": localId, @"name": name,
+            resolve(@{ @"localId": localId, @"name": name, @"thumbnail": preview ?: @"",
                        @"contentType": format.preferredMIMEType, @"size": size,
                        @"width": @(pixels.width), @"height": @(pixels.height) });
         });
