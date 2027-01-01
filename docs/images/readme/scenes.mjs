@@ -2,17 +2,37 @@
 // Only the disposable integration host supplies the account, sample model and API session.
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
-import { chromiumPath, loadPlaywright } from '../../../client/browser/playwright.mjs'
+import { chromiumPath, loadPlaywright, openMore } from '../../../client/browser/playwright.mjs'
 
 export const lead = 'Sample captain'
 export const instructions = 'Plan walks for the sample astronomy club. Give clear directions and a backup plan for rain.'
 const plan = 'Plan a night walk for our club.'
 const invite = 'Check the time and draft an invitation.'
 const rain = 'What if it rains?'
+const call = 'Call the visitor center and ask if the east gate stays open until 10 on Friday.'
+export const alarm = 'Is there an alarm on my phone for the walk?'
 const release = Promise.withResolvers()
 
 export async function reply({ messages = [] }) {
     const text = JSON.stringify(messages.findLast(m => m.role === 'user')?.content)
+    const steps = messages.slice(messages.findLastIndex(m => m.role === 'user') + 1).filter(m => m.role === 'tool')
+    const use = (name, args) => ({ tool_calls: [{
+        index: 0, id: 'sample-' + name + '-' + steps.length, type: 'function',
+        function: { name, arguments: JSON.stringify(args) },
+    }] })
+    if (text?.includes(call)) {
+        // A number reserved for fiction. Nobody approves the card, so nothing is dialed.
+        return use('phone_call', {
+            phone_number: '+12025550147', max_duration_minutes: 3,
+            task: 'Ask whether the east gate stays open until 10 pm this Friday.',
+            first_sentence: 'Hello, I have a question about the east gate on Friday evening.',
+        })
+    }
+    if (text?.includes(alarm)) {
+        if (steps.length === 0) return use('local_open', { app: 'Clock' })
+        if (steps.length === 1) return use('local_look', {})
+        return { content: 'No. The Clock app has two alarms, 8:30 am and 9:00 am, and both are off.' }
+    }
     if (text?.includes(rain)) {
         await release.promise
         return { content: 'Meet inside the visitor center for a map of the night sky.' }
@@ -32,11 +52,18 @@ export async function reply({ messages = [] }) {
     return { content: 'Sample reply' }
 }
 
-export async function capture({ origin, email, password, request, scope, bot, connection, model }) {
+export async function capture({ origin, email, password, request, scope, bot, connection, model, hold, sql }) {
     async function add(name, parent, instructions) {
         const made = await request('makeBot', { ...scope, key: await request('newBot', scope),
             name, parent, instructions, connection, model })
         return made.summary.id
+    }
+    async function allow(id, grant, names) {
+        const tools = await request('tools', { ...scope, bot: id })
+        for (const name of names) {
+            const { toolId } = tools.find(tool => tool.name === name)
+            await request('grant', { ...scope, bot: id, tool: toolId, grant })
+        }
     }
     const scout = await add('Sample scout', bot, 'Find walking routes for the sample club.')
     await add('Sample writer', bot, 'Draft invitations for the sample club.')
@@ -47,6 +74,12 @@ export async function capture({ origin, email, password, request, scope, bot, co
         const final = await request('watch', { ...scope, run, subscription: i + 1 }, () => {})
         assert.equal(final.status, 'completed')
     }
+    await request('connectPhoneConnection', { ...scope, kind: 'bland', apiKey: 'sample-key' })
+    await sql("UPDATE phone_connections SET status = 'ready', tested_at = now()")
+    // A bot can only have a tool that the bot above it has.
+    for (const id of [bot, scout]) await allow(id, 'ask', ['phone.call', 'phone.status', 'phone.transcript'])
+    const { id: callThread } = await request('open', { ...scope, bot: scout })
+    await request('send', { ...scope, thread: callThread, text: call })
     const { chromium } = await loadPlaywright()
     const browser = await chromium.launch({ executablePath: await chromiumPath(), headless: true })
     try {
@@ -78,6 +111,7 @@ export async function capture({ origin, email, password, request, scope, bot, co
             await button('Sign in').press('Enter')
             await page.getByTestId('chat-history').getByText('Catch the stars over the river').waitFor()
             if (phone) await act('Back to chats')
+            await openMore(page, !phone && colorScheme === 'light')
             await act('Crew')
             await button('Edit Sample reviewer').waitFor()
             await shot('crew')
@@ -90,6 +124,9 @@ export async function capture({ origin, email, password, request, scope, bot, co
             await page.getByText('All tools', { exact: true }).waitFor()
             await button('Make a bot').waitFor()
             await shot('tool-grants')
+            await page.goto(origin + '/chats/' + callThread)
+            await page.getByText('+12025550147').first().waitFor()
+            await shot('phone-call')
             views.push({ page, button, shot })
         }
         const { run } = await request('send', { ...scope, thread, text: rain })
@@ -103,8 +140,11 @@ export async function capture({ origin, email, password, request, scope, bot, co
         release.resolve()
         const final = await request('watch', { ...scope, run, subscription: 3 }, () => {})
         assert.equal(final.status, 'completed')
-        assert.equal(shots.size, 16)
+        assert.equal(shots.size, 20)
         for (const [file, png] of shots) await writeFile(new URL(file, import.meta.url), png)
+        if (hold) {
+            await allow(bot, 'allow', ['local.open', 'local.look', 'local.windows'])
+        }
     } finally {
         release.resolve()
         await browser.close()

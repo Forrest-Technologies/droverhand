@@ -16,7 +16,9 @@ import { databaseSettings, postgresImage, python, servingSettings, writeKeys } f
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const gallery = process.argv.includes('--exchanges') ? await import('./bot-exchanges.mjs')
     : process.argv.includes('--readme') ? await import('../../docs/images/readme/scenes.mjs') : null
-const sampleEmail = 'sample.1854.duo@example.test'
+// Keeps the seeded README space running, so a phone or a desktop app can sign in and be captured.
+const hold = process.argv.includes('--hold')
+const sampleEmail = process.argv.includes('--readme') ? 'sample@example.test' : 'sample.1854.duo@example.test'
 const sampleName = gallery ? 'Sample astronomy club' : 'Sample 1854 duo'
 const sampleBot = gallery?.lead ?? 'Sample bot 1854 duo'
 const reservedPort = 8080
@@ -100,7 +102,7 @@ async function main() {
     await bootstrapSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
     check(!stopped(owned.server) && !stopped(owned.worker), 'Python API and worker stayed running', true)
 
-    if (gallery) return cleanup()
+    if (gallery && !hold) return cleanup()
 
     const statePath = path.join(owned.work, 'state.json')
     await fs.writeFile(
@@ -149,7 +151,7 @@ async function bootstrapSampleSpace(origin, setupCode, password, modelBaseUrl) {
     const created = await request('createModelConnection', {
         ...scope,
         kind: 'openai_compatible',
-        name: 'Sample 1854 duo model',
+        name: gallery ? 'Sample model' : 'Sample 1854 duo model',
         baseUrl: modelBaseUrl,
         apiKey: null,
         defaultModel: sampleModelId,
@@ -174,7 +176,7 @@ async function bootstrapSampleSpace(origin, setupCode, password, modelBaseUrl) {
     if (gallery) {
         await gallery.capture({
             origin, email: sampleEmail, password, request, scope,
-            bot: bot.summary.id, connection: created.id, model: sampleModelId,
+            bot: bot.summary.id, connection: created.id, model: sampleModelId, hold, sql,
         })
     }
     await request('logout', scope)
@@ -213,6 +215,11 @@ async function startPostgres(port, password) {
         await sleep(500)
     }
     throw new Error('The disposable PostgreSQL container did not become ready.')
+}
+
+// Writes what a sample cannot earn, such as a tested phone provider, without calling that provider.
+async function sql(statement) {
+    await run('docker', ['exec', owned.container, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', statement])
 }
 
 function startProcess(args, env, logFile) {
