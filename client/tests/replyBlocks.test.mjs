@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { replyBlocks, streamingReplyBlocks } from '../src/replyBlocks.ts'
+import { groupParagraphs, replyBlocks, streamingReplyBlocks } from '../src/replyBlocks.ts'
 
 const content = block => block.spans.map(span => span.text).join('')
 
@@ -106,4 +106,22 @@ test('a JSON block is laid out one value per line, and anything else stays as wr
     for (const fenced of ['~~~json\n{"a":1}\n~~~', '```json\n{"a":1}\n`````', '```json\n{"a":1}\n   ```', '```json\n{"a":1}\n```  ',
         '```json\r\n{"a":1}\r\n```'])
         assert.equal(content(replyBlocks(fenced)[0]), laid, JSON.stringify(fenced))
+})
+
+test('Apple selection spans consecutive paragraphs and preserves the original Find indices', () => {
+    const blocks = replyBlocks('## Trail\n\nThe **north** trail.\n\nThe *south* loop.\n\nLast stop.\n\n---\n\nNext.\n\nEnd.')
+    const groups = groupParagraphs(blocks)
+    assert.deepEqual(groups.map(({ index, paragraphs }) => [index, paragraphs.length]), [[0, 1], [1, 3], [4, 1], [5, 2]])
+    assert.deepEqual(groups.flatMap(group => group.paragraphs), blocks)
+    assert.equal(groups[1].paragraphs.map(content).join('\n\n'), 'The north trail.\n\nThe south loop.\n\nLast stop.')
+    assert.ok(groups[1].paragraphs[0].spans[1].style.strong)
+    assert.ok(groups[1].paragraphs[1].spans[1].style.emphasis)
+})
+
+test('native selection stops at links, list items, quotes, code, and table controls', () => {
+    for (const middle of ['[Trail](trail.md)', '- item', '> quote', '```js\nconst open = true\n```', '| Trail |\n| --- |\n| South |']) {
+        const blocks = replyBlocks('Before.\n\n' + middle + '\n\nAfter.')
+        assert.deepEqual(groupParagraphs(blocks).map(group => group.index), [0, 1, 2], middle)
+    }
+    assert.deepEqual(groupParagraphs([]), [])
 })

@@ -103,3 +103,14 @@ test('only the Mac app carries desktop control', () => {
     const testflight = readFileSync(resolve(root, 'apple/tools/package-testflight.sh'), 'utf8')
     assert.doesNotMatch(testflight, /DroverDesktop|desktop\/build\.py/)
 })
+
+test('Apple chat history uses read-only native selection and keeps interactive text pressable', () => {
+    const message = readFileSync(resolve(root, 'src/ChatMessageItem.tsx'), 'utf8')
+    const reply = readFileSync(resolve(root, 'src/Reply.tsx'), 'utf8')
+    assert.match(message, /<Reply\s+history\b/)
+    assert.match(reply, /history && Platform\.OS === 'ios'/)
+    assert.match(reply, /if \(!range\) return <Text selectable/)
+    assert.match(reply, /<TextInput\b[^>]*\bmultiline\s+readOnly\s+scrollEnabled=\{false\}/)
+    assert.match(reply, /<ReplyText range=\{range && !interactive\} ref=\{place\}/)
+    assert.match(reply, /<ReplyText range=\{range\} ref=\{bringMark\} testID="code-source"/)
+})
