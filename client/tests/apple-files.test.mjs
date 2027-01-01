@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createAppleFileOperations } from '../src/appleFiles.ts'
+import { resolveAttachmentHandle } from '../src/attachmentHost.ts'
 import { attachmentReadBytes } from '../src/attachmentBounds.ts'
 
 function nativeFor(bytes, extra = {}) {
@@ -97,4 +98,34 @@ test('a composer paste consumes its ticket once and releases the image without o
     assert.equal(await files.pick(request), null)
     delete native.takePaste
     await assert.rejects(files.pick(request), /Paste/)
+})
+
+test('an accepted image paste previews locally before reading and keeps thumbnail bytes out of the handle', async () => {
+    const native = nativeFor(new Uint8Array([1, 2, 3]))
+    const thumbnail = 'data:image/png;base64,' + Buffer.from([4, 5, 6]).toString('base64')
+    native.takePaste = async () => ({ ...await native.pick(), thumbnail })
+    const files = createAppleFileOperations(native)
+    const previews = []
+    const args = { ticket: 4, onThumbnail: uri => previews.push(uri) }
+    const picked = await resolveAttachmentHandle(files, args)
+    assert.deepEqual(previews, [thumbnail])
+    assert.deepEqual(native.reads, [])
+    assert.equal('thumbnail' in picked, false)
+    await picked.release()
+    native.takePaste = async () => null
+    assert.equal(await resolveAttachmentHandle(files, args), null)
+    const ordinary = await resolveAttachmentHandle(files, { onThumbnail: args.onThumbnail })
+    await ordinary.release()
+    assert.deepEqual(previews, [thumbnail])
+})
+
+test('a failed thumbnail consumer releases the staged picture exactly once', async () => {
+    const native = nativeFor(new Uint8Array([1]))
+    native.takePaste = async () => ({ ...await native.pick(), thumbnail: 'sample preview' })
+    const files = createAppleFileOperations(native)
+    await assert.rejects(resolveAttachmentHandle(files, {
+        ticket: 1,
+        onThumbnail() { throw new Error('Draft closed') },
+    }), /Draft closed/)
+    assert.deepEqual(native.released, ['apple-1'])
 })

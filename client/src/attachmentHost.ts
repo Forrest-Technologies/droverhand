@@ -9,7 +9,11 @@ export type HostPickedFile = ScopedFileHandle
 export type HostPickResult = HostPickedFile | { problem: string } | null
 
 export type HostFileOperations = {
-    pick(request: { ticket?: number; purpose: 'attachment' | 'portrait' | 'project' }): Promise<HostPickResult>
+    pick(request: {
+        ticket?: number
+        purpose: 'attachment' | 'portrait' | 'project'
+        onThumbnail?: (uri: string) => void
+    }): Promise<HostPickResult>
     /** Resolves to false when the person cancels a save dialog. */
     save?(file: { name: string | null; contentType: string; bytes: Uint8Array }): Promise<void | false>
 }
@@ -35,11 +39,30 @@ export function isPickProblem(value: unknown): value is { problem: string } {
 export async function resolveAttachmentHandle(
     files: HostFileOperations | undefined,
     args: Params,
+    checkScope?: () => void,
 ): Promise<HostPickResult> {
     if (isFileHandle(args.handle)) return args.handle
     if (!files?.pick) throw new Error('Choose a file first.')
     const ticket = typeof args.ticket === 'number' && Number.isSafeInteger(args.ticket) ? args.ticket : undefined
-    return files.pick({ ticket, purpose: 'attachment' })
+    const preview = args.onThumbnail
+    if (ticket === undefined || typeof preview !== 'function') return files.pick({ ticket, purpose: 'attachment' })
+
+    let thumbnail: string | undefined
+    const picked = await files.pick({
+        ticket,
+        purpose: 'attachment',
+        onThumbnail(uri) { thumbnail = uri },
+    })
+    if (!isFileHandle(picked)) return picked
+    // The picker may outlive the session. Publish a preview only after checking the owner.
+    try {
+        checkScope?.()
+        if (thumbnail) preview(thumbnail)
+        return picked
+    } catch (error) {
+        await picked.release()
+        throw error
+    }
 }
 
 /** In-memory handle for tests and hosts that already hold the bytes. */

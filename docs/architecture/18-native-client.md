@@ -1088,10 +1088,12 @@ from the field, or from anywhere with Ctrl+Shift+F or Cmd+Shift+F, and takes the
 
 ### Pasting a picture on iOS
 
-The focused chat composer accepts a single PNG, JPEG, GIF or WebP through the system Paste action.
+The focused chat composer accepts a single PNG, JPEG, GIF or WebP from the keyboard or the system Paste menu.
 UIKit handles text normally. For a picture, the Apple host sends the active composer a one-use ticket.
-Only an accepted ticket loads the file. The host copies the provider’s temporary file without rendering
-the image and discards the copy if the composer changes during loading. The usual attachment path
+Only an accepted ticket loads the file. The host stages the provider’s temporary file and discards the
+copy if the composer changes during loading. It downsamples a preview to at most 144 pixels on its
+longest side. The composer keeps the preview in memory, outside saved drafts, and leaves the keyboard
+focused while the image uploads. The usual attachment path
 checks the file against the conversation’s rules, reads it in chunks and releases the staged copy.
 
 ### Find in a conversation
