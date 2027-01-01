@@ -93,7 +93,7 @@ class DockerNetworkSettler:
                 return identifier if isinstance(identifier, str) else ""
         return None
 
-    async def ensure(self, container: str, key: UUID) -> str:
+    async def ensure(self, container: str, key: UUID) -> tuple[str, str]:
         server = self._server
         if server is None:
             raise NetworkError("The sandbox egress network is not ready.")
@@ -121,9 +121,12 @@ class DockerNetworkSettler:
                 found = await self._inspect(name)
             if found is None or not self._safe(found, name, key):
                 raise NetworkError("The sandbox egress network identity did not match.")
+            identifier = found.get("Id")
+            if not isinstance(identifier, str) or not identifier:
+                raise NetworkError("The sandbox egress network has no id.")
             if server not in _members(found):
                 await self._connect(name, server)
-            return name
+            return name, identifier
 
     async def remove(self, container: str) -> None:
         if self._egress_port <= 0:
@@ -156,6 +159,13 @@ class DockerNetworkSettler:
         members = _members(found)
         if not members - {server}:
             if _recent(found):
+                return
+            # Docker lists only active endpoints. A stopped container still needs the
+            # original network ID on start. Only a confirmed absence permits cleanup.
+            container = await self._engine.request(
+                "GET", f"{_API}/containers/drover-{key.hex}/json"
+            )
+            if container.status != 404:
                 return
             if server in members:
                 await self._engine.request(
