@@ -1887,7 +1887,12 @@
       },
       "tested": "offline",
       "operations": [
-        "DecideToolCall"
+        "DecideToolCall",
+        "ListPrivateInputs",
+        "GetPrivateInput",
+        "SubmitPrivateInput",
+        "DeclinePrivateInput",
+        "RevokePrivateInput"
       ],
       "actions": [
         "answer"

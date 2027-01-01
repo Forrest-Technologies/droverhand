@@ -230,7 +230,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 - Tests: [client/tests/approval-fields.test.mjs](../../client/tests/approval-fields.test.mjs), [client/tests/timestamp.test.mjs](../../client/tests/timestamp.test.mjs), [client/tests/approvals.test.mjs](../../client/tests/approvals.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
 - Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ApprovalDetails.tsx](../../client/src/ApprovalDetails.tsx), [client/src/approvalFields.ts](../../client/src/approvalFields.ts), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
-- Server operations: `DecideToolCall`
+- Server operations: `DecideToolCall`, `ListPrivateInputs`, `GetPrivateInput`, `SubmitPrivateInput`, `DeclinePrivateInput`, `RevokePrivateInput`
 - Client actions: `answer`
 
 ### chat.takeover

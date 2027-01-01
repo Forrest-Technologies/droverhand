@@ -44,7 +44,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Export a conversation as Markdown or JSON](../capabilities.md#chatexport) | 1 | Implemented |
 | [Use another model in one conversation](../capabilities.md#chatmodel-override) | 2 | Implemented |
 | [Follow tools, runs and their detail](../capabilities.md#chatactivity) | 3 | Implemented |
-| [Answer a tool approval](../capabilities.md#chatapprovals) | 1 | Implemented |
+| [Answer a tool approval](../capabilities.md#chatapprovals) | 6 | Implemented |
 | [Take over a bot screen and hand it back](../capabilities.md#chattakeover) | 3 | Partial |
 | [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | 2 | Implemented |
 | [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | 2 | Implemented |
