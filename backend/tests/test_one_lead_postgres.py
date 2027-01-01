@@ -714,3 +714,25 @@ async def test_the_upgrade_keeps_a_plan_whose_bot_has_no_settings(
     await _migrate(database)
     assert await database.fetchval("SELECT count(*) FROM person_initiative") == 0
     assert "A" in await database.fetchval("SELECT content->'goals'->0->>'text' FROM person_plans")
+
+
+async def test_personal_loop_completion_is_private_and_shared_across_bot_views(
+    crew: Crew, clients: tuple[httpx.AsyncClient, httpx.AsyncClient]
+) -> None:
+    access, bots = crew
+    mine, other = clients
+    space = f"/api/spaces/{access.space_id}"
+    plan = f"{space}/me/plan"
+    first = await mine.post(plan, json={"list": "loops", "text": "Check the revised estimate"})
+    assert first.status_code == 201, first.text
+    entry = first.json()["id"]
+    path = f"{plan}/{entry}/done"
+    assert (await other.post(path)).status_code == 404
+    for bot in bots:
+        view = f"{space}/bots/{bot}/plan"
+        assert [row["id"] for row in (await mine.get(view)).json()] == [entry]
+        assert (await other.get(view)).json() == []
+    assert (await mine.post(path)).status_code == 204
+    assert (await mine.post(path)).status_code == 404
+    for bot in bots:
+        assert (await mine.get(f"{space}/bots/{bot}/plan")).json() == []
