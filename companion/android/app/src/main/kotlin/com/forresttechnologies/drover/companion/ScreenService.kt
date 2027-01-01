@@ -31,6 +31,7 @@ class ScreenService : AccessibilityService() {
         overlay = ScreenOverlay(this)
         phoneScreen = PhoneScreen(this)
         instance.set(this)
+        removeTouchOverlay()
         installTouchOverlay()
         CompanionRuntime.onScreenServiceConnected(this)
     }
