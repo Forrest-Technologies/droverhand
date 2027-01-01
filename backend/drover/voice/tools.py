@@ -295,6 +295,9 @@ class PhoneToolHandlers:
         call: asyncpg.Record,
     ) -> PreparedPhoneTool:
         kind = str(call["provider_kind"])
+        follow = 0.0
+        if call["run_id"] == context.run and call["status"] in _PENDING:
+            follow = max(0.0, _FOLLOW_UP_SECONDS - max(0.0, float(call["age_seconds"])))
         if kind == "cellular":
             if context.audience != context.user or self._cellular is None:
                 raise PhoneToolError("This phone's cellular call history is no longer available.")
@@ -306,6 +309,7 @@ class PhoneToolHandlers:
                 None,
                 stored_call_id=call["id"],
                 provider_call_id=call["provider_call_id"],
+                follow_seconds=follow,
             )
         provider = self._providers.get(kind)
         connection = await work.connection.fetchrow(
@@ -328,9 +332,7 @@ class PhoneToolHandlers:
             secret,
             call["id"],
             call["provider_call_id"],
-            follow_seconds=max(0.0, _FOLLOW_UP_SECONDS - max(0.0, float(call["age_seconds"])))
-            if kind == "bland" and call["run_id"] == context.run and call["status"] in _PENDING
-            else 0,
+            follow_seconds=follow if kind == "bland" else 0,
         )
 
     async def _verify(self, prepared: PreparedPhoneTool) -> None:
@@ -356,6 +358,12 @@ class PhoneToolHandlers:
         if prepared.provider_kind == "cellular":
             if self._cellular is None:
                 raise PhoneToolError("This phone's SIM is unavailable.")
+            request = replace(
+                request,
+                max_duration_minutes=min(
+                    request.max_duration_minutes, 10, _limit(self._policy.values["MaxCallMinutes"])
+                ),
+            )
             placed = await self._cellular.place(prepared.context, request)
         else:
             if prepared.provider is None or prepared.key is None:
@@ -365,6 +373,11 @@ class PhoneToolHandlers:
         note = None
         if not recorded:
             note = "The call was placed, but its record could not be saved. Do not redial."
+        elif prepared.provider_kind == "cellular":
+            note = (
+                "Queued for the Android SIM. Use phone_status with this call_id in this run "
+                "to wait for the outcome. phone_transcript can show live turns. Do not redial."
+            )
         elif prepared.provider_kind == "bland":
             note = (
                 "Call accepted. A phone_status or phone_transcript read with this call_id "
@@ -399,7 +412,7 @@ class PhoneToolHandlers:
 
     async def _provider_details(self, prepared: PreparedPhoneTool) -> PhoneCallDetails:
         provider, key, call_id = prepared.provider, prepared.key, prepared.provider_call_id
-        if provider is None or key is None or call_id is None:
+        if call_id is None:
             raise RuntimeError("The prepared phone call read has no provider credentials.")
         # Only a read authorized in the placing run waits. Later queries are snapshots.
         deadline = get_running_loop().time() + prepared.follow_seconds
@@ -408,7 +421,16 @@ class PhoneToolHandlers:
         latest: PhoneCallDetails | None = None
         while True:
             try:
-                details = await provider.get_call(key, call_id)
+                if prepared.provider_kind == "cellular":
+                    if self._cellular is None:
+                        raise PhoneToolError(
+                            "This phone's cellular call history is no longer available."
+                        )
+                    details = await self._cellular.get_call(prepared.context, call_id)
+                elif provider is not None and key is not None:
+                    details = await provider.get_call(key, call_id)
+                else:
+                    raise RuntimeError("Missing phone provider credentials.")
             except (VoiceProviderError, OSError) as error:
                 failures += 1
                 if (
@@ -425,7 +447,7 @@ class PhoneToolHandlers:
                     raise PhoneToolError("The provider returned a different call.")
                 if details.completed and details.status in _PENDING:
                     details = replace(details, status="completed")
-                if details.status not in _PENDING:
+                if details.status not in _PENDING or _live_transcript(prepared, details):
                     return details
                 latest = details
                 failures = 0
@@ -441,19 +463,22 @@ class PhoneToolHandlers:
     async def _read(self, prepared: PreparedPhoneTool) -> PhoneToolResult:
         if prepared.provider_call_id is None or prepared.stored_call_id is None:
             raise RuntimeError("The prepared phone call read is incomplete.")
-        if prepared.provider_kind == "cellular":
-            if self._cellular is None:
-                raise PhoneToolError("This phone's cellular call history is no longer available.")
-            details = await self._cellular.get_call(prepared.context, prepared.provider_call_id)
-        else:
-            details = await self._provider_details(prepared)
+        details = await self._provider_details(prepared)
         await self._verify(prepared)
         await self._record_status(prepared, details.status)
-        timed_out = prepared.follow_seconds > 0 and details.status in _PENDING
+        timed_out = (
+            prepared.follow_seconds > 0
+            and details.status in _PENDING
+            and not _live_transcript(prepared, details)
+        )
+        cellular = {}
+        if prepared.provider_kind == "cellular":
+            cellular = {"connected_at": details.connected_at, "end_reason": details.end_reason}
         if prepared.name == "phone.status":
             return PhoneToolResult(
                 {
                     "call_id": details.call_id,
+                    **cellular,
                     "status": details.status,
                     "completed": details.completed,
                     "follow_up_timed_out": timed_out,
@@ -477,6 +502,7 @@ class PhoneToolHandlers:
                 "answered_by": details.answered_by,
                 "summary": details.summary,
                 "follow_up_timed_out": timed_out,
+                **cellular,
                 "turns": turns,
                 "cut": cut,
                 "note": note,
@@ -637,6 +663,14 @@ def _callable(number: str) -> None:
         raise PhoneToolError(
             "That number is an emergency or premium-rate number, and DroverHand does not dial it."
         )
+
+
+def _live_transcript(prepared: PreparedPhoneTool, details: PhoneCallDetails) -> bool:
+    return (
+        prepared.provider_kind == "cellular"
+        and prepared.name == "phone.transcript"
+        and details.status == "in_progress"
+    )
 
 
 def _bounded_transcript(details: PhoneCallDetails) -> tuple[list[dict[str, object]], bool]:

@@ -343,7 +343,7 @@ class CellularCallObserver(Protocol):
 
     async def standing(self, offer: CellularOffer) -> CellularStanding | None: ...
 
-    async def finished(self, offer: CellularOffer, *, failed: bool) -> None: ...
+    async def finished(self, offer: CellularOffer, *, failed: bool, reason: str) -> None: ...
 
 
 class RealtimeResolver:
@@ -921,6 +921,10 @@ class CellularPlayback:
                 raise TimeoutError("The live voice sent no audio after the call was answered.")
 
 
+class _CallLimitReached(TimeoutError):
+    """The authorized call duration elapsed, independent of media stalls."""
+
+
 class RealtimeCellularSession:
     def __init__(
         self,
@@ -948,6 +952,7 @@ class RealtimeCellularSession:
         incoming: AsyncIterator[bytes],
     ) -> AsyncGenerator[bytes]:
         failed = True
+        reason = "session_interrupted"
         wire: RealtimeWire | None = None
         try:
             # Authority is read again here, after the offer waited and before the phone dials.
@@ -957,15 +962,19 @@ class RealtimeCellularSession:
             ):
                 raise CellularRefused
             bot_call = standing.request is not None
+            warn_at = None
             if bot_call:
                 # As .NET StreamCall: a bot's call opens its live voice before the phone dials and
                 # holds the greeting until the answer. A provider that cannot open means no dial.
                 plan = await self._plan(identity, offer, standing)
                 if not plan.max_seconds:
                     return
+                # Setup and ringing count toward the limit. Use the same monotonic clock as playback.
+                warn_at = self._timing.now() + plan.max_seconds - 20
                 wire = await self._wire(plan)
                 if not await self.still_allowed(identity, offer):
                     raise CellularRefused
+            reason = "no_answer_confirmation"
             yield _DIAL
             try:
                 async with asyncio.timeout(_ANSWER_SECONDS):
@@ -974,6 +983,7 @@ class RealtimeCellularSession:
                 return
             if active != _ANSWERED:
                 return
+            reason = "session_interrupted"
             # Ringing can take a minute: nothing is spoken until authority is read once more.
             if not await self.still_allowed(identity, offer):
                 raise CellularRefused
@@ -995,7 +1005,7 @@ class RealtimeCellularSession:
 
             conversation = _conversation(
                 plan,
-                self._observed(offer, standing, incoming),
+                self._observed(offer, standing, incoming, warn_at),
                 already_open,
                 cellular=True,
             )
@@ -1003,8 +1013,8 @@ class RealtimeCellularSession:
             try:
                 async for frame in playback.paced():
                     yield frame
-                hanging_up = await reader
-                if hanging_up:
+                reason = await reader
+                if reason == "assistant_requested_disconnect":
                     yield _REQUEST_DISCONNECT
                     try:
                         # Only the handset can confirm that the carrier call ended.
@@ -1012,6 +1022,7 @@ class RealtimeCellularSession:
                             async for _ in conversation:
                                 pass
                     except TimeoutError:
+                        reason = "disconnect_unconfirmed"
                         return
             finally:
                 playback.stop()
@@ -1020,23 +1031,32 @@ class RealtimeCellularSession:
                 await asyncio.gather(reader, return_exceptions=True)
                 await conversation.aclose()
             if bot_call and not playback.sent_audio:
-                # .NET: a live session that ended before sending audio failed the call.
+                reason = "no_audio"
                 return
             failed = False
+        except CellularRefused:
+            reason = "authority_check_failed"
+            raise
+        except _CallLimitReached:
+            reason = "time_limit"
+            return
+        except TimeoutError:
+            reason = "media_timeout"
+            return
         except (
             RealtimeUnavailable,
             ProviderError,
             ValueError,
             OSError,
-            TimeoutError,
             aiohttp.ClientError,
         ):
+            reason = "voice_session_error"
             return
         finally:
             if wire is not None:
                 await wire.close()
             if self._observer is not None:
-                await self._observer.finished(offer, failed=failed)
+                await self._observer.finished(offer, failed=failed, reason=reason)
 
     async def _plan(
         self, identity: ConnectorIdentity, offer: CellularOffer, standing: CellularStanding
@@ -1050,8 +1070,16 @@ class RealtimeCellularSession:
         offer: CellularOffer,
         standing: CellularStanding,
         incoming: AsyncIterator[bytes],
+        warn_at: float | None,
     ) -> AsyncIterator[LiveCallInput]:
         async for frame in incoming:
+            if warn_at is not None and self._timing.now() >= warn_at:
+                warn_at = None
+                yield {
+                    "type": "guidance",
+                    "text": "Less than 20 seconds remain. Let the person finish, answer briefly, "
+                    "then say goodbye and end the call. Do not start another question.",
+                }
             if self._observer is not None:
                 guidance = await self._observer.take_guidance(offer)
                 if guidance and not standing.announce_as_ai:
@@ -1066,8 +1094,8 @@ class RealtimeCellularSession:
         standing: CellularStanding,
         conversation: AsyncGenerator[LiveCallOutput],
         playback: CellularPlayback,
-    ) -> bool:
-        """Reads the provider into playback. True when the bot asked to end its own call."""
+    ) -> str:
+        """Read the provider into playback and report which side ended the stream."""
         pending = bytearray()
 
         def queue_partial() -> None:
@@ -1104,17 +1132,17 @@ class RealtimeCellularSession:
                         raise RealtimeUnavailable(_REFUSED_TOOL)
                     queue_partial()
                     playback.complete()
-                    return True
+                    return "assistant_requested_disconnect"
                 elif kind == "ended":
                     if output.get("reason") == "time_limit":
                         # As .NET CellularEndpoint: the limit cancels the call, which leaves it
                         # failed. Nothing more is played and no goodbye is asked of the handset.
                         playback.stop()
-                        raise TimeoutError("The call reached its time limit.")
+                        raise _CallLimitReached
                     if output.get("reason") != "provider":
                         # The handset hung up: nothing more is played.
                         playback.stop()
-                        return False
+                        return "handset_disconnected"
                 elif kind in {"person_said", "bot_said"}:
                     if kind == "bot_said":
                         # A reply's last partial frame is padded, never joined to the next reply.
@@ -1126,7 +1154,7 @@ class RealtimeCellularSession:
                         )
             queue_partial()
             playback.complete()
-            return False
+            return "provider_closed"
         except BaseException:
             playback.stop()
             raise
@@ -2020,7 +2048,10 @@ def _cellular_instructions(
         f"{opening}\n"
         f"{introduction}\n"
         "Answer honestly if asked who you are. Never impersonate anyone. Keep your replies brief.\n"
-        "If the person declines, asks to stop or says goodbye, stop the task. When finished, say "
+        "If the person declines, asks to stop or says goodbye, stop the task. Otherwise, let "
+        "them finish speaking and answer pending questions before closing. Completing a task "
+        "or reaching a question count is not a reason to cut off a conversation. Give them "
+        "a chance to respond before your farewell. When finished, say "
         "a short farewell\n"
         f"and immediately invoke {END_CELLULAR_CALL}. You are authorized to hang up. Never ask "
         "anyone to hang up or wait for permission.\n"

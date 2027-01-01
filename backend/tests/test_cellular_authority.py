@@ -566,6 +566,7 @@ async def test_a_bot_placed_call_carries_its_task_and_the_only_tool_it_may_use(
     request = PhoneCallRequest("+14155550123", " Ask for the hours. ", None, 2, "We met in May.")
 
     plan = await world.resolver.cellular(world.identity, offer, request, False)
+    assert "answer pending questions before closing" in plan.instructions
     assert plan.tools == (_END_TOOL,)
     assert plan.opening == "Hi, I\u2019m an AI assistant. Is now a good time?"
     assert "The owner approved this call task:\nAsk for the hours.\n" in plan.instructions
@@ -613,6 +614,7 @@ class _Calls:
     def __init__(self, request: PhoneCallRequest | None) -> None:
         self.request = request
         self.failed: bool | None = None
+        self.reason: str | None = None
 
     async def connected(self, offer: CellularOffer) -> None:
         del offer
@@ -628,10 +630,11 @@ class _Calls:
         del offer
         return CellularStanding(request=self.request)
 
-    async def finished(self, offer: CellularOffer, *, failed: bool) -> None:
+    async def finished(self, offer: CellularOffer, *, failed: bool, reason: str) -> None:
         del offer
         if self.failed is None:
             self.failed = failed
+            self.reason = reason
 
 
 def _plan(*tools: RealtimeTool) -> RealtimePlan:
@@ -885,6 +888,8 @@ async def test_the_call_limit_counts_from_the_accepted_socket_and_ends_the_call_
         await serving
     ended = loop.time() - accepted
 
+    details = await world.queue.tool_read(world.context, f"sim-{world.context.tool_call.hex}")
+    assert details.connected_at and details.end_reason == "time_limit"
     assert 0.8 <= ended < 1.3
     assert world.phone.sent[-1] == {"type": "websocket.close", "code": 1008, "reason": ""}
     assert world.wire.closed
@@ -909,3 +914,16 @@ def test_a_call_lasts_the_shorter_of_the_phone_and_call_limits_and_what_is_left_
     offer = SimpleNamespace(expires_at=(clock.now + timedelta(seconds=left)).isoformat())
 
     assert queue.call_seconds(cast("CellularOffer", offer)) == seconds
+
+
+async def test_unclaimed_call_expires_even_if_phone_readiness_lapsed_first(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    world = await _world(database, app_pool)
+    world.clock.now += timedelta(seconds=25)
+    offer = await world.place()
+    world.clock.now += timedelta(seconds=21)
+    details = await world.queue.tool_read(world.context, f"sim-{offer.request_id.hex}")
+    assert details.status == "failed" and details.end_reason == "unclaimed"
+    assert details.connected_at is None and not details.transcript
+    assert await world.queue.claim(world.identity, offer) is None

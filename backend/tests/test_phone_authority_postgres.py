@@ -173,6 +173,9 @@ async def test_only_a_ready_sim_competes_with_a_ready_phone_connection(
     assert bridge.checked == (provider is None)
     assert bland.placed == int(expected == "bland")
     assert bridge.placed == int(expected == "cellular")
+    if expected == "cellular":
+        assert result.value["max_duration_minutes"] == 10
+        assert "phone_status" in str(result.value["note"])
     if expected == "bland":
         assert "phone_status" in str(result.value["note"])
 
@@ -270,3 +273,66 @@ async def test_one_authorized_read_follows_the_placed_call_without_redial(
         else:
             assert provider.reads == 1
     assert provider.placed == 0
+
+
+@pytest.mark.parametrize("tool", ["phone.status", "phone.transcript"])
+async def test_sim_read_follows_queue_with_live_transcript_and_final_status(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+) -> None:
+    context = await _running_phone_call(database, False)
+    await database.execute("UPDATE tools SET name=$1 WHERE name='phone.status'", tool)
+    await database.execute(
+        "UPDATE tool_calls SET tool_name=$1 WHERE id=$2", tool, context.tool_call
+    )
+    call_id = f"sim-{uuid4().hex}"
+    await database.execute(
+        """INSERT INTO phone_calls(id,space_id,audience_user_id,bot_id,thread_id,run_id,
+            principal_user_id,provider_kind,provider_call_id,phone_number,task_summary,status)
+            VALUES($1,$2,$3,$4,$5,$6,$3,'cellular',$7,'+14155550123','Hours','queued')""",
+        uuid4(),
+        context.space,
+        context.user,
+        context.bot,
+        context.thread,
+        context.run,
+        call_id,
+    )
+    connected = "2026-12-31T17:00:00+00:00"
+
+    class Bridge(_CountingCellularBridge):
+        reads = 0
+
+        async def get_call(self, current: PhoneToolContext, call_id: str) -> PhoneCallDetails:
+            assert current == context
+            self.reads += 1
+            if self.reads == 1:
+                return PhoneCallDetails(call_id, "queued", False, None, None, None, ())
+            if self.reads == 2:
+                return PhoneCallDetails(call_id, "in_progress", False, 7, None, None, (), connected)
+            assert self.reads == 3
+            return PhoneCallDetails(
+                call_id, "failed", True, 58, None, None, (), connected, "time_limit"
+            )
+
+    async def pause(delay: float) -> None:
+        assert 0 < delay <= 10
+
+    monkeypatch.setattr("drover.voice.tools._pause", pause)
+    bridge = Bridge()
+    handlers = PhoneToolHandlers(app_pool, Vault([secrets.token_bytes(32)]), DEFAULT, {}, bridge)
+    scope = TenantScope(app_pool.raw_pool, TenantContext(context.space, context.user))
+    async with scope.begin() as work:
+        prepared = await handlers.prepare(work, context, tool, {"call_id": call_id})
+    result = await handlers.invoke(prepared)
+    assert not result.value["follow_up_timed_out"]
+    assert result.value["connected_at"] == connected
+    assert bridge.placed == 0
+    if tool == "phone.status":
+        assert result.value["status"] == "failed" and result.value["end_reason"] == "time_limit"
+        assert result.value["duration_seconds"] == 58
+    else:
+        assert result.value["status"] == "in_progress" and result.value["end_reason"] is None
+        assert result.taints_run

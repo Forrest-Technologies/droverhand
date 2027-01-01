@@ -83,6 +83,8 @@ class CellularCallState:
     turns: list[PhoneCallTurn] = field(default_factory=list)
     guidance: str | None = None
     ended: datetime | None = None
+    connected_at: datetime | None = None
+    end_reason: str | None = None
 
 
 class CellularQueue:
@@ -131,6 +133,7 @@ class CellularQueue:
                 stale = self._offers.pop(identity.connector_id, None)
                 if stale is not None and (call := self._calls.get(stale.request_id)) is not None:
                     call.status = "failed"
+                    call.end_reason = "phone_setup_changed"
                     call.ended = self._clock()
             self._phones[identity.connector_id] = (handset, self._clock())
             offer = self._for(handset)
@@ -277,6 +280,8 @@ class CellularQueue:
                 None,
                 None,
                 tuple(state.turns),
+                state.connected_at.isoformat() if state.connected_at else None,
+                state.end_reason,
             )
 
     async def connected(self, offer: CellularOffer) -> None:
@@ -284,6 +289,7 @@ class CellularQueue:
             state = self._calls.get(offer.request_id)
             if state is not None and state.offer == offer and state.ended is None:
                 state.status = "in_progress"
+                state.connected_at = self._clock()
 
     async def append_turn(self, offer: CellularOffer, speaker: str, text: str) -> None:
         async with self._lock:
@@ -296,7 +302,11 @@ class CellularQueue:
                 and text.strip()
                 and characters <= 20_000
             ):
-                state.turns.append(PhoneCallTurn(speaker, text.strip()[: 20_001 - characters]))
+                state.turns.append(
+                    PhoneCallTurn(
+                        speaker, text.strip()[: 20_001 - characters], self._clock().isoformat()
+                    )
+                )
 
     async def take_guidance(self, offer: CellularOffer) -> str | None:
         async with self._lock:
@@ -332,7 +342,9 @@ class CellularQueue:
                 return None
             return CellularStanding(state.context, state.request, *self._switches(offer))
 
-    async def finished(self, offer: CellularOffer, *, failed: bool) -> None:
+    async def finished(
+        self, offer: CellularOffer, *, failed: bool, reason: str = "session_closed"
+    ) -> None:
         async with self._lock:
             if self._active.get(offer.connector_id) == offer:
                 self._active.pop(offer.connector_id, None)
@@ -342,6 +354,9 @@ class CellularQueue:
                 state.status = "failed" if failed or state.status == "queued" else "completed"
                 state.guidance = None
                 state.ended = self._clock()
+                state.end_reason = reason
+                if failed and state.ended >= datetime.fromisoformat(offer.expires_at):
+                    state.end_reason = "time_limit"
 
     async def claim(
         self,
@@ -427,15 +442,18 @@ class CellularQueue:
             if call.ended is not None and now - call.ended >= timedelta(minutes=30):
                 self._calls.pop(identifier, None)
             elif call.ended is None and datetime.fromisoformat(call.offer.expires_at) <= now:
-                call.status = "failed" if call.status == "queued" else "completed"
+                call.status = "failed"
+                call.end_reason = "time_limit"
                 call.ended = now
             elif (
                 call.ended is None
                 and now - call.created >= _UNCLAIMED
-                and self._offers.get(call.offer.connector_id) == call.offer
+                and self._active.get(call.offer.connector_id) != call.offer
             ):
                 # No phone took the offer in time: it lapses and is never dialed later.
-                self._offers.pop(call.offer.connector_id, None)
+                if self._offers.get(call.offer.connector_id) == call.offer:
+                    self._offers.pop(call.offer.connector_id, None)
+                call.end_reason = "unclaimed"
                 call.status = "failed"
                 call.ended = now
 
@@ -686,6 +704,10 @@ def cellular_routes(
                 while True:
                     message = await websocket.receive()
                     if message["type"] == "websocket.disconnect":
+                        if message.get("code", 1000) != 1000:
+                            await queue.finished(
+                                offer, failed=True, reason="handset_connection_lost"
+                            )
                         return
                     data = message.get("bytes")
                     if data:
@@ -698,6 +720,9 @@ def cellular_routes(
                         # As .NET CellularMedia.Send: a handset that stops taking audio ends the call.
                         async with asyncio.timeout(_SEND_STALL_SECONDS):
                             await websocket.send_bytes(data)
+                except (TimeoutError, WebSocketDisconnect):
+                    await queue.finished(offer, failed=True, reason="handset_send_failed")
+                    raise
                 finally:
                     # Run the session's own cleanup now, not when the collector finds it.
                     if hasattr(outputs, "aclose"):
@@ -718,6 +743,11 @@ def cellular_routes(
                 async with asyncio.timeout_at(accepted + seconds):
                     await asyncio.wait({call, guard}, return_when=asyncio.FIRST_COMPLETED)
                 revoked = not call.done()
+                if revoked:
+                    await queue.finished(offer, failed=True, reason="authority_check_failed")
+            except TimeoutError:
+                await queue.finished(offer, failed=True, reason="time_limit")
+                raise
             finally:
                 # The watcher and the conversation never outlive this socket, whichever ended first.
                 guard.cancel()

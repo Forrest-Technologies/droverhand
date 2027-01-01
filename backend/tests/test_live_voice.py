@@ -60,6 +60,7 @@ class StandIn:
     received: list[dict[str, object]] = field(default_factory=list)
     refuse: bool = False
     direct_end_call: bool = False
+    mid_question: bool = False
     authorization: str | None = None
     query: str | None = None
 
@@ -89,6 +90,19 @@ class StandIn:
                 )
             elif kind == "session.input_audio.append" and self.direct_end_call:
                 continue
+            elif kind == "session.thinking.append" and self.mid_question:
+                await socket.send_json(
+                    {"type": "session.input_transcript.delta", "delta": "Can you"}
+                )
+                await socket.send_json(
+                    {
+                        "type": "session.delegation.created",
+                        "delegation": {"target": "client", "id": "early"},
+                    }
+                )
+                await socket.send_json(
+                    {"type": "session.input_transcript.delta", "delta": " hear me?"}
+                )
             elif kind == "session.thinking.append" and self.direct_end_call:
                 for event in (
                     (
@@ -922,3 +936,33 @@ async def test_a_provider_that_hears_the_person_itself_is_sent_nothing() -> None
     # Its own turn detection is on, and it refuses activity marks then.
     assert not isinstance(GeminiRealtimeWire(None, None), InterruptWire)  # type: ignore[arg-type]
     assert isinstance(OpenAIRealtimeWire(None, None), InterruptWire)  # type: ignore[arg-type]
+
+
+async def test_live_delegation_mid_question_does_not_disconnect_the_sim(
+    stand_in: tuple[StandIn, str],
+) -> None:
+    served, base = stand_in
+    served.direct_end_call = served.mid_question = True
+    wire = await _connect(base, Clock())
+    plan = _plan(
+        base,
+        "Run the call.",
+        opening="Hello.",
+        defer_opening=True,
+        tools=(RealtimeTool("end_call", "End this call.", {"type": "object", "properties": {}}),),
+    )
+    spoken: list[str] = []
+    read: list[LiveCallOutput] = []
+    try:
+        async with asyncio.timeout(5):
+            await wire.start(plan)
+            await wire.speak_opening(plan)
+            await wire.send_guidance("Check the audio.")
+            while (outputs := await _read(wire, spoken)) is not None:
+                read.extend(outputs)
+    finally:
+        await wire.close()
+    assert served.received[-1]["delegation_id"] == "early"
+    assert {"type": "person_said", "text": "Can you hear me?"} in read
+    assert {"type": "bot_said", "text": "Two things."} in read
+    assert not any(isinstance(event, dict) and event["type"] == "tool_requested" for event in read)

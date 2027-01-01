@@ -908,6 +908,14 @@ async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> Non
             assert pending.destination == "+14155550123"
             details = await client.get_call(context, placed.call_id)
             assert details.status == "queued"
+            assert details.connected_at is None and details.end_reason is None
+            assert await queue.claim(identity, pending) == pending
+            await queue.connected(pending)
+            await queue.append_turn(pending, "user", "Can you hear me?")
+            await queue.finished(pending, failed=True, reason="voice_session_error")
+            details = await client.get_call(context, placed.call_id)
+            assert details.connected_at and details.transcript[0].spoken_at
+            assert details.end_reason == "voice_session_error"
         finally:
             await server.close()
     finally:

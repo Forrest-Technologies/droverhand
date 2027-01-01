@@ -653,11 +653,23 @@ class Runtime:
         governor.browser_vision = model_reads_images and row["screen_reader"] is None
         tools, approvals = await governor.prepare()
         offered = {tool.name for tool in tools if not tool.defined_by_server}
+        if "phone_call" in offered:
+            guidance = (
+                "For a paired Android SIM use phone_call with provider cellular directly. "
+                "No desktop or screen interaction is needed. Unless the user specifies a hard "
+                "deadline, omit max_duration_minutes. It includes dialing and cuts off speech. "
+                "Give the caller the goal and allow natural follow-up questions and a farewell. "
+                "Do not impose a question count for a quick test."
+            )
+            at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+            messages.insert(at, CanonicalMessage("system", [TextPart(guidance)]))
         if "phone_call" in offered and offered.intersection({"phone_status", "phone_transcript"}):
             read = "phone_status" if "phone_status" in offered else "phone_transcript"
             guidance = (
-                f"After Bland accepts a call, use {read} once with the returned call_id "
-                "before ending this turn. It waits for the outcome. Report the result to the "
+                f"After a call is accepted, use {read} once with the returned call_id "
+                "before ending this turn. It waits for the outcome, except cellular transcripts "
+                "can return live turns. Report connected_at and end_reason when relevant. "
+                "A connection does not identify who answered. Report the result to the "
                 "user without waiting for another message. Never redial to check a call. "
                 "If the read is refused or times out, explain that the outcome is unknown."
             )

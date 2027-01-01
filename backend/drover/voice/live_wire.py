@@ -223,6 +223,7 @@ class LiveWire:
         self._preview = False
         self._deferred: RealtimePlan | None = None
         self._direct_tool: str | None = None
+        self._awaiting_reply = False
         self._ended = False
         self._reports = 0
         self._guidance = 0
@@ -424,6 +425,20 @@ class LiveWire:
             if message is None:
                 self._finish()
                 continue
+            # A Live delegation has no tool name. It can arrive halfway through a
+            # question, before the voice has even attempted a reply or farewell.
+            if (
+                self._direct_tool is not None
+                and self._awaiting_reply
+                and message.get("type") == "session.delegation.created"
+                and (work := _work(message)) is not None
+            ):
+                await self.report(
+                    work,
+                    "The call is still connected. If asked to stop, say goodbye and end it. "
+                    "Otherwise let the person finish and answer before closing.",
+                )
+                continue
             if not self._translate(message):
                 self._finish()
                 continue
@@ -456,17 +471,20 @@ class LiveWire:
         if kind == "session.output_audio.delta":
             delta = root.get("delta")
             if isinstance(delta, str) and delta:
+                self._awaiting_reply = False
                 if self._preview:
                     self._bot.touch(self._clock())
                 pending.append({"type": "response.output_audio.delta", "delta": delta})
         elif kind == "session.output_transcript.delta" and not self._preview:
             saying = root.get("delta")
             if isinstance(saying, str) and saying:
+                self._awaiting_reply = False
                 self._bot.add(saying, self._clock())
                 pending.append({"type": "response.output_audio_transcript.delta", "delta": saying})
         elif kind == "session.input_transcript.delta":
             heard = root.get("delta")
             if isinstance(heard, str) and heard:
+                self._awaiting_reply = True
                 self._person.add(heard, self._clock())
         elif kind == "session.delegation.created":
             work = _work(root)
