@@ -11,7 +11,6 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -22,10 +21,11 @@ from drover.agents.history import _tool_call_id
 from drover.data import DatabasePool, TenantWork
 from drover.ids import uuid7
 from drover.limits import _lower
-from drover.policy import Policy
+from drover.policy import UNLIMITED, Policy
 from drover.redaction import redact
 from drover.threads.handoff import append_note, dotnet_json, dotnet_json_string, reference_text
 from drover.threads.parts import _reading, direct_text
+from drover.worker.delegation import MIXED_TREE_COST, tree_stats
 from drover.worker.delivery import append_in_place
 from drover.worker.ledger import Claim, append
 from drover.worker.tools import preview
@@ -338,15 +338,14 @@ class Mentions:
         )
         if run["depth"] + 1 > depth:
             return f"budget_exceeded: MaxDelegationDepth is {depth}."
-        tree = await db.fetchrow(
-            """SELECT count(*) total,coalesce(sum((usage->>'cost')::numeric),0) cost
-               FROM runs WHERE root_run_id=$1""",
-            run["root_run_id"],
-        )
+        tree = await tree_stats(work, self.claim, run["root_run_id"])
         if tree is not None and tree["total"] + 1 > runs:
             return f"budget_exceeded: MaxRunsPerDelegationTree is {runs}."
-        if tree is not None and Decimal(tree["cost"]) * 100 >= cents:
-            return f"budget_exceeded: MaxDelegationTreeCostCents is {cents}."
+        if tree is not None and cents != UNLIMITED:
+            if tree["cost"] is None:
+                return f"budget_exceeded: {MIXED_TREE_COST}"
+            if tree["cost"] * 100 >= cents:
+                return f"budget_exceeded: MaxDelegationTreeCostCents is {cents}."
         return None
 
     async def _refuse(

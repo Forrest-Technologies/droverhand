@@ -6,19 +6,22 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator, Callable
+from decimal import Decimal
 from uuid import uuid4
 
 import asyncpg
 import pytest
 from test_agents_postgres import _seed
+from test_initiative_limit_postgres import _connection, _run, _used
 from test_mcp_postgres import _seed_execution
 
 from drover.agents import ToolCallRequest, ToolOutcome
-from drover.agents.events import AgentEvent, RunFinished
+from drover.agents.events import AgentEvent, RunFinished, UsageRecorded
 from drover.data import DatabasePool
 from drover.limits import RunLimit, Selection
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.providers.failures import ProviderError
+from drover.schedules.service import Access
 from drover.threads.service import _CAUSES
 from drover.vault import Vault
 from drover.worker.delegation import begin
@@ -171,6 +174,84 @@ async def test_a_spent_tree_budget_stops_the_next_model_call(
         await database.fetchval("SELECT usage->>'model_calls' FROM runs WHERE id=$1", claim.run)
         == "2"
     )
+
+
+@pytest.mark.parametrize("child_cost", ["0.50", "0.60"])
+async def test_tree_currency_mismatch_refuses_before_reserving_a_call(
+    database: asyncpg.Connection[asyncpg.Record], app_pool: DatabasePool, child_cost: str
+) -> None:
+    meter, claim = await _meter(database, app_pool)
+    person = (Access(claim.space, claim.user, "owner"), claim.bot)
+    await database.execute(
+        """UPDATE spaces SET settings=settings||'{"max_delegation_tree_cost_cents":100}'
+           WHERE id=$1""",
+        claim.space,
+    )
+    await _used(database, person, claim.run, "0.45")
+    await _usage(database, claim, model_calls=1, metered_calls=1, input_tokens=100, cost=0.45)
+    child = await _run(database, person, "delegation", claim.run)
+    await _used(database, person, child, child_cost)
+    await database.execute("UPDATE usage_records SET currency='EUR' WHERE run_id=$1", child)
+    await database.execute(
+        "UPDATE runs SET usage=jsonb_build_object('cost',$2::numeric) WHERE id=$1",
+        child,
+        Decimal(child_cost),
+    )
+
+    refused = await _refusal(meter)
+    assert refused.status_reason == "budget_exceeded"
+    assert refused.error == {
+        "code": "budget_exceeded",
+        "message": "This chain of tasks used models priced in more than one currency, "
+        "so its cost cannot be checked against the limit.",
+    }
+    assert (
+        await database.fetchval("SELECT usage->>'model_calls' FROM runs WHERE id=$1", claim.run)
+        == "1"
+    )
+    await _limit(database, claim, max_tokens=100)
+    assert (await _refusal(meter)).code == "token_limit"
+
+
+async def test_tree_currency_within_one_run_only_blocks_a_capped_tree(
+    database: asyncpg.Connection[asyncpg.Record], app_pool: DatabasePool
+) -> None:
+    meter, claim = await _meter(database, app_pool)
+    async with claim.begin(app_pool) as work:
+        run = await claim.lock(work)
+        for step, currency in enumerate(("EUR", "USD"), start=1):
+            selected = Selection.create(
+                meter.selected.connection,
+                meter.selected.model,
+                {"currency": currency, "inputPerMillion": 500_000},
+            )
+            await Runner.record_model_usage(
+                work, claim, run, selected, UsageRecorded(1, 0, 0, 0), step
+            )
+        await work.commit()
+
+    assert (await _refusal(meter)).code == "budget_exceeded"
+    unlimited = Policy.resolve(overrides={"MaxDelegationTreeCostCents": "No limit"})
+    await Meter(app_pool, claim, unlimited, meter.selected).before_inference()
+
+
+@pytest.mark.parametrize("currency", ["EUR", "usd"])
+async def test_tree_currency_ignores_unpriced_and_included_calls(
+    database: asyncpg.Connection[asyncpg.Record], app_pool: DatabasePool, currency: str
+) -> None:
+    meter, claim = await _meter(database, app_pool)
+    person = (Access(claim.space, claim.user, "owner"), claim.bot)
+    await _used(database, person, claim.run, "0.45")
+    await database.execute(
+        "UPDATE usage_records SET currency=$2 WHERE run_id=$1", claim.run, currency
+    )
+    if currency == "usd":
+        await _used(database, person, claim.run, "0.10")
+    await _usage(database, claim, cost=0.55 if currency == "usd" else 0.45)
+    await _used(database, person, claim.run, None)
+    plan = await _connection(database, person, "copilot_signin")
+    await _used(database, person, claim.run, "0", connection=plan)
+    await meter.before_inference()
 
 
 @pytest.mark.parametrize(

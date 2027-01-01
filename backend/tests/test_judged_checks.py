@@ -15,7 +15,7 @@ from drover.decisions.client import Client, DecisionAnswer, Failure
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.limits import Limits
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.rules.runtime import RuleSet
 from drover.rules.types import Rule, RuleCondition, RuleSubject
 from drover.worker.ledger import Claim
@@ -212,3 +212,98 @@ async def test_pilot_bills_without_spending_rule_checks_or_steps(
         await infer()
     assert calls == 1
     await service.close()
+
+
+@pytest.mark.parametrize("pilot", [False, True], ids=["judged", "pilot"])
+@pytest.mark.parametrize(
+    ("currency", "cap", "refused"),
+    [("EUR", "100", True), ("usd", "100", False), ("USD", "95", True), ("EUR", "No limit", False)],
+    ids=["mixed", "case", "at-cap", "unlimited"],
+)
+async def test_judged_and_pilot_reservations_check_tree_currency(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    pilot: bool,
+    currency: str,
+    cap: str,
+    refused: bool,
+) -> None:
+    seed = await _seed(database)
+    await database.execute(
+        """INSERT INTO decision_connections (id,space_id,kind,model,status)
+           VALUES($1,$2,'typesafe','test','ready')""",
+        uuid4(),
+        seed.space,
+    )
+    await database.execute(
+        """UPDATE runs SET status='running',status_reason=NULL,lease_owner='worker-1',
+             lease_expires_at=now()+interval '45 seconds',attempt=1,usage='{"cost":0.95}'
+           WHERE id=$1""",
+        seed.run,
+    )
+    await database.executemany(
+        """INSERT INTO usage_records
+           (id,space_id,run_id,root_run_id,bot_id,model,input_tokens,output_tokens,
+            cached_tokens,cost,currency,principal_user_id)
+           VALUES($1,$2,$3,$3,$4,'fixture',1,0,0,$5,$6,$7)""",
+        [
+            (uuid4(), seed.space, seed.run, seed.bot, cost, unit, seed.owner)
+            for cost, unit in [
+                (Decimal("0.45"), "USD"),
+                (Decimal("0.50"), currency),
+                (Decimal(0), "CAD"),
+                (None, "JPY"),
+            ]
+        ],
+    )
+    claim = Claim(
+        seed.run, seed.space, seed.owner, "worker-1", 1, seed.thread, seed.bot, seed.owner
+    )
+    policy = Policy.resolve(overrides={"MaxDelegationTreeCostCents": cap})
+    service = Decisions(app_pool, policy, None, seed.space, seed.owner, claim=claim)
+    calls = 0
+
+    async def ask(*args: object, **kwargs: object) -> DecisionAnswer:
+        nonlocal calls
+        calls += 1
+        return DecisionAnswer(
+            {"q1": {"type": "noul", "noul": 0.9}, "q2": {"type": "noul", "noul": 0.1}}, 1, 1
+        )
+
+    monkeypatch.setattr(Client, "ask_metered", ask)
+    if pilot:
+        snapshot = await service.snapshot()
+        assert snapshot
+        answer = service.ask_pilot({}, [{"type": "noul"}], snapshot=snapshot, picture=None)
+        if refused:
+            with pytest.raises(Failure, match="pilot inference unavailable"):
+                await answer
+        else:
+            assert await answer
+    else:
+        rule = Rule(
+            uuid4(),
+            seed.space,
+            seed.bot,
+            "bot",
+            False,
+            "private",
+            True,
+            1,
+            "before_reply",
+            "block",
+            (RuleCondition(kind="judged", statement="private rule"),),
+        )
+        result = await judgments(
+            service, RuleSet((rule,), policy), RuleSubject("before_reply", text="reply")
+        )
+        assert result == ({} if refused else {rule.id: 0.9})
+    await service.close()
+    assert calls == (0 if refused else 1)
+    usage = json.loads(await database.fetchval("SELECT usage FROM runs WHERE id=$1", seed.run))
+    if refused:
+        assert usage == {"cost": 0.95}
+    else:
+        assert usage.get("judged_checks", 0) == (0 if pilot else 1)
+        assert usage["input_tokens"] == 1
