@@ -355,7 +355,8 @@ class Runtime:
                 raise ValueError("Unavailable run")
             row = await db.fetchrow(
                 f"""SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
-                b.sandbox_settings->>'screenReader' AS screen_reader,
+                coalesce(b.sandbox_settings->'screen_reader',
+                         b.sandbox_settings->'screenReader') #>> '{{}}' AS screen_reader,
                 b.name AS bot_name,t.reasoning_effort,b.model_settings,b.memory_settings,b.memory_settings::text memory_settings_text,
                 t.origin AS thread_origin,t.reviews_thread_id IS NOT NULL AS reviews_skills,
                 t.origin='initiative' AND EXISTS(SELECT FROM dreams d WHERE d.thread_id=t.id) AS dreams,

@@ -599,3 +599,124 @@ async def test_allowed_browser_does_not_ask_after_its_first_result(
             await database.fetchval("SELECT status FROM tool_calls WHERE run_id=$1", asked)
             == "pending_approval"
         )
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_browser_screenshot_follows_the_saved_screen_reader(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    legacy: bool,
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+    from test_cleared_at_postgres import _script, _thread
+    from test_event_parity_runs_postgres import _calls
+    from test_run_shaping_postgres import _world
+
+    async with _world(database, app_pool) as world:
+        owner = await database.fetchval(
+            "SELECT user_id FROM memberships WHERE space_id=$1", world.space
+        )
+        bot = UUID(world.bot)
+        connection = await database.fetchval(
+            "SELECT model_connection_id FROM bots WHERE id=$1", bot
+        )
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,
+                   granted_by_user_id,is_direct)
+               SELECT space_id,$1,id,'allow','current',$2,true FROM tools
+               WHERE name='local.browser' AND space_id=$3""",
+            bot,
+            owner,
+            world.space,
+        )
+        await database.execute(
+            """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,
+                 capabilities,state,last_seen_at)
+               VALUES($1,$2,'eye','Eye','{"vision":true}','available',now())""",
+            world.space,
+            connection,
+        )
+        paired = await _mobile_browser(app_pool, world.space, owner)
+        definition = f"{world.prefix}/bots/{world.bot}/definition"
+        reader = {"modelConnectionId": str(connection), "model": "eye"}
+        saved = await world.client.put(
+            definition, json={"sandboxSettings": {"screenReader": reader}}
+        )
+        assert saved.is_success, saved.text
+        if legacy:
+            await database.execute(
+                """UPDATE bots SET sandbox_settings=(sandbox_settings-'screen_reader')
+                   ||jsonb_build_object('screenReader',$2::jsonb) WHERE id=$1""",
+                bot,
+                json.dumps(reader),
+            )
+        thread = await _thread(world)
+
+        def screenshot_offered() -> bool:
+            for tool in world.called[-1]["tools"]:
+                if tool["function"]["name"] == "local_browser":
+                    enum = tool["function"]["parameters"]["properties"]["action"]["enum"]
+                    return "screenshot" in enum
+            pytest.fail("The paired browser was not offered")
+
+        text_run = await world.run(thread, "Use the paired browser with my text model")
+        assert (await world.status(text_run))["status"] == "completed"
+        assert not screenshot_offered()
+
+        await database.execute(
+            """UPDATE model_catalog SET operator_capabilities='{"vision":true}'
+               WHERE model_connection_id=$1 AND model='local-test'""",
+            connection,
+        )
+        vision_run = await world.run(thread, "Use the paired browser with my vision model")
+        assert (await world.status(vision_run))["status"] == "completed"
+        assert not screenshot_offered()
+
+        cleared = await world.client.put(
+            definition, json={"sandboxSettings": {"screenReader": None}}
+        )
+        assert cleared.is_success, cleared.text
+        world.reply[0] = _script(
+            _calls(
+                (
+                    "picture",
+                    "local_browser",
+                    {"computer": "Mobile", "action": "screenshot", "tab": 3},
+                )
+            )
+        )
+        previews = ScreenPreviews()
+        monkeypatch.setattr("drover.worker.remote.ScreenPreviews", lambda: previews)
+        broker = ConnectorBroker(app_pool, previews, DEFAULT)
+
+        async def relay() -> None:
+            job = await broker.claim(paired.identity, wait_seconds=5)
+            assert job and job.kind == "browser"
+            assert isinstance(job.request, dict) and job.request["action"] == "screenshot"
+            image = BytesIO()
+            Image.new("RGB", (3, 2), "teal").save(image, format="PNG")
+            await broker.result(
+                paired.identity,
+                job.id,
+                ConnectorJobResultRequest(
+                    claimId=job.claimId,
+                    result={"cssWidth": 6, "cssHeight": 4},
+                    picture=image.getvalue(),
+                ),
+            )
+
+        task = asyncio.create_task(relay())
+        try:
+            restored = await world.run(thread, "Take a browser screenshot")
+            assert (await world.status(restored))["status"] == "completed"
+            await task
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert screenshot_offered()
+        assert [body["model"] for body in world.called] == ["local-test"] * 4
+        assert "image_url" in json.dumps(world.called[-1]["messages"])
+        assert "image_url" not in json.dumps(world.called[:-1])
