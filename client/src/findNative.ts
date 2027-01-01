@@ -15,6 +15,32 @@ export function focusMenuItem(_scroller: unknown) {}
 export function revealFocus(_scroller: unknown) {
     return false
 }
+/** Captured anchor for preserving visual scroll position when prepending earlier messages. */
+export type PrependAnchor = {
+    row: string
+    y?: number
+    viewportOffset: number
+    located: boolean
+    tries: number
+}
+
+export function disableScrollAnchoring(_scroller: unknown) {}
+
+export function capturePrependAnchor(
+    _scroller: unknown,
+    _fallbackRow?: string,
+    _skipIds?: ReadonlySet<string>,
+): PrependAnchor | undefined {
+    return undefined
+}
+
+export function applyPrependAnchor(
+    _scroller: unknown,
+    _anchor: PrependAnchor,
+): { offset: number; next: PrependAnchor; shifted: boolean; located: boolean } | undefined {
+    return undefined
+}
+
 export function measureRow(
     _scroller: unknown, _id: string, top: number | undefined, known: Omit<MatchView, 'y'>, done: (at?: MatchView) => void,
 ) {
