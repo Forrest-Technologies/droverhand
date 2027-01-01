@@ -6,6 +6,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.catalog import sync_builtins_once
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files import FileSettings, attach_message_files
 from drover.files.service import FileAttachmentError
@@ -804,6 +805,9 @@ class Threads:
     async def queue(self, work: TenantWork, thread: asyncpg.Record, message: UUID) -> UUID:
         """Store the run and its first event and wake the worker on commit, in one statement."""
         run = uuid7()
+        if thread["bot_id"] == self.space:
+            # Worker synchronization would be too late for the fixed host grants below.
+            await sync_builtins_once(work, self.space)
         await work.connection.execute(
             # A chat may predate a new fixed grant. Fill missing rows before the
             # worker reads effective grants, including on the first turn after an upgrade.
