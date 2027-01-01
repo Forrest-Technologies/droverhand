@@ -2,6 +2,8 @@ import React from 'react'
 import {
     SafeAreaView,
     Text,
+    TextInput,
+    type TextProps,
     View,
     StyleSheet,
     Platform,
@@ -14,7 +16,7 @@ import { CodeHeader, CodeWords, codeStyles, face } from './CodeBlock'
 import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
 import { Modal } from './Modal'
-import { drawnBlocks, streamingReplyBlocks, type StreamBlockCache } from './replyBlocks'
+import { drawnBlocks, groupParagraphs, streamingReplyBlocks, type StreamBlockCache } from './replyBlocks'
 import { blockPart, textPart } from './findText'
 import { Marked, useCurrentMatch, useMatchPlace } from './findMarks'
 import { bringMark } from './findPlatform'
@@ -48,6 +50,28 @@ const styles = StyleSheet.create({
     group: { gap: 10 },
 })
 
+// Apple’s selectable Text only offers Copy for the entire paragraph. A read-only
+// multiline input uses UITextView and keeps the attributed children selectable.
+// Pressable spans need Text's hit testing to keep opening their destinations.
+type ReplyTextProps = Pick<TextProps, 'children' | 'style' | 'testID' | 'accessibilityLabel' | 'accessibilityRole'> & {
+    range: boolean
+    ref?: ReturnType<typeof useMatchPlace>
+}
+
+function ReplyText({ range, ...props }: ReplyTextProps) {
+    if (!range) return <Text selectable {...props} />
+    return (
+        <TextInput
+            {...props}
+            accessibilityRole={props.accessibilityRole ?? 'text'}
+            multiline
+            readOnly
+            scrollEnabled={false}
+            style={[props.style, { padding: 0 }]}
+        />
+    )
+}
+
 const lengthOf = (spans: Span[]) => spans.reduce((sum, { text }) => sum + text.length, 0)
 
 function Inline({ spans, part }: { spans: Span[]; part: string }) {
@@ -80,24 +104,24 @@ function Inline({ spans, part }: { spans: Span[]; part: string }) {
     )
 }
 
-function Cell({ part, spans, name, head }: { part: string; spans: Span[]; name: string; head: boolean }) {
+function Cell({ range, part, spans, name, head }: { range: boolean; part: string; spans: Span[]; name: string; head: boolean }) {
     const c = useTheme()
     const value = spans.map((span) => span.text).join('')
     return (
-        <Text
+        <ReplyText
             ref={useMatchPlace(part, value.length)}
-            selectable
+            range={range && !spans.some(span => span.page)}
             accessibilityRole={head ? 'header' : 'text'}
             accessibilityLabel={!head && name ? name + ', ' + value : undefined}
             style={[head ? s.name : s.body,
                 face(head && c.type ? readingHeading(c.type.name, c.type.reading) : c.type?.reading), { color: c.ink }]}
         >
             <Inline spans={spans} part={part} />
-        </Text>
+        </ReplyText>
     )
 }
 
-function Grid({ rows, block }: { rows: Span[][][]; block: number }) {
+function Grid({ range, rows, block }: { range: boolean; rows: Span[][][]; block: number }) {
     const c = useTheme(),
         { fontScale } = useWindowDimensions()
     const [width, measure] = React.useState(0)
@@ -147,7 +171,7 @@ function Grid({ rows, block }: { rows: Span[][][]; block: number }) {
                                         paddingVertical: 10,
                                     }}
                                 >
-                                    <Cell part={blockPart(block, r, col)} spans={cell} head={r === 0}
+                                    <Cell range={range} part={blockPart(block, r, col)} spans={cell} head={r === 0}
                                         name={rows[0][col].map((span) => span.text).join('')} />
                                 </View>
                             ))}
@@ -159,7 +183,7 @@ function Grid({ rows, block }: { rows: Span[][][]; block: number }) {
     )
 }
 
-function Code({ block, copy, part }: { block: ReplyBlock; copy: boolean; part: string }) {
+function Code({ range, block, copy, part }: { range: boolean; block: ReplyBlock; copy: boolean; part: string }) {
     const c = useTheme()
     const [open, show] = React.useState(false)
     const [wrap, setWrap] = React.useState(true)
@@ -169,9 +193,9 @@ function Code({ block, copy, part }: { block: ReplyBlock; copy: boolean; part: s
     const close = () => show(false)
     const drawn = block.code?.preview ?? source
     const text = (
-        <Text ref={bringMark} selectable testID="code-source" style={[codeStyles.text, face(c.type?.mono), { color: c.ink }]}>
+        <ReplyText range={range} ref={bringMark} testID="code-source" style={[codeStyles.text, face(c.type?.mono), { color: c.ink }]}>
             <CodeWords part={part} source={source} language={block.language} />
-        </Text>
+        </ReplyText>
     )
     return (
         <>
@@ -184,10 +208,10 @@ function Code({ block, copy, part }: { block: ReplyBlock; copy: boolean; part: s
                     )}
                 </Button>
             </CodeHeader>
-            <Text ref={useMatchPlace(part, drawn.length)} selectable style={[codeStyles.text, face(c.type?.mono), { color: c.ink }]}>
+            <ReplyText range={range} ref={useMatchPlace(part, drawn.length)} style={[codeStyles.text, face(c.type?.mono), { color: c.ink }]}>
                 {block.code?.preview ? <Marked part={part} text={drawn} />
                     : <CodeWords part={part} source={drawn} language={block.language} />}
-            </Text>
+            </ReplyText>
             {open && (
                 <Modal presentationStyle="fullScreen" onRequestClose={close} supportedOrientations={['portrait', 'landscape']}>
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
@@ -236,13 +260,13 @@ function Code({ block, copy, part }: { block: ReplyBlock; copy: boolean; part: s
     )
 }
 
-function Block({ block, copy, index }: { block: ReplyBlock; copy: boolean; index: number }) {
+function Block({ range, block, copy, index }: { range: boolean; block: ReplyBlock; copy: boolean; index: number }) {
     const c = useTheme()
     const part = blockPart(index)
     const place = useMatchPlace(part, lengthOf(block.spans))
     const heading = /^h[1-6]$/.test(block.kind)
     const code = block.kind === 'pre'
-    if (block.rows?.length) return <Grid rows={block.rows} block={index} />
+    if (block.rows?.length) return <Grid range={range} rows={block.rows} block={index} />
     if (block.kind === 'hr')
         return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />
     return (
@@ -265,11 +289,11 @@ function Block({ block, copy, index }: { block: ReplyBlock; copy: boolean; index
                 ]}
             >
                 {code ? (
-                    <Code block={block} copy={copy} part={part} />
+                    <Code range={range} block={block} copy={copy} part={part} />
                 ) : (
-                    <Text
+                    <ReplyText
                         ref={place}
-                        selectable
+                        range={range && !block.spans.some(span => span.page)}
                         accessibilityRole={heading ? 'header' : undefined}
                         // The screen around the text has the first level.
                         {...(heading ? { 'aria-level': Math.min(6, Number(block.kind[1]) + 1) } : {})}
@@ -281,7 +305,7 @@ function Block({ block, copy, index }: { block: ReplyBlock; copy: boolean; index
                         ]}
                     >
                         <Inline spans={block.spans} part={part} />
-                    </Text>
+                    </ReplyText>
                 )}
             </View>
         </View>
@@ -311,6 +335,7 @@ export default React.memo(function Reply({
     copy = false,
     format = true,
     streaming = false,
+    history = false,
     skills,
     bots,
     openBot,
@@ -322,6 +347,7 @@ export default React.memo(function Reply({
     openSkill?: (id: string) => void
     format?: boolean
     streaming?: boolean
+    history?: boolean
     text: string
     blocks?: ReplyBlock[]
     copy?: boolean
@@ -332,9 +358,11 @@ export default React.memo(function Reply({
     const streamCache = React.useRef<StreamBlockCache>({ prefix: '', prefixBlocks: [] })
     const place = useMatchPlace(textPart, text.length)
     const body = [s.body, face(c.type?.reading), { color: c.ink }]
+    const range = history && Platform.OS === 'ios'
     const parts = skills?.length && openSkill ? named(text, skills, openSkill, bots, openBot) : []
     // Desktop native hosts give only the paragraph a keyboard target. Give each link its own.
-    const separate = (linux || Platform.OS === 'windows') && parts.some(part => 'visit' in part)
+    const interactive = parts.some(part => 'visit' in part)
+    const separate = (linux || Platform.OS === 'windows') && interactive
     const words = parts.map(part => {
         const marked = <Marked key={part.offset} part={textPart} text={part.text} offset={part.offset} />
         if (!('visit' in part)) return separate
@@ -360,7 +388,9 @@ export default React.memo(function Reply({
     const plain = separate ? (
         <View ref={place} style={{ flexDirection: 'row', flexWrap: 'wrap' }}>{words}</View>
     ) : (
-        <Text ref={place} selectable style={body}>{words.length ? words : <Marked part={textPart} text={text} />}</Text>
+        <ReplyText range={range && !interactive} ref={place} style={body}>
+            {words.length ? words : <Marked part={textPart} text={text} />}
+        </ReplyText>
     )
     const blocks = React.useMemo(
         () =>
@@ -377,8 +407,12 @@ export default React.memo(function Reply({
         <View style={styles.group}>
             {raw ? (
                 plain
+            ) : range ? (
+                groupParagraphs(blocks).map(({ index, paragraphs }) => paragraphs.length > 1
+                    ? <Paragraphs key={index} index={index} paragraphs={paragraphs} />
+                    : <Block range={range} copy={copy} key={index} index={index} block={paragraphs[0]} />)
             ) : (
-                blocks.map((block, i) => <Block copy={copy} key={i} index={i} block={block} />)
+                blocks.map((block, i) => <Block range={range} copy={copy} key={i} index={i} block={block} />)
             )}
             {table && (
                 <Button
@@ -390,3 +424,33 @@ export default React.memo(function Reply({
         </View>
     )
 })
+
+// Preserve the visible gap and copy a blank line between paragraphs.
+const paragraphBreak = (
+    <>{'\n'}<Text style={{ fontSize: styles.group.gap, lineHeight: styles.group.gap }}>{'\n'}</Text></>
+)
+
+function Paragraphs({ paragraphs, index }: { paragraphs: ReplyBlock[]; index: number }) {
+    const c = useTheme()
+    const match = useCurrentMatch()
+    let start = 0
+    let length = 0
+    let current: string | undefined
+    const words = paragraphs.map(({ spans }, i) => {
+        const part = blockPart(index + i)
+        if (i) length += 2
+        if (match?.part === part) {
+            current = part
+            start = length
+        }
+        length += lengthOf(spans)
+        return (
+            <React.Fragment key={part}>
+                {i > 0 && paragraphBreak}
+                <Inline spans={spans} part={part} />
+            </React.Fragment>
+        )
+    })
+    const place = useMatchPlace(current, length, start)
+    return <ReplyText range ref={place} style={[s.body, face(c.type?.reading), { color: c.ink }]}>{words}</ReplyText>
+}

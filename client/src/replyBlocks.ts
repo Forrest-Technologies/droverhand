@@ -212,3 +212,18 @@ export function streamingReplyBlocks(text: string, cache: StreamBlockCache): Rep
 export function drawnBlocks(text: string, supplied: ReplyBlock[] | undefined, format: boolean): ReplyBlock[] {
     return supplied?.length ? supplied : format ? replyBlocks(text) : []
 }
+
+// Adjacent paragraphs can share one native selection. Keep each original block
+// index for Find and leave structural elements and interactive links independent.
+export function groupParagraphs(blocks: ReplyBlock[]) {
+    const groups: { index: number; paragraphs: ReplyBlock[] }[] = []
+    let previous = false
+    blocks.forEach((block, index) => {
+        const prose = block.kind === 'paragraph' && !block.quoted && !block.depth && !block.marker &&
+            !block.rows && !block.spans.some(span => span.page)
+        if (prose && previous) groups[groups.length - 1].paragraphs.push(block)
+        else groups.push({ index, paragraphs: [block] })
+        previous = prose
+    })
+    return groups
+}

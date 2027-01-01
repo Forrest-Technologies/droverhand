@@ -551,6 +551,7 @@ function SingleMessage({
                     )}
                     {!!m.text && (
                         <Reply
+                            history
                             format={!user}
                             copy={canCopy(m)}
                             text={m.text}

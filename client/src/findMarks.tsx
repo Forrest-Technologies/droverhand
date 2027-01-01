@@ -39,12 +39,12 @@ export function Marked({ part = '', text, offset = 0 }: { part?: string; text: s
 }
 
 /** For the text that draws a whole part, so its current match can be brought into view. */
-export function useMatchPlace(part: string | undefined, length: number) {
+export function useMatchPlace(part: string | undefined, length: number, offset = 0) {
     const found = useContext(Found)
     const start = found?.current?.part === part ? found?.current?.start : undefined
     if (!found || start === undefined) return
     return (node: MatchPlace['node'] | null) => {
-        found.place.current = node ? { node, share: start / length } : undefined
+        found.place.current = node ? { node, share: (offset + start) / length } : undefined
     }
 }
 

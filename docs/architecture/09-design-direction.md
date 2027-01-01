@@ -301,6 +301,7 @@ picture or seeded character. The call state and captions remain available with e
 - Confirmation keeps the decision, consequences and item list together. Long reviews reserve space for actions where height and text scale permit. Short screens scroll the actions with the content. On the web, return to the initiating control where it still exists and direct focus to a replacement heading or failure when the action disappears.
 - A horizontal swipe on the PDF page counter turns one page. Keep vertical scroll, selection, zoom, system edges and the document itself free of page gestures. Previous and Next remain available. The page counter settles once over 120 ms in the direction of travel. With reduced motion the label changes in place.
 - Message actions opens by click, tap or keyboard. The same control supports long press, context click and Shift+F10. Escape closes its top level on the web and returns focus to the message action when the message remains mounted. Message text keeps its own selection behavior.
+- In chat history on Mac and iOS, drag or long-press to select part of a message. Adjacent prose paragraphs share a read-only text view. Separate messages, headings, list items, quotes, code blocks and table cells have their own selection boundaries. Paragraphs with interactive page links or mentions keep the original text control so the links still open. Copy message remains available for the whole message.
 
 ## Key screens
 
