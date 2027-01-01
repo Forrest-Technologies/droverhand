@@ -131,8 +131,10 @@ def push_routes(
         await current.set_device(d.endpoint, d.publicKey, d.authSecret, body.previousEndpoint)
 
     @router.post("/push/device/focus", status_code=204)
-    async def focus(request: Request, body: Query, tab: UUID, active: bool) -> None:
-        await (await devices(request)).focus(body.endpoint, tab, active)
+    async def focus(
+        request: Request, body: Query, tab: UUID, active: bool, threadId: UUID | None = None
+    ) -> None:
+        await (await devices(request)).focus(body.endpoint, tab, active, threadId)
 
     @router.post("/push/device/off", status_code=204)
     async def remove(request: Request, body: Query) -> None:

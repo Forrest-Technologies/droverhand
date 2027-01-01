@@ -17161,6 +17161,7 @@
     },
     "/api/push/device/focus": {
       "post": {
+        "description": "Active reports that omit threadId pause the entire subscription. With threadId, only notifications for a conversation the signed-in person can access are paused. The lease expires after 30 seconds. An inactive report releases the lease only for its owning tab and, if supplied, the matching conversation.",
         "operationId": "SetPushDeviceFocus",
         "parameters": [
           {
@@ -17179,6 +17180,14 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "threadId",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -17194,6 +17203,12 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid focus report"
+          },
+          "404": {
+            "description": "An active report named a conversation unavailable to the signed-in person"
           }
         },
         "summary": "Pause delivery to this browser while a tab has focus.",
