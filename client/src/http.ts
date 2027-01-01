@@ -148,6 +148,10 @@ export async function openHttp(
     }
     if (!response.ok) {
         try {
+            if (/^\/api\/spaces\/[^/]+\/threads\/[^/]+\/private-inputs(?:\/|$)/.test(request.path)) {
+                await drain(response)
+                throw new ApiError(response.status, 'Couldn’t confirm the private request.')
+            }
             throw await refusal(response)
         } finally {
             gate.release()

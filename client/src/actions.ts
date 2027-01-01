@@ -31,6 +31,7 @@ import { exchangeActions } from './exchangeHandlers.ts'
 import { libraryActions } from './libraryHandlers.ts'
 import { pageActions } from './pagesHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
+import { privateInputActions } from './privateInput.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { waitingResponseActions, waitingResponseWrites } from './waitingResponseHandlers.ts'
 import { screenAccessActions } from './screenAccessHandlers.ts'
@@ -102,6 +103,7 @@ export const implementedActions = [
     ...libraryActions,
     ...pageActions,
     ...runDetailActions,
+    ...privateInputActions,
     ...waitingResponseActions,
     ...screenAccessActions,
     ...computerScreenActions,
@@ -264,6 +266,7 @@ async function dispatch(
         ...botDefaultsAdminActions,
         ...botTransferActions,
         ...spaceRuleWrites,
+        ...privateInputActions,
         ...waitingResponseWrites,
         ...screenAccessActions,
         ...computerScreenActions,
@@ -359,6 +362,7 @@ async function dispatch(
     if (dreamActions.some((name) => name === action)) return client.dreams(action, args)
     if (extensionActions.some((name) => name === action)) return client.extensions(action, args)
     if (chatCardActions.some((name) => name === action)) return client.chatCards(action, args)
+    if (privateInputActions.some(name => name === action)) return client.privateInput(action, args)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
     if (waitingResponseActions.some((name) => name === action)) return client.waitingResponse(action, args)
     if (screenAccessActions.some((name) => name === action)) return client.screenAccess(action, args)
