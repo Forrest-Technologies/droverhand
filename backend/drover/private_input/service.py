@@ -28,6 +28,8 @@ from drover.worker.ledger import Claim
 _LOG = logging.getLogger(__name__)
 # Only one private card may own a run, even across API processes.
 _CARD_SEED = 0x44524F564552000E
+# A pooled session can later own a different call on the same run.
+_CALL_SEED = 0x44524F564552000F
 _MAX_OPEN = 8
 _PROMPT_MINUTES = 15
 
@@ -210,10 +212,13 @@ class PrivateInputs:
         try:
             if not await connection.fetchval(
                 """SELECT pg_try_advisory_lock(hashtextextended($1::text,$2))
-                      AND pg_try_advisory_lock_shared(hashtextextended($1::text,$3))""",
+                      AND pg_try_advisory_lock_shared(hashtextextended($1::text,$3))
+                      AND pg_try_advisory_lock(hashtextextended($4::text,$5))""",
                 str(scope.run),
                 _CARD_SEED,
                 RUN_CLAIM_SEED,
+                str(scope.call),
+                _CALL_SEED,
             ):
                 raise Problem(409, "Finish the other private request in this run first.")
             expiry = datetime.now(UTC) + timedelta(minutes=_PROMPT_MINUTES)
@@ -277,9 +282,10 @@ class PrivateInputs:
             or run["cancel_requested_at"]
             or call["status"] != "claimed"
             or not await work.connection.fetchval(
-                """SELECT count(*)=2 FROM pg_locks JOIN (VALUES
+                """SELECT count(*)=3 FROM pg_locks JOIN (VALUES
                      (hashtextextended($1::text,$2), 'ExclusiveLock'),
-                     (hashtextextended($1::text,$3), 'ShareLock')
+                     (hashtextextended($1::text,$3), 'ShareLock'),
+                     (hashtextextended($5::text,$6), 'ExclusiveLock')
                    ) AS required(key, lock_mode) ON mode=lock_mode
                    WHERE locktype='advisory' AND granted AND pid=$4 AND objsubid=1
                      AND classid::bigint=(key>>32 & 4294967295) AND objid::bigint=(key & 4294967295)
@@ -288,6 +294,8 @@ class PrivateInputs:
                 _CARD_SEED,
                 RUN_CLAIM_SEED,
                 int(json.loads(call["result"])["owner"]),
+                str(call["id"]),
+                _CALL_SEED,
             )
         ):
             raise Problem(409)

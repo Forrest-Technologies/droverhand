@@ -591,8 +591,9 @@ async def test_screen_takes_precedence_until_handback(
         assert (await world.status(run))["status"] == "completed"
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
 async def test_only_one_private_card_can_own_a_run_at_a_time(
-    database: asyncpg.Connection, app_pool: DatabasePool
+    database: asyncpg.Connection, app_pool: DatabasePool, interrupted: bool
 ) -> None:
     async with _chat(database, app_pool) as world:
         client = world.client
@@ -613,10 +614,32 @@ async def test_only_one_private_card_can_own_a_run_at_a_time(
         assert opened.status_code == 200
         assert (await client.post(decision, json={"approved": True})).status_code == 409
         path = f"{world.prefix}/threads/{thread}/private-inputs/{first}"
-        assert (await client.post(path + "/decline")).status_code == 200
+        card = (await client.get(path)).json()
         inputs = cast(Any, client)._transport.app.state.private_inputs
-        await asyncio.wait_for(asyncio.gather(*inputs._watchers), timeout=6)
+        if interrupted:
+            (watcher,) = inputs._watchers
+            watcher.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await watcher
+        else:
+            assert (await client.post(path + "/decline")).status_code == 200
+            await asyncio.wait_for(asyncio.gather(*inputs._watchers), timeout=6)
         assert (await client.post(decision, json={"approved": True})).status_code == 200
+        if interrupted:
+            owner = "SELECT result->>'owner' FROM tool_calls WHERE id=$1"
+            pid = await database.fetchval(owner, first)
+            assert pid and pid == await database.fetchval(owner, second)
+            stale = await client.post(
+                path + "/submit",
+                json={
+                    "confirmation": card["confirmation"],
+                    "ttlMinutes": 1,
+                    "answer": "Green",
+                    "shareAnswer": True,
+                },
+            )
+            assert stale.status_code == 409
+            assert (await client.get(path.rsplit("/", 1)[0] + f"/{second}")).status_code == 200
 
 
 @pytest.mark.parametrize("typing_first", [True, False])
