@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/Forrest-Technologies/droverhand/actions/workflows/ci.yml"><img src="https://github.com/Forrest-Technologies/droverhand/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0" /></a>
-  <a href="https://github.com/Forrest-Technologies/droverhand/releases"><img src="https://img.shields.io/github/v/release/Forrest-Technologies/droverhand?include_prereleases&label=android%20preview" alt="Latest Android preview release" /></a>
+  <a href="https://github.com/Forrest-Technologies/droverhand/releases"><img src="https://img.shields.io/github/v/release/Forrest-Technologies/droverhand?include_prereleases&label=latest%20preview" alt="Latest preview release" /></a>
 </p>
 
 > [!NOTE]
@@ -22,6 +22,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
+  <a href="#apps">Apps</a> ·
   <a href="#security">Security</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#roadmap">Roadmap</a> ·
@@ -44,129 +45,93 @@ See the [roadmap](#roadmap) for planned work. The [capabilities page](docs/capab
 
 ### Bots
 
-Choose **Chat** beside a bot in **Crew** to open its main conversation. A bot can hand work to a bot below it and wait for an answer. When the handoff ends, its asking bot, task, outcome, and bounded answer are kept as one compact note in the target bot's main conversation for the same person. That bot can use the note as quoted context in a later run, and the note reaches the memory provider with the next completed run in that chat. A client that does not know the part shows the note's plain text instead of an empty row. The asking card can open the target chat at the note, and both cards open the full handoff conversation. People who cannot read the asking conversation cannot read its note. Posting, editing, regenerating, switching versions, and retrying are disabled in the handoff conversation itself.
-
-The message API also accepts structured bot mentions. Mentioning another bot asks that bot to answer with recent conversation context, using its own grants. The person must be able to start a conversation with that bot; mentioning it gives neither bot more access. Its answer appears through the existing handoff card, and its own main conversation receives a handoff note. The original bot reads the answer as quoted reference data on its next turn. Composer suggestions and mention chips follow separately in #1237.
-
-If you grant the crew tools, a bot can list, create, edit, and remove bots below it, including picking any usable model and connection in the space and granting tools within its own effective grants. Creating a bot or granting gated tools always waits for a person's approval.
-
-Each run has a token cap. The hosted preset also limits a run to 50 model calls. Without a model-call limit, the run still stops after 200 calls that report no token use. Self-hosted operators can raise or remove that safeguard. Handoffs stop at five levels or when they reach their cost budget. The hosted preset caps a delegation tree at 50 runs. On your own server, you can raise these defaults. If a run or handoff hits a limit, the conversation card names the limit and shows the usage and cap. Editors can open that bot's Limits settings from the card.
-
-Each bot gets a character drawn from a set of parts (head, visor, top, mark, tilt, and color), a square picture
-uploaded from the bot editor, or an animated head. A space with an image model can draw picture options from a
-description, and the server can make the animated head from a picture or a description while you do something else. The visor, picture ring or animation shows whether the bot is thinking, writing, running a
-tool, waiting, idle, or failed. The same state shows in words for screen readers and for anyone who turns motion
-off.
+- **Crew.** Bots report to each other in a tree. A bot can hand work to one below it and use the answer. Every handoff leaves a note in the other bot's main chat, and both cards open the full handoff.
+- **Starter templates.** Start from a template or from nothing. Export a bot to a file and import it somewhere else. An imported bot starts paused.
+- **Mentions.** Type `@` in a chat to bring in another bot. It answers with its own grants, so a mention gives neither bot more access.
+- **A face of its own.** Design a character, upload a picture, or generate one from a description with a connected image model. The face shows whether the bot is thinking, writing, using a tool or waiting, and the same state shows in words.
+- **Limits.** Cap tokens, cost and handoffs. When a run reaches a limit, its card names the limit.
 
 ### Conversations
 
-Replies stream into the conversation. Each turn lists what the bot did. Open a row to see a tool call's arguments, output, and result. When you answer an approval request, focus moves to that card without scrolling away from the other requests. When you say something DroverHand can keep as a rule, a card under your message asks. Yes adds it and No leaves it out. The card then becomes one line, Rule added or Rule not added, which you can open. Answering keeps your scroll position and moves focus to that line. An answer to a bot card keeps the card's question above your message, including after a reload. You can edit a message, regenerate a reply, open a side chat, or read the running summary.
+- **See the work.** Replies stream in and each turn lists what the bot did. Open a tool call to read its arguments and result. Leave, come back on another device, and the run has carried on.
+- **Steer it.** Edit a message, regenerate a reply, quote a message, open a side chat or answer a [card](docs/ux/agent-cards.md). Approvals wait in the chat for your answer.
+- **Private chats.** Start a chat without choosing a bot. DroverHand names it after the first reply.
+- **Files and pages.** Drop in files or paste a picture. **Files** holds what your bots made, with earlier versions. **Pages** holds the pages a bot keeps up to date for you.
+- **Find things.** Search every conversation, find words in one, or use **Jump** to go to a bot, chat or setting.
+- **Projects.** Group chats around shared files and instructions. Shared project boards for people and bots are [available when the operator turns them on](docs/architecture/26-project-boards.md).
+- **Appearance.** Choose Front Office or Daybreak in dark, light or black, and pick an accent. Extensions can add more themes.
 
-Choose **Reply** from a message menu to quote it. The quote links back to the original message and gives the bot context. A bot with the `conversation.show` grant can also display a [card](docs/ux/agent-cards.md) in the conversation. Select an answer on the card to send it.
+### Phone calls
 
-Open **Settings → Appearance** to compare ten themes in dark, light, or black mode. Front Office is the default. Try Paper Ledger for long reads, Workbench for larger text, or Quiet Hours for muted colors. Night Yard, Signal Room, Blueprint, and Foundry offer different takes on a technical workspace. Candy Circuit has bright pastels and Green Screen has terminal-style headings. Your theme, mode, and accent sync across devices when you sign in. Offline changes sync when the server is reachable.
+A bot can call a phone number for you. It uses the number and task you agreed on, then reads back the result and transcript.
 
-**Background on this device** follows the theme unless you pick a plain surface, dots, a grid, or ruled lines. Dots and grids also have a gentle fade option. With reduced motion enabled, the pattern stays still.
+| Route | What you need |
+| --- | --- |
+| **Through a provider's API** | A Bland key under **Connections → Phone**. It works from any device. |
+| **Through your own Android phone** | The [companion](#android-companion) on Android 16 or later, a SIM, [Shizuku](https://shizuku.rikka.app/guide/setup/) and a Live voice model. The call goes out on your own number. |
 
-Code, tables, diffs, logs, and binary data have their own display formats. You can wrap lines and open blocks full screen. Blocks over 400 lines or 64 KiB show a preview until you ask for the rest.
+Both routes use the same tools and grants. Set **Place a phone call** to ask first, and a card shows the number, task and time limit before anything is dialed. DroverHand refuses emergency and known premium-rate numbers. Calls through an Android phone are new. They have been confirmed on a OnePlus phone, and other models are untested. See the [phone call guide](docs/phone-calls.md).
 
-Search your conversations or export one as Markdown or JSON. Drop files anywhere in a conversation or paste a picture into it. DroverHand extracts text from PDF and office documents for the model. Large pictures get a static preview up to 480 pixels on the longest side. Download saves the original. A drop accepts the first 100 files, and pasted pictures are limited to 64 MiB and 32 million pixels. If an attachment is rejected, DroverHand tells you why.
+You can also talk to a bot inside the app, with captions and an optional live avatar.
 
-Use projects to group conversations around shared files. When you configure a separate preview domain, HTML the bot writes opens there, away from your session cookies.
+### Your phone and computers
 
-Open **Settings → Shared instructions** to write instructions once for every bot. Owners and admins add named blocks for the space, put them in order, and turn each one on or off; members can read them. Each person picks a style (Brief, Plain language, or Step by step to start from, then edit it), and every bot that answers them writes in it, in every space. A bot reads its own instructions first, then its project's, then the space's, then your style. A bot can be set to ignore the space's blocks in the bot editor, and its activity names the blocks it was given. None of it changes a tool, rule, or limit.
+Pair a device under **Computers** and choose which bots may use it. It stays off until you turn it on. A bot asks in the chat before it uses your screen, and you can pause or stop it at any time.
 
-If a conversation fails to load, choose **Try again**. The message field stays disabled until the conversation loads. Screen readers can read the reason while the field is disabled.
+| Device | What a bot can do | How you stop it |
+| --- | --- | --- |
+| **Android phone** | Open apps, read the screen, tap, type and scroll through the companion's accessibility service. Read notifications and use one folder, if you allow them. | **Stop** in the notification, or touch the screen |
+| **Windows, macOS and Linux** | Use the apps you allow, often in the background. Use folders you share and run commands in them. | **Esc** from any app, or the bar in DroverHand |
+| **Chromium browser** | Use the browser you paired through the [extension](docs/chromium.md) | **Stop** on the page, or **Pause access** in the extension |
 
-Sometimes a model replies with raw tool-call markup. DroverHand shows an unusable tool request in the conversation or handoff answer without running a command, even when the markup ends mid-request. Expand the original reply to inspect or copy it. It stays available in exports and activity. Choose **Try again** when the reply can be regenerated.
+Bots can't control an iPhone or iPad. Linux needs an X11 session to share its screen.
 
-A bot's Look section can generate picture options through an existing image-capable connection. It chooses a model
-from the bot's connection first, then the lowest known price, then catalog order. Tap the quiet **Made with** line
-to choose another image model in place. If none is available, provider links open **Add connection** with that
-provider selected. Key-based OpenAI, Google Gemini, Venice, and compatible image endpoints are supported; plan
-sign-in does not provide image generation.
+A bot can also have a computer of its own. Compose builds a local [sandbox](docs/self-hosting.md#sandboxes) where it can run commands, keep files and use a screen. You can watch, open its terminal or take over. When it needs a password, a secure card sends the value straight to the sandbox screen and keeps it out of the conversation and the model.
 
-### Tools
+### Tools and skills
 
-You can connect an MCP server without authentication or use a header or sign-in. DroverHand encrypts stored headers. If a server changes a tool's definition, DroverHand marks that tool's grants for review.
-
-Built-in tools include time, web page reading, memory notes, a private game plan, handoffs, crew management, and
-outbound phone calls. Web search uses the search service you configure. Image creation uses an image-capable model from any connection in the space.
-
-Compose builds a local sandbox image. In **Crew**, choose **Sandbox** beside the bot to set up its computer. See the [sandbox guide](docs/self-hosting.md#sandboxes) for provider options and network limits. A bot with a sandbox can run commands, read and write files, and send files back to you.
-
-If the sandbox has a screen, the bot can use it and hand it over when you need to act, such as signing in. For one value in one field, the bot asks in a secure card instead: the value goes straight to the sandbox screen and never enters the conversation or the bot's model context. You can click or drag with a mouse or touch, long-press to right-click, and scroll with two fingers. Held buttons release after 10 seconds idle or 60 seconds total. The screen queues up to eight waiting touches and limits input per person and space.
-
-A secure card keeps the run and shared screen waiting until its submission finishes. If the server stops after the value may have been typed, recovery reports that typing was not confirmed and never types the value again.
-
-Open a bot's sandbox page to watch its screen, use its terminal, pause or resume it, rebuild it, or turn it off. Uploads need a writable directory. If the destination is unavailable, DroverHand returns HTTP 503 with `storage_unavailable` and asks you to contact the server administrator. When upgrading, check that `Files__Path` points to the persistent upload volume.
+- **Tool servers.** Connect an MCP server from the ready list or by address, with a header, a sign-in or no authentication. You can also turn an OpenAPI description into tools. If a server changes a tool, DroverHand marks its grants for review.
+- **Built-in tools.** Web pages and search, memory, knowledge, image creation, phone calls, handoffs and crew management. Web search uses the service you configure.
+- **Skills.** Write a how-to once and give it to any bot. A skill is a `SKILL.md` file, and a bot can suggest one for you to review.
+- **Knowledge.** Keep linked pages that bots can search and read. Share a base or attach it to a project.
+- **Extensions.** One JSON file can carry a tool server, themes and rules. You review its contents before importing it.
 
 ### Models and cost
 
-Use the built-in hosted provider, or any server that speaks the chat completions API, including one on your own network. You can pick a named provider, paste a key, or sign in where the provider offers it. You can set fallback models for a whole space or for one bot. Streamed replies keep their final token totals, including on Anthropic connections. The Usage screen shows cost per run and per bot.
+Connect a hosted provider with a key, sign in where the provider offers it, or use any server that speaks the chat completions API, including one on your own network. Set fallback models for a space or a bot. **Usage** shows tokens and cost by bot and model.
 
-### Memory, routines, rules, and extensions
+### Memory and initiative
 
-- **Memory.** A bot keeps notes per person. You can read, search, edit, remove, restore, and save them from the conversation, write notes once for all of your bots, and bring notes in from a text or a file after a review. On your own server, bots also learn from private conversations through [Mem0](docs/self-hosting.md#memory-service) and recall facts in later chats, each with the day it was learned. Your lead can recall what your other bots learned, except the ones you keep private.
-- **Why did my lead bring this up?** Choose **Why this?** on a message to see the reason and any items behind it. Open **Initiative** from the bot menu or the bot’s page. **What your lead is keeping track of** lists open items, their sources and the next check. Edit an item, mark it done or dismiss it there. **On its own** shows recent checks, costs and overnight changes. Turn on **Quiet decisions only** to see why your lead stayed quiet. In a private main chat, try “stop telling me about parking”, “less of this” or “only in the morning”. You’ll see what would change before you choose whether to save it.
-- **Initiative.** One bot at a time thinks ahead for a person in a space: their lead. The first bot they write to takes the role and says so once, with buttons for its settings and to turn it off. Quiet hours and an 08:00 weekday brief start in the device's own time zone without opening settings. They can move the role to another, and it moves by itself when the lead is paused, removed or no longer allowed. The person's bots share one private game plan, which belongs to the person, so removing a bot loses nothing. Each of those bots is given what is open for the person, with the name of the bot that noticed it. The person can keep any bot except the lead private on its Memory page, and it then adds and reads nothing. The person chooses whether the lead stays off, suggests, drafts, or acts within its existing grants, what it may read, quiet hours, a brief time, and a daily limit on what their bots do on their own: $5 by default, another amount, a number of tokens, or no limit. Chat and routines are not counted. Today's use stays visible and matches Usage. A call without a price counts as nothing through a personal plan or the person's own server; any other one uses up a cost limit, and the page says so. The person can read, add, change, and remove every plan entry on the bot's page. The lead thinks ahead for the person on its own, started by a change or by their brief time and never by a blind timer: a check in code, with no model call, notes what happened (new messages in their conversations with any of their bots, a run that failed, a request nobody answered, an accepted signed call, a change in a read tool they marked, a new, moved or removed item in a supported calendar or mailbox they signed in to, or a plan entry that changed or came due), and a planning pass runs only when something did, at most once in 30 minutes. The lead says once that it checks the calendar or the mail, and the person can stop either. Only ids, times and short titles are kept. A pass is an ordinary run as that person in a hidden conversation that never appears in a list, and their level decides what it may do: suggest offers only tools that read and the plan, draft turns every other call into a request for their approval, and act uses the grants, asking first once the pass has read untrusted text unless they chose otherwise. A reached daily limit stops passes until midnight where the person is, and the page says when they start again, and "Pause for today" stops them until midnight where the person is. The lead also reaches out first, in the person's main conversation with it, as a message marked "On its own" with a push through the usual channels: a morning brief at their brief time (today's calendar, what needs them, what was prepared overnight, up to three suggestions, and nothing at all when there is nothing to say), heads-ups, and ready drafts. Quiet hours hold pushes and heads-ups until they end, and a message with a later time is held until then. At the draft level a prepared draft is the existing approval card and nothing goes out without the person's tap. The same thing is not sent twice in a week, each promise or expected reply is raised once, with where it came from, and again only when its source or due time changes, one that was settled is not raised, something somebody owes the person is looked for at its due time and called missing only after its source was read again, and Useful and Less of this on each message, with Not now and Stop reminding me about this on an open loop, tell the next pass what to leave out. Owners and admins can turn initiative off for one bot.
-- **Overnight review.** During quiet hours your lead checks for missed promises and links related reminders. It leaves out personal chats and bots you keep private. Your plan updates automatically. Choose whether to review changes to each bot's notes first. You can undo changes for seven days.
-- **Routines.** Give the bot a prompt, a cron schedule, and a time zone, or have another system deliver a signed call. An owner or admin can pause incoming calls without losing the address or its history. The server caps the calls each routine accepts in a UTC day and gives editors a delivery log that stores no request bodies. Each run starts a new conversation or continues the last one.
-- **Rules.** Per-bot rules that redact text, ask first, block a call, or stop the run. Starters cover "ask before anything that writes", card numbers and keys, and quiet hours. If you mention a standing rule in a conversation, DroverHand can suggest saving it. A card under your message asks with Yes and No, then becomes one line, Rule added or Rule not added. You can add it with one press. Removing a rule offers Undo, even after you leave the bot editor.
-- **Extensions.** An extension is a JSON file that can include a tool server, themes, rules, and extension settings. You can review its contents before importing. After import, grant the tools, add rules to bots, or choose a theme yourself.
-- **Bot files.** Save a bot from its menu and import it from **Crew**. You can review its full instructions before importing. The imported bot starts paused with the same tools as a new bot.
+- **Memory.** A bot keeps notes for each person. You can read, edit, remove and restore them. On your own server, bots also learn from private conversations through [Mem0](docs/self-hosting.md#memory-service).
+- **Initiative.** One bot leads for you. It can watch for missed promises, upcoming events and failed runs, write a morning brief and prepare drafts. You choose whether it stays off, suggests, drafts or acts, and set quiet hours and a daily limit. **Why this?** explains any message it starts.
+- **Overnight review.** During quiet hours your lead looks back over the day and tidies its plan. You can undo its changes for seven days.
+- **Routines.** Run a prompt on a schedule or from a signed webhook. Pause it, cap its calls and review its deliveries.
+- **Rules.** Redact text, ask first, block a call or stop a run. Say a standing rule in a chat and DroverHand offers to save it.
 
-### Apps
+## Apps
 
-The apps share [React and React Native code](client/README.md). The Python server serves the browser build at `/`. You can install it from your browser and enable notifications.
+Every app shows the same screens from [shared React and React Native code](client/README.md). All of them are previews.
 
-Screen headers show where you are, where Back takes you, and which actions you can take. Empty and error states tell you what's missing or what you can do next. Controls have a minimum height of 44 px with touch and 32 px with a desktop pointer. Each screen shows at most one primary action at rest.
+| Device | Get it | Calls with a bot | Lets bots use the device |
+| --- | --- | :---: | :---: |
+| **Browser** | Open your server's address. You can install it and turn on notifications. | Yes | With the [extension](docs/chromium.md) |
+| **Android 7+** | [APK](https://github.com/Forrest-Technologies/droverhand/releases?q=android-play&expanded=true). Take `droverhand-direct` or `droverhand-play`, then stay with it: [they are signed with different keys](client/android/README.md#public-android-prerelease). | Yes | With the [companion](#android-companion) |
+| **iPhone and iPad, iOS 17+** | TestFlight, for internal testers | Yes | No |
+| **macOS 14+, Apple silicon** | [Notarized DMG](https://github.com/Forrest-Technologies/droverhand/releases?q=macos&expanded=true) | Yes | Yes, screen from macOS 14.4 |
+| **Windows, x64 and ARM64** | [Installer](https://github.com/Forrest-Technologies/droverhand/releases/tag/windows). It is not signed, so SmartScreen warns first. | Yes | Yes |
+| **Linux, x64 and ARM64** | [`.deb` for Ubuntu 24.04 or an archive](https://github.com/Forrest-Technologies/droverhand/releases/tag/linux) | No | Yes, screen on X11 |
 
-Open a project or bot from its card. Extension cards show their tools, themes, and rules. Connection cards show the current status, with actions under **More**. Use the header to add a connection or import an extension. A dialog opens when you replace a key or header. A project page shows its instructions, conversations, and files. Create a project from a dialog or open its edit sheet to change its name and instructions.
+Merges to `develop` that change the client update these previews. The [Android](client/android/README.md), [iOS and Mac](docs/ios-release.md), [Windows](client/windows/README.md) and [Linux](client/linux/README.md) guides cover builds and releases.
 
-#### Android
+On Android you can share text, links, pictures and documents into DroverHand and reply from a notification. Notifications leave message text out until you change **Notification previews** in Settings.
 
-The Android preview is a signed APK on the [releases page](https://github.com/Forrest-Technologies/droverhand/releases)
-for Android 7 or later. You can share text, links, pictures, and documents into DroverHand from other apps, and a share
-opened on a cold start still reaches the share screen. If one shared item cannot be read, the rest still arrive and the
-screen says how many were left out. A share is cleared when a session or a server changes.
-See the [Android guide](client/android/README.md#public-android-prerelease) for release details and checksums.
+### Android companion
 
-On Android, expand a notification to read recent replies from a conversation. Updates to the same conversation
-share one notification, and updates from several conversations appear together. Tap a notification to open that
-conversation in its space. On Android 12 or later, unlock your phone to reply from the notification. A sent reply
-joins the stack. If the send cannot be confirmed, the notification keeps what you typed. To show reply text on the
-lock screen, turn on **Show message text on the lock screen** under **Notifications**. It starts off.
+The [companion](companion/android/README.md) is a small second app for Android 11 or later. It offers your phone's screen, notifications, one folder and SIM calls to the bots you choose. Each one is a separate switch and starts off. DroverHand itself asks for no accessibility access.
 
-#### Android companion
-
-The companion is a second, small Android app. It adds a phone's screen, notifications, one chosen folder, and (on
-Android 16+) calls through the phone's own SIM to a bot you already talk to. It is built from Kotlin and Jetpack
-Compose in [companion/android](companion/android/README.md) and never ships inside the main app, so DroverHand itself
-declares no accessibility service.
-
-Every merge to `develop` builds and signs it with the DroverHand Android release key and updates the fixed
-[companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion). The release holds
-`droverhand-companion.apk` and `droverhand-chromium.zip`, each with a SHA-256 file. The same signed APK is the
-`signed-companion-apk` artifact of the
-[Android Play internal workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-play-internal.yml?query=branch%3Adevelop)
-and expires after 30 days. The companion installs beside DroverHand, not over it, and is never submitted to Google Play.
-
-#### Apple devices
-
-The [Apple development host](client/apple/README.md) runs the shared screens for local testing.
-
-#### Windows
-
-The Windows app runs on x64 and ARM64. It has the same screens as the other apps and lets bots use folders or the screen of your computer when you share them. Every merge to `develop` that changes the client updates both installers in the [Windows preview release](https://github.com/Forrest-Technologies/droverhand/releases/tag/windows), each with a SHA-256 file. They are not signed, so Windows SmartScreen warns before the first start. See the [Windows guide](client/windows/README.md).
-
-#### Linux
-
-The Linux app runs on x64 and ARM64. It has the same screens as the other apps, without calls and dictation, and lets bots use folders or the screen of your computer when you share them. Sharing the screen needs an X11 session. Every merge to `develop` that changes the client updates the packages in the [Linux preview release](https://github.com/Forrest-Technologies/droverhand/releases/tag/linux), each with a SHA-256 file. The `.deb` is for Ubuntu 24.04. See the [Linux guide](client/linux/README.md).
-
-#### Browser extension
-
-The [Chromium extension](docs/chromium.md) is available as a sideloadable ZIP with a SHA-256 file from the [companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion). Pair a browser directly with your server, choose which bots can use it and pause access from the toolbar. The guide covers desktop Chromium and Quetta on Android.
+1. Install `droverhand-companion.apk` from the [companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion).
+2. In DroverHand, open **Computers**, choose **Add a computer** and copy the address and code.
+3. Paste them in the companion, pair the phone and turn on what you want to share.
 
 ## Security
 
@@ -177,7 +142,6 @@ We wrote DroverHand so that a bug in feature code shouldn't leak one person's da
 | Isolation | PostgreSQL enforces row-level security on space and user data. The application role cannot bypass those policies. |
 | Tool access | The model sees only granted tools. A space admin can grant a connected tool directly to a bot. Inherited grants can only narrow access. The server checks each call. |
 | Approval | The bot’s approval settings determine when an Ask grant prompts you. Some tools always require approval. |
-
 | Rules | Rules run when a message arrives, before and after a tool call, and before a reply. They match on the tool, its kind, text, built-in patterns (email addresses, card numbers, keys), time of day, or how big the run has grown. A rule can also be one sentence, read by the space's decision model, before a tool or before a reply. A sentence about tools asks a person only for the calls it applies to, or when the check is unsure or fails. The other calls run, and the row records that the check cleared them. |
 | Untrusted text | DroverHand treats tool results, web pages, call summaries, transcripts, and tool descriptions as data. They can't change a grant. |
 | Secrets | DroverHand encrypts model keys, tool headers, and sign-ins with a key ring on your server, and no endpoint returns them. It scrubs known secrets and common token shapes from tool arguments and results before storing them. |
@@ -191,7 +155,101 @@ The design notes behind this table are in [docs/architecture](docs/architecture/
 
 ## Screenshots
 
-These views show the shared React and React Native client running in a browser. The account, bots, messages and activity belong to a disposable sample space.
+Every name, message and number here belongs to a made-up sample space.
+
+### On every device
+
+<table>
+  <tr>
+    <td width="34%" align="center" valign="top">
+      <img src="docs/images/readme/android-chat-dark.png" width="100%" alt="Android phone. Sample captain's chat with a night walk plan and an invitation." /><br />
+      <strong>Android</strong>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <img src="docs/images/readme/companion-dark.png" width="100%" alt="Android companion on a paired phone, with its screen offered to bots." /><br />
+      <strong>Android companion</strong>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <img src="docs/images/readme/iphone-chat-dark.png" width="100%" alt="Placeholder for the iPhone screenshot." /><br />
+      <strong>iPhone</strong>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/readme/android-tablet-dark.png" width="100%" alt="Android tablet. The chat list beside Sample captain's chat." /><br />
+      <strong>Android tablet</strong>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/readme/ipad-chat-dark.png" width="100%" alt="Placeholder for the iPad screenshot." /><br />
+      <strong>iPad</strong>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/readme/windows-call-light.png" width="100%" alt="Windows. A live call with Sample Planner, with captions and call controls." /><br />
+      <strong>Windows</strong>, in a live call
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/readme/linux-chat-light.png" width="100%" alt="Linux. Sample captain's chat with a night walk plan and an invitation." /><br />
+      <strong>Linux</strong>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/readme/mac-chat-dark.png" width="100%" alt="Placeholder for the Mac screenshot." /><br />
+      <strong>macOS</strong>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/readme/conversation-1280-dark.png" width="100%" alt="Browser. Sample captain works on a plan for rain." /><br />
+      <strong>Browser</strong>
+    </td>
+  </tr>
+</table>
+
+### A bot uses an Android phone
+
+Asked about an alarm, **Sample captain** wants to open Clock on a paired phone. You approve it in the chat, and the phone asks
+for its own yes the first time in each conversation.
+
+<table>
+  <tr>
+    <td width="70%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/phone-ask-light.png" />
+        <img src="docs/images/readme/phone-ask-dark.png" width="100%" alt="Sample captain asks to open Clock on Sample phone, with Deny and Approve once." />
+      </picture>
+    </td>
+    <td width="30%" valign="top">
+      <img src="docs/images/readme/phone-clock-dark.png" width="100%" alt="The phone after the bot opened Clock. Alarms at 8:30 and 9:00 are both off." />
+    </td>
+  </tr>
+</table>
+
+### A bot asks before it calls
+
+**Sample scout** wants to call a visitor center. Nothing is dialed until you approve the number and task.
+
+<table>
+  <tr>
+    <td width="74%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/phone-call-1280-light.png" />
+        <img src="docs/images/readme/phone-call-1280-dark.png" width="100%" alt="Desktop view. A card shows the number, time limit, task and first sentence, with Deny and Approve once." />
+      </picture>
+    </td>
+    <td width="26%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/phone-call-360-light.png" />
+        <img src="docs/images/readme/phone-call-360-dark.png" width="100%" alt="Phone view. A card shows the number, time limit, task and first sentence, with Deny and Approve once." />
+      </picture>
+    </td>
+  </tr>
+</table>
+
+### Chats, Crew and bot settings
 
 **Chats** shows the last tool call while the bot works on a follow-up.
 
@@ -280,7 +338,9 @@ Run the [sample scenes](docs/images/readme/scenes.mjs) from the repository root.
 node client/integration/duo-host.mjs --readme
 ```
 
-This starts a temporary database, Python API, worker and local sample model. It captures each screen at 1280 and 360 pixels in light and dark mode, then removes the temporary stack.
+This starts a temporary database, Python API, worker and local sample model. It captures each screen at 1280 and 360 pixels in light and dark mode, then removes the temporary stack. The call card uses a number reserved for fiction, and nothing is dialed.
+
+The [capture guide](docs/images/readme/README.md) covers the phone, tablet and desktop pictures.
 
 </details>
 
@@ -304,10 +364,7 @@ The log prints a one-time setup code. Open [localhost:8080/setup](http://localho
 
 **Connect a tool server.** In **Connections → Tools**, add the server's MCP address. Choose no authentication, a header, or a sign-in. In **Crew**, choose **Tools** beside the bot to grant access.
 
-**Connect a phone provider.** In **Connections → Phone**, add a phone provider and test its key. Grant **Place a
-phone call**, **Check a phone call**, and **Read a call transcript** to a bot. Choose **Ask me first** or **Call without
-asking** for placing calls. The [phone setup guide](docs/phone-calls.md) covers connecting Bland and making the first
-call. Calls are off in the hosted preset.
+**Set up phone calls.** In **Connections → Phone**, add a phone provider and test its key. To call through your own Android phone instead, turn on SIM calling in the [companion](#android-companion). Then give a bot **Place a phone call**, **Check a phone call** and **Read a call transcript**. The [phone call guide](docs/phone-calls.md) covers both. Calls are off in the hosted preset.
 
 **Set up a live avatar.** Connect Simli or Talking Avatar under Voice and choose a face for each bot in its Look settings. See the [live avatar setup](docs/self-hosting.md#live-avatars).
 
@@ -345,8 +402,14 @@ The last command assumes a configured server. It serves the browser build from `
 flowchart LR
     subgraph clients["Shared React clients"]
         web["Browser<br/>React"]
-        desktop["Windows and Linux"]
-        mobile["Android & Apple apps<br/>React Native"]
+        desktop["Windows, macOS and Linux"]
+        mobile["Android, iPhone and iPad<br/>React Native"]
+    end
+
+    subgraph devices["Devices you pair"]
+        companion["Android companion<br/>screen, folder, SIM calls"]
+        computer["Your computer<br/>screen and folders"]
+        extension["Browser extension"]
     end
 
     subgraph server["DroverHand server (Python 3.13)"]
@@ -362,10 +425,14 @@ flowchart LR
     mcp["MCP tool servers"]
     sandbox["Sandbox provider<br/>optional"]
     search["Web search service<br/>optional"]
+    phone["Phone provider<br/>optional"]
 
     web <--> api
     desktop <--> api
     mobile <--> api
+    companion <-->|"Jobs and results"| api
+    computer <--> api
+    extension <--> api
     api <-->|"Messages and run events"| db
     workers <-->|"Jobs and progress"| db
     workers --> engine
@@ -376,6 +443,7 @@ flowchart LR
     engine --> mcp
     engine --> sandbox
     engine --> search
+    engine --> phone
 ```
 
 When you send a message, the API records it and queues a run. A worker loads the bot’s instructions and grants, calls the model through the [agent runtime](backend/drover/agents), and checks tool calls. The client follows the event stream and can resume from its last event after a disconnect.
