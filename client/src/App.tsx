@@ -37,6 +37,7 @@ import AppearancePanel from './AppearancePanel'
 import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSetting from './WorkspaceSettings'
+import FileStorageSetting from './FileStorageSetting'
 import MemoryModelsSetting from './MemoryModelsSetting'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
 import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
@@ -696,7 +697,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setBook(incoming?.tab === 'Knowledge' ? { base: incoming.base, page: incoming.page } : {})
         setKept(incoming?.tab === 'Pages' ? incoming.page : undefined)
         if (incoming?.tab === 'Settings') {
-            if (incoming.panel === 'rules' && !canManage) setUnavailable('These settings aren’t available in this space.')
+            if ((incoming.panel === 'rules' || incoming.panel === 'storage') && !canManage) setUnavailable('These settings aren’t available in this space.')
             else setPanel(incoming.panel)
             visit(settingsPath(incoming.panel), true)
         }
@@ -1406,6 +1407,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     )}
                     <SpacePreferences request={request} manage={canManage} space={space.name} />
                     <WorkspaceSetting panel="Fallback models" request={request} manage={canManage} space={space.name} />
+                    <FileStorageSetting request={request} manage={canManage} space={space.name} />
                     <Usage request={request} manage={canManage} bots={bots} show={show} />
                     <SpaceRoutines
                         request={request}

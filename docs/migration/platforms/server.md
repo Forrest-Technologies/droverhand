@@ -92,7 +92,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | 5 | Implemented |
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | 8 | Implemented |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | 2 | Implemented |
-| [Choose and test a destination for new space files](../capabilities.md#spacefile-storage) | 3 | Missing |
+| [Choose and test a destination for new space files](../capabilities.md#spacefile-storage) | 3 | Implemented |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | 13 | Partial |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 8 | Implemented |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Implemented |

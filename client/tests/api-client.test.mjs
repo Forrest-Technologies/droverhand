@@ -546,6 +546,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...systemStatusActions,
         'startChat', 'yourChats', 'providerLimits',
         'spaceThemes', 'deviceTheme', 'keepBotPrivate',
+        'fileStorage', 'testFileStorage', 'saveFileStorage',
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {

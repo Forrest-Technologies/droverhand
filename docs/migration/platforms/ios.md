@@ -8,7 +8,7 @@ Open license reviews: `socketrocket-patents-v2`, `hermes-llvh-embedded-texts`, `
 
 Shared features use one implementation. Host evidence is blank where nobody recorded a check on iOS itself.
 
-30 of 100 capabilities have a gap here.
+29 of 100 capabilities have a gap here.
 
 ## Gaps
 
@@ -36,7 +36,6 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Partial | Wave 41 adds lifecycle controls, commands and screen input. Wave 57 adds an interactive terminal and live screen with exclusive takeover, and falls back to commands and snapshots. The signed-in client registers sandboxLiveScreen and sandboxTerminal. Browser checks used simulated streams. Real providers, devices and end-to-end streaming remain open. This work is not in a published build. | [sandbox](../work-packages.md#sandbox) |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Wave 41 adds masked secret management. Verify secret rotation and binding with a real sandbox. | [sandbox](../work-packages.md#sandbox) |
 | [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | Missing | Missing at the Wave 38 baseline. Wave 37 has since merged. The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification. | [computers-page](../work-packages.md#computers-page) |
-| [Choose and test a destination for new space files](../capabilities.md#spacefile-storage) | Missing | The server supports local, S3, Azure Blob and WebDAV storage. DROVER-107 tracks the space settings screen and connection test. | [space-automation](../work-packages.md#space-automation) |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Searchable presets and personal sign-in are on develop. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation. | [models-admin](../work-packages.md#models-admin) |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | The shared editor is on develop. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method. | [tools-admin](../work-packages.md#tools-admin) |
 | [Themes added by an extension](../capabilities.md#accountextension-themes) | Partial | Wave 56 applies validated type and motion tokens from accepted themes, with reading scale and reduced-motion overrides. Verify Appearance against a running server, native storage on restart, and devices. This work is not in a published build. | [settings-status](../work-packages.md#settings-status) |
@@ -104,6 +103,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Implemented | Sample in an app |  |
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Implemented | Sample in an app |  |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Implemented | Sample in an app |  |
+| [Choose and test a destination for new space files](../capabilities.md#spacefile-storage) | Implemented | Sample in an app |  |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Implemented | Running server |  |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Implemented | Sample in an app |  |
 | [Memory models for the whole server](../capabilities.md#modelsmemory-models) | Implemented | Sample in an app |  |

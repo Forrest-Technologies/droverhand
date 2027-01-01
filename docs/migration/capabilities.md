@@ -1006,13 +1006,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.file-storage
 
-**Choose and test a destination for new space files.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Choose and test a destination for new space files.** .NET: missing. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: The server supports local, S3, Azure Blob and WebDAV storage. DROVER-107 tracks the space settings screen and connection test.
+- Gap: Verify Storage against a running server with each provider, and check the native apps on devices.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_file_storage_routes_postgres.py](../../backend/tests/test_file_storage_routes_postgres.py), [backend/tests/test_file_destinations_postgres.py](../../backend/tests/test_file_destinations_postgres.py)
-- Current source: [backend/drover/files/storage_routes.py](../../backend/drover/files/storage_routes.py)
+- Evidence, 2026-12-31: Chromium sample covers choosing, testing and saving file storage, refusals, discarding a draft and a member without access, at 360 and 1280 px in light and dark. No running server, real provider or physical device. [client/browser/fileStorage.mjs](../../client/browser/fileStorage.mjs)
+- Tests: [client/browser/fileStorage.mjs](../../client/browser/fileStorage.mjs), [client/tests/file-storage.test.mjs](../../client/tests/file-storage.test.mjs), [backend/tests/test_file_storage_routes_postgres.py](../../backend/tests/test_file_storage_routes_postgres.py), [backend/tests/test_file_destinations_postgres.py](../../backend/tests/test_file_destinations_postgres.py)
+- Current source: [client/src/FileStorageSetting.tsx](../../client/src/FileStorageSetting.tsx), [client/src/fileStorage.ts](../../client/src/fileStorage.ts), [client/src/fileStorageHandlers.ts](../../client/src/fileStorageHandlers.ts), [backend/drover/files/storage_routes.py](../../backend/drover/files/storage_routes.py)
 - Server operations: `GetFileStorage`, `SetFileStorage`, `TestFileStorage`
+- Client actions: `fileStorage`, `testFileStorage`, `saveFileStorage`
 
 ## Models
 

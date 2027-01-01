@@ -6,10 +6,10 @@
 
 | State | .NET | Wave 4 | develop |
 | --- | --- | --- | --- |
-| Implemented | 113 | 52 | 78 |
+| Implemented | 113 | 52 | 79 |
 | Partial | 5 | 18 | 29 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 12 | 62 | 25 |
+| Missing | 12 | 62 | 24 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 7 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
@@ -43,6 +43,7 @@ Wave 4 is the historical React preview. develop is the current baseline.
 | [Defaults for new and existing bots](capabilities.md#spacebot-defaults) | Missing | Implemented |
 | [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Missing | Implemented |
 | [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Implemented |
+| [Choose and test a destination for new space files](capabilities.md#spacefile-storage) | Missing | Implemented |
 | [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Missing | Implemented |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Missing | Implemented |
 | [Memory models for the whole server](capabilities.md#modelsmemory-models) | Missing | Implemented |
@@ -89,15 +90,14 @@ These are new work, not regressions.
 - [Knowledge bases of linked pages](capabilities.md#botsknowledge)
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries)
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets)
-- [Choose and test a destination for new space files](capabilities.md#spacefile-storage)
 
 ## Test levels
 
 | Highest level on record | Capabilities |
 | --- | --- |
 | None | 12 |
-| Offline tests | 40 |
-| Sample in an app | 63 |
+| Offline tests | 39 |
+| Sample in an app | 64 |
 | Running server | 24 |
 | Physical device | 0 |
 | Real service | 0 |
@@ -107,7 +107,7 @@ These are new work, not regressions.
 | Source | Entries | Mapped |
 | --- | --- | --- |
 | [v1 operations](../../contracts/openapi/v1.json) | 414 | 414 |
-| [Client actions](../../client/src/actions.ts) | 379 | 379 |
+| [Client actions](../../client/src/actions.ts) | 382 | 382 |
 | [Bot settings](../../client/bot-editor-inventory.json) | 77 | 77 |
 | Old routes | 35 | 35 |
 
