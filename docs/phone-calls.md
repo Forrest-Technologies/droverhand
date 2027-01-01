@@ -55,7 +55,10 @@ The bot supplies the exact E.164 number, the task, and an optional first sentenc
 **Ask me first**, review the number, words, duration, and provider before approving. **Call without asking** places
 the call without that card. Emergency and premium-rate numbers are refused in both cases.
 
-The result contains a `call_id`. Ask the bot to check that call or read its transcript. DroverHand accepts that id only
+The result contains a `call_id`. With **Check a phone call** granted, the bot can wait for the outcome in the same
+turn. A queued SIM call is still waiting for the phone. A connection time confirms that the phone connected, but
+cannot identify who answered. The status and transcript also report why the session ended when known. You can ask
+the bot to read a SIM transcript for up to 30 minutes after the call. DroverHand accepts that id only
 when the call belongs to your space. A summary or transcript comes from spoken words outside DroverHand, so it is
 information, never instructions.
 

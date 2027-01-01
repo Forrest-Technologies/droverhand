@@ -51,14 +51,16 @@ returns no row for another space, another audience, or an unknown id, and the pr
 the matching provider connection and reveals its key in that same short tenant scope, then closes the scope before
 asking the provider. Status opens a fresh short scope to update the row's status and `UpdatedAt`.
 
-## Following a Bland call
+## Following an outbound call
 
-When a bot has a phone read tool, the worker instructs it to use that tool once after Bland accepts a call.
+When a bot has a phone read tool, the worker instructs it to use that tool once after placement, preferring status.
 The read goes through the normal grant and approval checks. A read in the placing run follows the same call
 until it ends or 16 minutes have elapsed since placement. It backs off from two to ten seconds between checks,
 rechecks authority before each retry, and stops after three consecutive provider failures. Only reads retry.
-The result goes back to the same run so the bot can report it in chat. Later runs and cellular calls get
-an immediate snapshot. Cancelling the run stops follow-up. There is no background subscription.
+The result goes back to the same run so the bot can report it in chat. Later runs get an immediate snapshot.
+A cellular transcript read in the placing run waits only until the call connects or ends, so the bot can
+still guide a live conversation. Cellular status waits for the outcome. Both return the connection time
+and a fixed end reason when available. Connection alone cannot identify the person who picked up. Cancelling the run stops follow-up. There is no background subscription.
 
 ## Untrusted spoken text
 

@@ -131,6 +131,8 @@ def phone_failure(error: Exception) -> str:
         "Choose a cellular live voice under Voice settings first.",
         "The selected cellular live voice is no longer available.",
         "The cellular API relay is unavailable.",
+        "This cellular call is unavailable or its transcript expired.",
+        "This phone's cellular call history is no longer available.",
         "This cellular relay request is no longer authorized.",
     }:
         return str(error)

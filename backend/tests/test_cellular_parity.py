@@ -551,6 +551,7 @@ async def test_a_goodbye_is_paced_out_before_the_disconnect_byte() -> None:
     closed.set()
     assert await waiting is None
     assert calls.failed is False and wire.closed
+    assert calls.reason == "assistant_requested_disconnect"
 
 
 async def test_a_bot_call_whose_voice_stays_silent_for_five_seconds_fails() -> None:
@@ -712,6 +713,7 @@ async def test_a_provider_error_during_a_live_bot_call_ends_it_as_failed(
     assert world.wire.closed
     assert await world.status() == "failed"
     details = await world.queue.tool_read(world.context, f"sim-{world.context.tool_call.hex}")
+    assert details.end_reason == "voice_session_error"
     assert details.completed and "secret" not in json.dumps(
         [turn.text for turn in details.transcript]
     )
@@ -868,6 +870,8 @@ async def test_a_handset_that_stops_taking_audio_ends_the_call_as_failed(
         await serving
     assert world.wire.closed
     assert await world.status() == "failed"
+    details = await world.queue.tool_read(world.context, f"sim-{world.context.tool_call.hex}")
+    assert details.end_reason == "handset_send_failed"
 
 
 async def test_a_call_that_reaches_its_time_limit_is_cancelled_and_recorded_as_failed() -> None:
@@ -885,6 +889,7 @@ async def test_a_call_that_reaches_its_time_limit_is_cancelled_and_recorded_as_f
     # Cancelled: no goodbye is played and no disconnect is asked of the handset.
     assert rest == []
     assert calls.failed is True and wire.closed
+    assert calls.reason == "time_limit"
 
 
 async def test_automatic_and_pinned_sim_voice(
@@ -909,3 +914,35 @@ async def test_automatic_and_pinned_sim_voice(
     )
     with pytest.raises(PhoneToolError, match="no longer available"):
         await relay._choice(world.context, None)
+
+
+async def test_cellular_deadline_gives_one_warning_and_keeps_audio_flowing() -> None:
+    timing = FakeTiming()
+    calls = _Calls(_BOT_REQUEST)
+    session = _session(Wire(), calls, timing)
+    _, offer = _offer()
+    standing = await calls.standing(offer)
+    assert standing is not None
+
+    async def frames() -> AsyncIterator[bytes]:
+        yield b"first"
+        timing.advance(45)
+        yield b"second"
+        yield b"third"
+
+    events = [event async for event in session._observed(offer, standing, frames(), warn_at=40)]
+    assert events[0] == b"first" and events[2:] == [b"second", b"third"]
+    assert isinstance(events[1], dict) and events[1]["type"] == "guidance"
+    assert "say goodbye" in str(events[1]["text"])
+
+
+async def test_abnormal_phone_disconnect_is_not_a_successful_goodbye(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    world = await _world(database, app_pool)
+    serving = await world.answered(await world.place())
+    world.phone.inputs.put_nowait({"type": "websocket.disconnect", "code": 1006})
+    async with asyncio.timeout(5):
+        await serving
+    details = await world.queue.tool_read(world.context, f"sim-{world.context.tool_call.hex}")
+    assert details.status == "failed" and details.end_reason == "handset_connection_lost"

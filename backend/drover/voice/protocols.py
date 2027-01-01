@@ -76,6 +76,8 @@ class PhoneCallDetails:
     answered_by: str | None
     summary: str | None
     transcript: tuple[PhoneCallTurn, ...]
+    connected_at: str | None = None
+    end_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

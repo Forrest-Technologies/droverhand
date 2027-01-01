@@ -363,6 +363,8 @@ def _details(value: PhoneCallDetails) -> dict[str, object]:
         "duration_seconds": value.duration_seconds,
         "answered_by": value.answered_by,
         "summary": value.summary,
+        "connected_at": value.connected_at,
+        "end_reason": value.end_reason,
         "transcript": [
             {"speaker": turn.speaker, "text": turn.text, "spoken_at": turn.spoken_at}
             for turn in value.transcript
@@ -400,6 +402,8 @@ def _read_details(value: object) -> PhoneCallDetails:
         _optional_text(value, "answered_by", 200),
         _optional_text(value, "summary", 200_000),
         tuple(parsed),
+        _optional_text(value, "connected_at", 64),
+        _optional_text(value, "end_reason", 64),
     )
 
 
