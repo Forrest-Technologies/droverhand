@@ -648,6 +648,8 @@ class Runtime:
             )
             return [await reader.describe(m) for m in opened] if reader else opened
 
+        governor.screen_vision = model_reads_images
+        governor.screen_meter = Meter(self.pool, claim, self.policy, selected)
         governor.browser_vision = model_reads_images and row["screen_reader"] is None
         tools, approvals = await governor.prepare()
         offered = {tool.name for tool in tools if not tool.defined_by_server}
