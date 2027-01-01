@@ -837,6 +837,27 @@ test("a request the server ended leaves a sentence until it was read or another 
     }
 });
 
+test("disconnect clears an unread expired request from the toolbar and popup", async t => {
+    const { browser, server } = await connectedBrowser();
+    let badge, title;
+    browser.chrome.action = {
+        setBadgeText: async value => { badge = value.text; },
+        setTitle: async value => { title = value.title; },
+    };
+    try {
+        hurry(t);
+        server.planHeartbeats("job-unread", [200, 410]);
+        server.queue(asking, { id: "job-unread" });
+        await waitUntil(() => badge === "!");
+        await disconnect(browser);
+        assert.deepEqual([badge, title, (await stateOf(browser)).notice],
+            ["", "DroverHand Browser: Not connected", null]);
+    } finally {
+        t.mock.restoreAll();
+        await cleanup(browser);
+    }
+});
+
 test("a browser whose site access was taken away says so, stops asking the server and goes on once it is back", async () => {
     let granted = true;
     let added;
