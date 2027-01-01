@@ -369,6 +369,10 @@ class OpenAIResponsesClient(FixedProviderClient):
                 async for data in _sse(response):
                     event = _object(json.loads(data))
                     kind = event.get("type")
+                    if kind == "codex.rate_limits" and self._plan:
+                        if self.transport.quotas:
+                            self.transport.quotas.codex(event.get("rate_limits"))
+                        continue
                     # Signed-in plans stream even a single answer. Keep the cost of
                     # an unfinished attempt without publishing its partial text.
                     if single_attempt.get() and kind in ("response.incomplete", "response.failed"):

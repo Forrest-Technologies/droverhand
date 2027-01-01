@@ -4270,6 +4270,12 @@
           "since": {
             "format": "date-time",
             "type": "string"
+          },
+          "usageByModel": {
+            "items": {
+              "$ref": "#/components/schemas/UsageByModel"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -9999,6 +10005,54 @@
         ],
         "type": "object"
       },
+      "ProviderLimits": {
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "personal": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "refresh": {
+            "enum": [
+              "live",
+              "partial",
+              "runs",
+              "unavailable"
+            ],
+            "type": "string"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/QuotaWindow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "connection",
+          "personal",
+          "model",
+          "windows",
+          "refresh"
+        ],
+        "type": "object"
+      },
       "PushDeviceQuery": {
         "description": "Names a device by its push service address, to ask whether it is on or to turn it off.",
         "properties": {
@@ -10175,6 +10229,53 @@
           "start",
           "end",
           "timeZone"
+        ],
+        "type": "object"
+      },
+      "QuotaWindow": {
+        "properties": {
+          "checkedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "maximum": {
+            "format": "int64",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "remaining": {
+            "format": "int64",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "remainingPercent": {
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "resetsAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "checkedAt",
+          "resetsAt",
+          "remainingPercent",
+          "remaining",
+          "maximum"
         ],
         "type": "object"
       },
@@ -15611,6 +15712,102 @@
         "required": [
           "trust",
           "protocolMode"
+        ],
+        "type": "object"
+      },
+      "UsageByModel": {
+        "description": "Calls grouped by provider, connection, model, currency and rate tier. Plan equivalents are estimates and never contribute to cost. Cached tokens are included in input.",
+        "properties": {
+          "cachedTokens": {
+            "format": "int64",
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "calls": {
+            "format": "int64",
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "connection": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cost": {
+            "format": "double",
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "included": {
+            "type": "boolean"
+          },
+          "inputTokens": {
+            "format": "int64",
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "outputTokens": {
+            "format": "int64",
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "unpricedCalls": {
+            "format": "int64",
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "wouldHaveCost": {
+            "format": "double",
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "connection",
+          "model",
+          "currency",
+          "included",
+          "cost",
+          "wouldHaveCost",
+          "calls",
+          "unpricedCalls",
+          "inputTokens",
+          "outputTokens",
+          "cachedTokens"
         ],
         "type": "object"
       },
@@ -30908,6 +31105,41 @@
           }
         },
         "summary": "A bot's most expensive runs in a period, and a total for the runs in conversations the caller cannot open.",
+        "tags": [
+          "UsageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/usage/limits": {
+      "get": {
+        "operationId": "GetProviderLimits",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderLimits"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Read your plan limits and, for administrators, shared API throughput.",
         "tags": [
           "UsageEndpoints"
         ]

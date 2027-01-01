@@ -516,7 +516,9 @@ class Runner:
                 claim.space,
                 claim.user,
             )
+            cancelled = row["cancel_requested_at"] is not None
             # A live input owner holds the session lock checked by sys.claim_runs.
+            # Leave cancelled private requests claimed for _finish to deny with the run.
             # Resume an abandoned request once with a safe outcome. Never retry delivery.
             await work.connection.execute(
                 """UPDATE tool_calls SET
@@ -525,10 +527,11 @@ class Runner:
                 result=CASE WHEN tool_name='conversation_request_input' THEN '{"status":"unavailable"}'::jsonb
                     ELSE '{"typed":false,"note":"The value was not confirmed typed."}'::jsonb END
                 WHERE run_id=$1 AND status='claimed'
-                AND tool_name IN ('computer.ask_secret','computer_ask_secret','conversation_request_input')""",
+                AND (tool_name IN ('computer.ask_secret','computer_ask_secret')
+                     OR (tool_name='conversation_request_input' AND NOT $2))""",
                 claim.run,
+                cancelled,
             )
-            cancelled = row["cancel_requested_at"] is not None
 
             if row["board_number"] is not None and not await board_runs.current(
                 work, row, self.policy
@@ -1067,9 +1070,37 @@ class Runner:
                 storable(json.dumps(error)) if error else None,
                 json.dumps(asdict(step.context)) if step and step.context else None,
             )
-            await work.connection.execute(
-                "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
-            )
+            quotas = claim.calls.quotas
+            if quotas and quotas.windows and quotas.generation:
+                # Publish in the existing round trip, fenced to the login or key that made the call.
+                await work.connection.execute(
+                    """WITH shared AS (
+                      UPDATE model_connections SET quota_windows=$4::jsonb
+                      WHERE id=$2 AND secret_id=$3 AND $5::boolean
+                        AND coalesce(quota_windows->>'checkedAt','') < $4::jsonb->>'checkedAt'
+                    ), personal AS (
+                      UPDATE model_connection_credentials SET quota_windows=$4::jsonb
+                      WHERE model_connection_id=$2 AND quota_generation=$3 AND NOT $5::boolean
+                        AND audience_user_id=$6 AND status='active'
+                        AND coalesce(quota_windows->>'checkedAt','') < $4::jsonb->>'checkedAt'
+                    ) UPDATE threads SET last_activity_at=now() WHERE id=$1""",
+                    claim.thread,
+                    quotas.connection,
+                    quotas.generation,
+                    json.dumps(
+                        {
+                            "checkedAt": max(str(w["checkedAt"]) for w in quotas.windows.values()),
+                            "windows": list(quotas.windows.values()),
+                            "model": quotas.model,
+                        }
+                    ),
+                    quotas.kind == "openai",
+                    claim.user,
+                )
+            else:
+                await work.connection.execute(
+                    "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
+                )
             if row["parent_run_id"] and status != "waiting":
                 await append_note(work, claim.run)
             if status in {"failed", "cancelled"}:

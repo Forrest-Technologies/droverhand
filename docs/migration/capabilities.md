@@ -230,7 +230,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 - Tests: [client/tests/approval-fields.test.mjs](../../client/tests/approval-fields.test.mjs), [client/tests/timestamp.test.mjs](../../client/tests/timestamp.test.mjs), [client/tests/approvals.test.mjs](../../client/tests/approvals.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
 - Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ApprovalDetails.tsx](../../client/src/ApprovalDetails.tsx), [client/src/approvalFields.ts](../../client/src/approvalFields.ts), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
-- Server operations: `DecideToolCall`
+- Server operations: `DecideToolCall`, `ListPrivateInputs`, `GetPrivateInput`, `SubmitPrivateInput`, `DeclinePrivateInput`, `RevokePrivateInput`
 - Client actions: `answer`
 
 ### chat.takeover
@@ -1161,11 +1161,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Usage by bot and the costliest runs.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/crew-usage.test.mjs](../../client/tests/crew-usage.test.mjs)
-- Current source: [client/src/Usage.tsx](../../client/src/Usage.tsx)
+- Current source: [client/src/Usage.tsx](../../client/src/Usage.tsx), [client/src/UsageLimits.tsx](../../client/src/UsageLimits.tsx), [client/src/UsageOverview.tsx](../../client/src/UsageOverview.tsx)
 - Old source: [src/Drover.Native/Pages/Usage/UsagePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Usage/UsagePage.cs), [src/Drover.Native/Pages/Usage/UsageTable.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Usage/UsageTable.cs)
 - Old routes: `/usage`
-- Server operations: `GetRunUsage`, `GetCrewUsage`, `ListCostliestRuns`
-- Client actions: `crewUsage`, `usage`
+- Server operations: `GetRunUsage`, `GetCrewUsage`, `GetProviderLimits`, `ListCostliestRuns`
+- Client actions: `crewUsage`, `providerLimits`, `usage`
 - Related issues: [#203](https://github.com/Forrest-Technologies/droverhand/issues/203)
 
 ### system.status

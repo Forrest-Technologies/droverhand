@@ -23,7 +23,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.git.command import GitCommandAccess, GitCommands, scrub
 from drover.ids import uuid7
 from drover.policy import Policy
-from drover.runs.screen import HANDOVERS, SECRET_REQUESTS
+from drover.runs.screen import HANDOVERS, SECRET_REQUESTS, release_screen
 from drover.sandboxes.contracts import SandboxInput
 from drover.sandboxes.desktop import DISPLAY
 from drover.sandboxes.holds import (
@@ -1243,12 +1243,14 @@ class SandboxRuntime:
 
     async def _expire_secret(self, tool_call_id: UUID) -> None:
         async with self._scope().begin() as work:
-            await work.connection.execute(
+            run = await work.connection.fetchval(
                 """UPDATE tool_calls SET status='completed',result=$2::jsonb,is_error=false,
-                finished_at=now() WHERE id=$1 AND status='claimed'""",
+                finished_at=now() WHERE id=$1 AND status='claimed' RETURNING run_id""",
                 tool_call_id,
                 json.dumps(_NOT_CONFIRMED),
             )
+            if run is not None:
+                await release_screen(work, run, tool_call_id)
             await work.commit()
 
     async def _acquire(
@@ -2004,15 +2006,7 @@ async def _append_secret_events(
     if run is None:
         raise RuntimeError("The secret call's run disappeared.")
     root = run["root_run_id"]
-    await work.connection.execute(
-        """UPDATE runs SET status_reason='awaiting_approval' WHERE id=$1
-        AND NOT EXISTS(SELECT 1 FROM tool_calls pending
-          WHERE pending.run_id=$1 AND pending.id<>$2 AND pending.status='pending_approval'
-          AND pending.tool_name=ANY($3::text[]))""",
-        call["run_id"],
-        call["id"],
-        list(HANDOVERS | SECRET_REQUESTS),
-    )
+    await release_screen(work, call["run_id"], call["id"])
     for kind, data in (
         (
             "tool.approved",

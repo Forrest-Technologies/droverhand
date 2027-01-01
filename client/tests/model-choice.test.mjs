@@ -38,6 +38,16 @@ test('A row says price, context and abilities in order', () => {
     assert.equal(facts(undefined), 'Calls tools', 'a size nobody knows is not mentioned')
 })
 
+test('Catalog rows read decimal prices returned as strings by the API', () => {
+    const item = entry('sample', { price: { inputPerMillion: '2', outputPerMillion: '10.00' } })
+    const expected = 'USD 2.00 in, USD 10.00 out per million tokens'
+    assert.equal(rows(item)[0].facts[0], expected)
+    assert.equal(readCatalogModels([item])[0].facts[0], expected)
+    for (const value of ['', ' ', '12 USD', 'Infinity', false]) {
+        assert.equal(rows(entry('sample', { price: { inputPerMillion: value } }))[0].facts[0], noPrice)
+    }
+})
+
 test('An unknown price is said', () => {
     assert.equal(rows(entry('a'))[0].facts[0], 'Price not known')
     const price = (inputPerMillion, outputPerMillion) => modelFacts(entry('a', { price: { inputPerMillion, outputPerMillion } }))[0]

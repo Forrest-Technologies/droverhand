@@ -11,8 +11,7 @@ from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user
 from drover.agents.summary import summarize
 from drover.files.prepared import PreparedFiles
 from drover.files.settings import FileSettings
-from drover.limits import Selection
-from drover.models.catalog import project
+from drover.models.catalog import select_model
 from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.providers import ProviderClientFactory
@@ -98,10 +97,7 @@ class ImageReader:
             )
             if catalog is None:
                 raise Refused(*_UNAVAILABLE)
-            price = project(catalog).get("price")
-            selected = Selection.create(
-                self.connection, self.model, price if isinstance(price, dict) else {}
-            )
+            selected = select_model(row, self.model, catalog)
             config = (
                 None
                 if uses_sign_in(row)

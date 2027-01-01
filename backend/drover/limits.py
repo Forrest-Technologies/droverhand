@@ -79,16 +79,13 @@ class Limits:
 
 
 @dataclass(frozen=True, slots=True)
-class Selection:
-    connection: UUID
-    model: str
-    currency: str
+class TokenRates:
     input_price: Decimal | None
     output_price: Decimal | None
     cached_price: Decimal | None
 
     @classmethod
-    def create(cls, connection: UUID, model: str, price: dict[str, Any]) -> "Selection":
+    def read(cls, price: dict[str, Any]) -> "TokenRates":
         def rate(key: str) -> Decimal | None:
             value = price.get(key)
             if value is None:
@@ -98,14 +95,7 @@ class Selection:
                 raise ValueError("Invalid model price")
             return amount
 
-        return cls(
-            connection,
-            model,
-            price.get("currency") or "USD",
-            rate("inputPerMillion"),
-            rate("outputPerMillion"),
-            rate("cachedInputPerMillion"),
-        )
+        return cls(rate("inputPerMillion"), rate("outputPerMillion"), rate("cachedInputPerMillion"))
 
     def cost(self, event: UsageRecorded) -> Decimal | None:
         if min(event.input_tokens, event.output_tokens, event.cached_input_tokens) < 0:
@@ -126,6 +116,35 @@ class Selection:
                 + cached * discounted
                 + event.output_tokens * (self.output_price or 0)
             ) / 1000000
+
+
+@dataclass(frozen=True, slots=True)
+class Selection:
+    connection: UUID
+    model: str
+    currency: str
+    base: TokenRates
+    tiers: tuple[tuple[int, TokenRates], ...] = ()
+
+    @classmethod
+    def create(
+        cls,
+        connection: UUID,
+        model: str,
+        price: dict[str, Any],
+        *,
+        tiers: tuple[tuple[int, TokenRates], ...] = (),
+    ) -> "Selection":
+        return cls(connection, model, price.get("currency") or "USD", TokenRates.read(price), tiers)
+
+    def rates_for(self, input_tokens: int) -> TokenRates:
+        for threshold, rates in reversed(self.tiers):
+            if input_tokens > threshold:
+                return rates
+        return self.base
+
+    def cost(self, event: UsageRecorded) -> Decimal | None:
+        return self.rates_for(event.input_tokens).cost(event)
 
 
 class RunLimit(RuntimeError):

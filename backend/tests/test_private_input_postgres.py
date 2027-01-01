@@ -15,15 +15,19 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 import pytest
-from test_event_parity_runs_postgres import _calls, _then_done
+from test_event_parity_runs_postgres import _calls, _log, _then_done
 from test_memory_feed import _feed
 from test_run_shaping_postgres import _World, _world
+from test_sandboxes_postgres import SyntheticProvider
+from test_tool_rules_postgres import _failed_by, _fired, _rule
 
 from drover.agents.history import _tool_call_id
 from drover.app import create_app
-from drover.data import DatabasePool
-from drover.private_input import broker
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.policy import DEFAULT
+from drover.private_input import broker, service
 from drover.private_input.scope import Scope
+from drover.sandboxes import SandboxBroker, SandboxRuntime, ensure_sandbox_tools
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim
 from drover.worker.runtime import Runtime
@@ -38,7 +42,7 @@ async def _chat(database: asyncpg.Connection, pool: DatabasePool) -> AsyncIterat
             await cast(Any, world.client)._transport.app.state.private_inputs.close()
 
 
-async def _ask(world: _World, *, token: bool = True, answer: bool = True) -> tuple[UUID, str]:
+async def _request(world: _World, *, token: bool = True, answer: bool = True) -> tuple[UUID, str]:
     question: dict[str, object] = {"reason": "Check the build", "fields": ["answer"]}
     if token:
         question.update(
@@ -52,6 +56,12 @@ async def _ask(world: _World, *, token: bool = True, answer: bool = True) -> tup
     request = _tool_call_id(run, "private")
     path = f"{world.prefix}/threads/{thread}/private-inputs/{request}"
     assert (await world.client.get(path)).status_code == 404
+    return run, path
+
+
+async def _ask(world: _World, *, token: bool = True, answer: bool = True) -> tuple[UUID, str]:
+    run, path = await _request(world, token=token, answer=answer)
+    request = _tool_call_id(run, "private")
     approved = await world.client.post(
         f"{world.prefix}/tool-calls/{request}/decision", json={"approved": True}
     )
@@ -224,7 +234,19 @@ async def test_private_input_endings(
 
 
 @pytest.mark.parametrize(
-    "action", ["revoke", "cancel", "target", "grant", "lost", "unknown", "session", "membership"]
+    "action",
+    [
+        "revoke",
+        "cancel",
+        "target",
+        "grant",
+        "lost",
+        "unknown",
+        "session",
+        "membership",
+        "logout",
+        "stamp",
+    ],
 )
 async def test_submission_cannot_be_replayed_or_redirected(
     database: asyncpg.Connection,
@@ -286,6 +308,30 @@ async def test_submission_cannot_be_replayed_or_redirected(
                 assert (await client.get(path)).status_code == 409
             elif action == "session":
                 await database.execute("DELETE FROM user_sessions")
+            elif action in {"logout", "stamp"}:
+                waiting: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+                original_lock = service.locked
+
+                async def observe(
+                    work: TenantWork, *ids: UUID
+                ) -> tuple[asyncpg.Record, asyncpg.Record]:
+                    if not waiting.done() and asyncio.current_task() in inputs._deliveries:
+                        waiting.set_result(work.connection.get_server_pid())
+                    return await original_lock(work, *ids)
+
+                monkeypatch.setattr(service, "locked", observe)
+                async with asyncio.timeout(8), database.transaction():
+                    await database.execute("SELECT id FROM runs WHERE id=$1 FOR UPDATE", run)
+                    resume.set()
+                    pid = await waiting
+                    while not await database.fetchval(  # noqa: ASYNC110 - PostgreSQL exposes lock waits by polling.
+                        "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))", pid
+                    ):
+                        await asyncio.sleep(0.01)
+                    if action == "logout":
+                        assert (await client.post("/api/sign-out")).status_code == 204
+                    else:
+                        await database.execute("UPDATE users SET security_stamp=$1", uuid4().hex)
             elif action == "membership":
                 await database.execute("DELETE FROM memberships WHERE space_id=$1", world.space)
             elif action == "lost":
@@ -295,7 +341,9 @@ async def test_submission_cannot_be_replayed_or_redirected(
             receipt = await sending
             await asyncio.gather(*inputs._deliveries)
         assert token not in receipt.text and not inputs.broker._entries
-        expected_status = {"session": 401, "membership": 404}.get(action, 409)
+        expected_status = {"session": 401, "logout": 401, "stamp": 401, "membership": 404}.get(
+            action, 409
+        )
         assert (await client.post(path + "/submit", json=body)).status_code == expected_status
         assert sent == ([True] if action == "unknown" else [])
         if action in {"revoke", "unknown", "lost"}:
@@ -311,17 +359,7 @@ async def test_other_members_cannot_use_the_card(
     async with _chat(database, app_pool) as world:
         run, path = await _ask(world)
         client = world.client
-        service = cast(Any, client)._transport.app.state.private_inputs
-        other = await service.auth.accounts._create(
-            f"{uuid4()}@example.test", "Member", secrets.token_urlsafe(24), first=False, terms=None
-        )
-        await database.execute(
-            "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'admin')",
-            uuid4(),
-            world.space,
-            other.user_id,
-        )
-        headers = {"authorization": "Bearer " + service.auth.tickets.issue("access", other)}
+        headers = await _admin(world)
         assert (await client.get(path, headers=headers)).status_code == 404
         assert (await client.get(path.rsplit("/", 1)[0], headers=headers)).json() == []
         assert (await client.post(path + "/decline", headers=headers)).status_code == 404
@@ -332,6 +370,21 @@ async def test_other_members_cannot_use_the_card(
             )
         ).status_code == 404
         assert (await world.status(run))["status"] == "waiting"
+
+
+async def _admin(world: _World) -> dict[str, str]:
+    database = world.database
+    service = cast(Any, world.client)._transport.app.state.private_inputs
+    other = await service.auth.accounts._create(
+        f"{uuid4()}@example.test", "Member", secrets.token_urlsafe(24), first=False, terms=None
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'admin')",
+        uuid4(),
+        world.space,
+        other.user_id,
+    )
+    return {"authorization": "Bearer " + service.auth.tickets.issue("access", other)}
 
 
 async def test_only_winning_replica_dispatches_a_secret_only_request(
@@ -378,3 +431,286 @@ async def test_only_winning_replica_dispatches_a_secret_only_request(
                 assert token not in json.dumps(world.called)
             finally:
                 await peer.close()
+
+
+@pytest.mark.parametrize("effect", ["block", "stop"])
+async def test_private_input_respects_rule_refusals(
+    database: asyncpg.Connection, app_pool: DatabasePool, effect: str
+) -> None:
+    async with _chat(database, app_pool) as world:
+        rule = await _rule(
+            world,
+            "No prompts",
+            "before_tool",
+            effect,
+            [{"kind": "tool_is", "tools": ["conversation.request_input"]}],
+        )
+        world.reply[0] = _then_done(
+            _calls(
+                (
+                    "private",
+                    "conversation_request_input",
+                    {"reason": "Choose a label", "fields": ["answer"]},
+                )
+            )
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "Choose a label.")
+        log = await _log(database, run)
+        [event] = _fired(log)
+        assert event["ruleId"] == str(rule) and event["effect"] == effect
+        assert event["toolCallId"] == str(_tool_call_id(run, "private"))
+        assert all(kind != "tool.approval_requested" for kind, _ in log)
+        if effect == "stop":
+            assert len(world.called) == 1
+            stopped = f'Stopped by the rule "No prompts": {event["why"]}.'
+            await _failed_by(database, run, stopped)
+            assert log[-1][1]["error"] == {"kind": "stopped_by_rule", "message": stopped}
+        else:
+            assert (await world.status(run))["status"] == "completed"
+            [reply] = [m for m in world.called[-1]["messages"] if m.get("role") == "tool"]
+            assert json.loads(reply["content"]) == {
+                "error": f'The rule "No prompts" does not allow this: {event["why"]}.'
+            }
+
+
+@pytest.mark.parametrize("admin_cancel", [True, False])
+async def test_private_card_reports_the_terminal_decision(
+    database: asyncpg.Connection, app_pool: DatabasePool, admin_cancel: bool
+) -> None:
+    async with _chat(database, app_pool) as world:
+        client = world.client
+        if admin_cancel:
+            run, path = await _ask(world)
+            response = await client.post(
+                f"{world.prefix}/runs/{run}/cancel", headers=await _admin(world)
+            )
+            assert response.status_code == 200 and response.json()["status"] == "waiting"
+            inputs = cast(Any, client)._transport.app.state.private_inputs
+            await asyncio.wait_for(asyncio.gather(*inputs._watchers), timeout=6)
+            assert await Runner(app_pool, Runtime(app_pool, world.vault).execute).run_one()
+            assert (await world.status(run))["status"] == "cancelled"
+            assert len(world.called) == 1
+            expected = "cancelled"
+        else:
+            run, path = await _request(world)
+            call = _tool_call_id(run, "private")
+            response = await client.post(
+                f"{world.prefix}/tool-calls/{call}/decision", json={"approved": False}
+            )
+            assert response.status_code == 200
+            expected = "declined"
+        row = await database.fetchrow(
+            "SELECT status,result,finished_at FROM tool_calls WHERE run_id=$1", run
+        )
+        assert row and row["status"] == "denied" and row["finished_at"]
+        assert json.loads(row["result"]) == {"status": expected}
+        card = (await client.get(path)).json()
+        assert card["status"] == expected and card["expiresAt"] is None and card["fields"] == []
+
+
+async def _screen_and_card(
+    world: _World, provider: SyntheticProvider, *, typing: bool
+) -> tuple[UUID, str, Runner, SandboxRuntime]:
+    database, app_pool, client = world.database, world.pool, world.client
+    bot = UUID(world.bot)
+    user = await database.fetchval("SELECT created_by_user_id FROM bots WHERE id=$1", bot)
+    sandbox = SandboxBroker(app_pool, world.vault, provider, DEFAULT)
+    async with TenantScope(app_pool.raw_pool, TenantContext(world.space, user)).begin() as work:
+        await ensure_sandbox_tools(work, world.space, sandbox.provider, DEFAULT)
+        await work.commit()
+    await database.execute(
+        """UPDATE bots SET sandbox_policy='private',sandbox_settings='{"desktop":true,"network":"off"}'
+           WHERE id=$1""",
+        bot,
+    )
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+           SELECT space_id,$1,id,'ask','current' FROM tools WHERE name=$2""",
+        bot,
+        "computer.ask_secret" if typing else "computer.handover",
+    )
+    screen = sandbox.for_user(world.space, user)
+    if typing:
+        await screen.run(bot, "true")
+    world.reply[0] = _then_done(
+        _calls(
+            ("screen", "computer_ask_secret", {"label": "Code", "x": 1, "y": 2})
+            if typing
+            else ("screen", "computer_handover", {"reason": "Take over"}),
+            (
+                "private",
+                "conversation_request_input",
+                {"reason": "Choose a label", "fields": ["answer"]},
+            ),
+        )
+    )
+    thread = (await client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()["id"]
+    sent = await client.post(f"{world.prefix}/threads/{thread}/messages", json={"text": "Help me."})
+    assert sent.status_code == 202
+    run = UUID(sent.headers["location"].rsplit("/", 1)[1])
+    runtime = Runtime(app_pool, world.vault)
+    runtime.sandbox = sandbox
+    runner = Runner(app_pool, runtime.execute, sandbox=sandbox)
+    assert await runner.run_one()
+    return run, thread, runner, screen
+
+
+@pytest.mark.parametrize("screen_first", [True, False])
+async def test_screen_takes_precedence_until_handback(
+    database: asyncpg.Connection, app_pool: DatabasePool, screen_first: bool
+) -> None:
+    async with _chat(database, app_pool) as world:
+        client = world.client
+        run, thread, runner, _ = await _screen_and_card(world, SyntheticProvider(), typing=False)
+        private = _tool_call_id(run, "private")
+        screen = _tool_call_id(run, "screen")
+        path = f"{world.prefix}/threads/{thread}/private-inputs/{private}"
+        handback = f"{world.prefix}/tool-calls/{screen}/handback"
+        reason = "SELECT status_reason FROM runs WHERE id=$1"
+        assert await database.fetchval(reason, run) == "awaiting_takeover"
+        opened = await client.post(
+            f"{world.prefix}/tool-calls/{private}/decision", json={"approved": True}
+        )
+        assert opened.json()["statusReason"] == "awaiting_takeover"
+        if screen_first:
+            returned = await client.post(handback, json={"done": False})
+            assert returned.json()["statusReason"] == "awaiting_input"
+            assert not await runner.run_one()
+        assert (await client.post(path + "/decline")).status_code == 200
+        if not screen_first:
+            assert await database.fetchval(reason, run) == "awaiting_takeover"
+            assert (await client.post(handback, json={"done": False})).status_code == 200
+        assert await database.fetchval(reason, run) == "awaiting_approval"
+        inputs = cast(Any, client)._transport.app.state.private_inputs
+        await asyncio.wait_for(asyncio.gather(*inputs._watchers), timeout=6)
+        assert await runner.run_one()
+        assert (await world.status(run))["status"] == "completed"
+
+
+@pytest.mark.parametrize("typing_first", [True, False])
+async def test_worker_cannot_recover_a_live_screen_or_private_card(
+    database: asyncpg.Connection, app_pool: DatabasePool, typing_first: bool
+) -> None:
+    async with _chat(database, app_pool) as world:
+        provider = SyntheticProvider()
+        provider.block_secret = True
+        run, thread, runner, screen = await _screen_and_card(world, provider, typing=True)
+        client = world.client
+        private = _tool_call_id(run, "private")
+        secret = _tool_call_id(run, "screen")
+        decision = f"{world.prefix}/tool-calls/{private}/decision"
+        reason = "SELECT status_reason FROM runs WHERE id=$1"
+        assert await database.fetchval(reason, run) == "awaiting_takeover"
+        if typing_first:
+            typing = asyncio.create_task(
+                screen.submit_secret(UUID(world.bot), secret, "one-time-value", 1, 2)
+            )
+            try:
+                await asyncio.wait_for(provider.secret_started.wait(), timeout=8)
+                assert (await client.post(decision, json={"approved": True})).status_code == 409
+                assert (await client.post(decision, json={"approved": False})).status_code == 200
+                assert await database.fetchval(reason, run) == "awaiting_takeover"
+                assert not await runner.run_one()
+            finally:
+                provider.secret_release.set()
+                await typing
+            assert provider.secret_submissions == [(1, 2, False)]
+        else:
+            opened = await client.post(decision, json={"approved": True})
+            assert opened.json()["statusReason"] == "awaiting_takeover"
+            declined = await client.post(
+                f"{world.prefix}/tool-calls/{secret}/decision", json={"approved": False}
+            )
+            assert declined.json()["statusReason"] == "awaiting_input"
+            assert not await runner.run_one()
+            path = f"{world.prefix}/threads/{thread}/private-inputs/{private}"
+            assert (await client.post(path + "/decline")).status_code == 200
+        assert await database.fetchval(reason, run) == "awaiting_approval"
+        assert await runner.run_one()
+        assert (await world.status(run))["status"] == "completed"
+
+
+async def test_interrupted_screen_finish_releases_the_screen_before_card_approval(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _chat(database, app_pool) as world:
+        run, thread, runner, screen = await _screen_and_card(
+            world, SyntheticProvider(), typing=True
+        )
+
+        async def interrupted(bot: UUID, call: UUID, result: dict[str, object]) -> None:
+            raise TimeoutError
+
+        monkeypatch.setattr(screen, "_finish_secret", interrupted)
+        with pytest.raises(TimeoutError):
+            await screen.submit_secret(
+                UUID(world.bot), _tool_call_id(run, "screen"), "one-time-value", 1, 2
+            )
+        assert (
+            await database.fetchval("SELECT status_reason FROM runs WHERE id=$1", run)
+            == "awaiting_approval"
+        )
+        private = _tool_call_id(run, "private")
+        opened = await world.client.post(
+            f"{world.prefix}/tool-calls/{private}/decision", json={"approved": True}
+        )
+        assert opened.json()["statusReason"] == "awaiting_input"
+        assert not await runner.run_one()
+        path = f"{world.prefix}/threads/{thread}/private-inputs/{private}"
+        assert (await world.client.post(path + "/decline")).status_code == 200
+        assert await runner.run_one()
+        assert (await world.status(run))["status"] == "completed"
+
+
+async def test_consumption_holds_session_and_stamp_until_commit(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _chat(database, app_pool) as world:
+        run, path = await _ask(world, token=False)
+        client = world.client
+        card = (await client.get(path)).json()
+        consuming, resume = asyncio.Event(), asyncio.Event()
+        original = service.transition
+
+        async def pause(
+            work: TenantWork,
+            row: asyncpg.Record,
+            call: UUID,
+            status: str,
+            expiry: datetime | None = None,
+            **kwargs: Any,
+        ) -> None:
+            await original(work, row, call, status, expiry, **kwargs)
+            if status == "consuming":
+                consuming.set()
+                await resume.wait()
+
+        monkeypatch.setattr(service, "transition", pause)
+        receipt = await client.post(
+            path + "/submit",
+            json={
+                "confirmation": card["confirmation"],
+                "ttlMinutes": 1,
+                "answer": "Green",
+                "shareAnswer": True,
+            },
+        )
+        assert receipt.status_code == 200
+        try:
+            await asyncio.wait_for(consuming.wait(), timeout=10)
+            user = await database.fetchval("SELECT principal_user_id FROM runs WHERE id=$1", run)
+            for sql in (
+                "SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE NOWAIT",
+                "SELECT id FROM user_sessions WHERE user_id=$1 FOR NO KEY UPDATE NOWAIT",
+            ):
+                with pytest.raises(asyncpg.LockNotAvailableError):
+                    await database.execute(sql, user)
+        finally:
+            resume.set()
+            inputs = cast(Any, client)._transport.app.state.private_inputs
+            await asyncio.gather(*inputs._deliveries)
+        assert (await client.get(path)).json()["status"] == "used"
+        assert (await client.post("/api/sign-out")).status_code == 204

@@ -44,7 +44,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Export a conversation as Markdown or JSON](../capabilities.md#chatexport) | 1 | Implemented |
 | [Use another model in one conversation](../capabilities.md#chatmodel-override) | 2 | Implemented |
 | [Follow tools, runs and their detail](../capabilities.md#chatactivity) | 3 | Implemented |
-| [Answer a tool approval](../capabilities.md#chatapprovals) | 1 | Implemented |
+| [Answer a tool approval](../capabilities.md#chatapprovals) | 6 | Implemented |
 | [Take over a bot screen and hand it back](../capabilities.md#chattakeover) | 3 | Partial |
 | [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | 2 | Implemented |
 | [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | 2 | Implemented |
@@ -102,7 +102,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Implemented |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | 2 | Implemented |
 | [Themes added by an extension](../capabilities.md#accountextension-themes) | 1 | Partial |
-| [Usage by bot and the costliest runs](../capabilities.md#systemusage) | 3 | Implemented |
+| [Usage by bot and the costliest runs](../capabilities.md#systemusage) | 4 | Implemented |
 | [Server status and health checks](../capabilities.md#systemstatus) | 2 | Implemented |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | 2 | Partial |
 | [Phone calls through the person's own SIM](../capabilities.md#callscellular) | 4 | Partial |

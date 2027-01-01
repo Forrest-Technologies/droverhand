@@ -960,7 +960,11 @@ class Governor:
         decision: RuleDecision | None,
     ) -> ToolCallDecision:
         verdict = self.verdict(decision)
-        if grant.tool.name == private_input.NAME and not grant.remote_name:
+        if (
+            grant.tool.name == private_input.NAME
+            and not grant.remote_name
+            and verdict.verdict == "run"
+        ):
             args = dict(request.arguments if verdict.arguments is None else verdict.arguments)
             if not private_input.question(args, self.policy):
                 return ToolCallDecision("refuse", "Use a valid private input request.", {})

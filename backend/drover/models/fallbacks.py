@@ -33,7 +33,7 @@ def _read(items: list[dict[str, str]] | None) -> list[ModelFallbackBody]:
 
 async def _lookup(work: TenantWork, items: list[ModelFallbackBody]) -> list[asyncpg.Record]:
     return await work.connection.fetch(
-        """SELECT m.*,c.name AS connection_name,c.status AS connection_status,
+        """SELECT m.*,c.kind,c.auth_kind,c.base_url,c.name AS connection_name,c.status AS connection_status,
         f.cid AS selected_id,f.name AS selected_model
         FROM unnest($1::uuid[],$2::text[]) WITH ORDINALITY AS f(cid,name,position)
         LEFT JOIN model_connections c ON c.id=f.cid
@@ -116,7 +116,7 @@ async def _chain(work: TenantWork, bot: UUID) -> list[dict[str, object]]:
     result = []
     primary: dict[str, Any] = {}
     for index, entry in enumerate(entries):
-        projection = project(entry) if entry["model"] else {}
+        projection = project(entry, entry) if entry["model"] else {}
         caps = projection.get("capabilities", {})
         price = projection.get("price", {})
         if not isinstance(caps, dict) or not isinstance(price, dict):
