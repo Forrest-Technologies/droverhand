@@ -6,7 +6,7 @@ tool calls, which have no tool_calls row and need no grant).
 
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from drover.agents.governance import JsonValue
 from drover.agents.history import _tool_call_id
 from drover.agents.lookup import LOOKUP_NAMES, preferred, split
 from drover.data import DatabasePool, TenantWork
+from drover.providers import ProviderConfig
 from drover.redaction import redact_json
 from drover.worker.feed import spoken
 from drover.worker.ledger import Claim, announce, append, carry
@@ -65,6 +66,24 @@ async def unlisted_tools(
     )
     listing = split(tools, DIRECT_TOOL_LIMIT, LIKELY_TOOL_COUNT, chosen)
     return frozenset(tool.name for tool in listing.lookup)
+
+
+def anthropic_settings(
+    config: ProviderConfig, capabilities: object, model_settings: object = None
+) -> ProviderConfig:
+    """Use the projected catalog entry, narrowing the output limit for a bot."""
+    if config.kind != "anthropic":
+        return config
+    caps = _mapping(capabilities)
+    settings = _mapping(model_settings)
+    bot = _positive(settings.get("maxOutputTokens", settings.get("max_output_tokens")))
+    model = _positive(caps.get("maxOutputSize"))
+    return replace(
+        config,
+        max_output_tokens=min(bot, model) if bot and model else bot or model,
+        reasoning=caps.get("reasoning") is True,
+        lookup_model=not caps,
+    )
 
 
 def reasoning_effort(

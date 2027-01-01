@@ -500,7 +500,50 @@ class VeniceClient(OpenAICompatibleChatClient):
         return ConnectionTest(True, "Connected to Venice.")
 
 
+def _anthropic_info(item: dict[str, Any]) -> ModelInfo:
+    thinking = _object(_object(item.get("capabilities")).get("thinking"))
+    adaptive = _object(_object(thinking.get("types")).get("adaptive"))
+    limit = _integer(item.get("max_tokens"))
+    return ModelInfo(
+        item["id"],
+        reasoning_efforts=_listed_efforts(item),
+        max_output_tokens=limit if limit > 0 else None,
+        reasoning=adaptive.get("supported") is True,
+    )
+
+
 class AnthropicClient(FixedProviderClient):
+    max_output_tokens: int | None = None
+    reasoning: bool | None = None
+    lookup_model = False
+
+    async def _body(
+        self, messages: Sequence[Message], options: Mapping[str, Any], *, stream: bool
+    ) -> dict[str, object]:
+        if self.lookup_model:
+            entry = _object(
+                await self._json("GET", f"/v1/models/{quote(self.model, safe='')}", None)
+            )
+            if entry.get("id") != self.model:
+                raise from_malformed()
+            info = _anthropic_info(entry)
+            if info.max_output_tokens is not None:
+                self.max_output_tokens = min(
+                    self.max_output_tokens or info.max_output_tokens, info.max_output_tokens
+                )
+            self.reasoning = info.reasoning
+            self.lookup_model = False
+        if self.reasoning is False:
+            options = {**options, "reasoning_effort": None}
+        body = _anthropic_body(self.model, messages, options, stream=stream)
+        if self.max_output_tokens is not None:
+            body["max_tokens"] = min(
+                self.max_output_tokens, options.get("max_tokens") or self.max_output_tokens
+            )
+        if self.reasoning:
+            body["thinking"] = {"type": "adaptive", "display": "summarized"}
+        return body
+
     OTEL_PROVIDER_NAME = "drover-anthropic"
     MALFORMED_IS_REJECTED = True
     PIPELINE = "anthropic"
@@ -522,7 +565,7 @@ class AnthropicClient(FixedProviderClient):
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> ChatResponse[Any]:
         answer = await self._json(
-            "POST", "/v1/messages", _anthropic_body(self.model, messages, options, stream=False)
+            "POST", "/v1/messages", await self._body(messages, options, stream=False)
         )
         return ChatResponse.from_updates([_anthropic_update(_object(answer))])
 
@@ -536,7 +579,7 @@ class AnthropicClient(FixedProviderClient):
             async with self._send(
                 "POST",
                 "/v1/messages",
-                _anthropic_body(self.model, messages, options, stream=True),
+                await self._body(messages, options, stream=True),
                 stream=True,
             ) as response:
                 async for data in _sse(response):
@@ -633,7 +676,14 @@ class AnthropicClient(FixedProviderClient):
             if after is not None:
                 path = f"{path}&after_id={quote(after, safe='')}"
             root = _object(await self._json("GET", path, None))
-            models.extend(_model_list(root))
+            data = root.get("data")
+            if not isinstance(data, list):
+                raise from_malformed()
+            models.extend(
+                _anthropic_info(item)
+                for item in data
+                if isinstance(item, dict) and isinstance(item.get("id"), str)
+            )
             if len(models) > 10_000:
                 raise from_limit("model list")
             last = root.get("last_id")

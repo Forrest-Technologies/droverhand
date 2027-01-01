@@ -11,7 +11,7 @@ from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user
 from drover.agents.summary import summarize
 from drover.files.prepared import PreparedFiles
 from drover.files.settings import FileSettings
-from drover.models.catalog import select_model
+from drover.models.catalog import project, select_model
 from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.providers import ProviderClientFactory
@@ -20,6 +20,7 @@ from drover.signins import load_signed_in_provider
 from drover.vault import Vault
 from drover.worker.execute import Runner
 from drover.worker.meter import Meter, Refused
+from drover.worker.shaping import anthropic_settings
 
 _UNAVAILABLE = (
     "image_reader_unavailable",
@@ -103,6 +104,8 @@ class ImageReader:
                 if uses_sign_in(row)
                 else await provider_config(work, claim.space, row, self.vault, self.model, policy)
             )
+            if config and config.kind == "anthropic":
+                config = anthropic_settings(config, project(catalog, row).get("capabilities"))
             await work.connection.execute("UPDATE runs SET tainted=true WHERE id=$1", claim.run)
             await work.commit()
         secrets = Secrets([config.api_key] if config else [])

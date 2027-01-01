@@ -44,6 +44,9 @@ class ProviderConfig:
     # The deployment's MaxModelStreamMinutes.
     stream_seconds: int = 30 * 60
     quotas: Quotas | None = field(default=None, repr=False, compare=False)
+    max_output_tokens: int | None = None
+    reasoning: bool | None = None
+    lookup_model: bool = False
 
     @property
     def openai_api(self) -> bool:
@@ -112,7 +115,11 @@ class ProviderClientFactory:
         if config.kind == "venice":
             return VeniceClient(transport, model, config.api_key)
         if config.kind == "anthropic":
-            return AnthropicClient(transport, model, config.api_key)
+            anthropic = AnthropicClient(transport, model, config.api_key)
+            anthropic.max_output_tokens = config.max_output_tokens
+            anthropic.reasoning = config.reasoning
+            anthropic.lookup_model = config.lookup_model
+            return anthropic
         return GeminiClient(transport, model, config.api_key)
 
 
