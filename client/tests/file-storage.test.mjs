@@ -88,7 +88,7 @@ test('test and save go to their own addresses with the chosen fields', async () 
 })
 
 test('a failure says fixed words and repeats nothing from the request or the server', async () => {
-    const words = { 400: /didn’t accept/, 401: /session ended. Sign in again/, 403: /owners and admins/, 503: /unavailable/, 500: /Couldn’t confirm/ }
+    const words = { 400: /didn’t accept/, 401: /session ended. Sign in again/, 403: /owners and admins/, 429: /refused the save/, 503: /Couldn’t confirm/, 500: /Couldn’t confirm/ }
     for (const [status, expected] of Object.entries(words)) {
         for (const request of [
             async () => { throw new ApiError(Number(status), 'echo ' + secret) },
@@ -98,7 +98,7 @@ test('a failure says fixed words and repeats nothing from the request or the ser
                 .catch(reason => reason)
             assert.ok(error instanceof StorageProblem)
             assert.equal(error.status, Number(status))
-            assert.equal(error.unconfirmed, status === '500')
+            assert.equal(error.unconfirmed, Number(status) >= 500)
             assert.match(error.message, expected)
             assert.ok(!JSON.stringify([error.message, error.stack, { ...error }]).includes(secret))
         }

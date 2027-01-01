@@ -179,12 +179,13 @@ async function check(page, width, theme, out, policy) {
         await field('Secret access key').fill(secret)
     }
     await enter()
+    const unsure = 'Couldn’t confirm the save. Choose Check again before retrying.'
     answers = [503]
     await act('Save')
-    await text('Storage is unavailable. Check the details and the provider, then try again.')
+    await text(unsure)
     assert.equal(current.kind, 'local')
-    await shows('Current storage', 'This server')
-    await landed('Storage is unavailable.')
+    await shows('Last read storage, unconfirmed', 'This server')
+    await landed(unsure)
     assert.equal(await page.getByText('Server echo', { exact: false }).count(), 0)
     assert.equal(await field('Secret access key').inputValue(), secret)
     await capture('save-failed')
@@ -208,7 +209,6 @@ async function check(page, width, theme, out, policy) {
     assert.equal(await field('Bucket').inputValue(), 'other-files')
 
     // No answer, and the read after it fails too.
-    const unsure = 'Couldn’t confirm the save. Choose Check again before retrying.'
     await field('Bucket').fill('sample-files')
     await enter()
     answers = ['dropped']

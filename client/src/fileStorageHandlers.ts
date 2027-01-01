@@ -17,7 +17,7 @@ export class StorageProblem extends Error {
 
     /** No answer says whether the server acted. */
     get unconfirmed() {
-        return this.status === 0 || (this.status >= 500 && this.status !== 503)
+        return this.status === 0 || this.status >= 500
     }
 }
 
@@ -56,8 +56,11 @@ function problem(action: string, status: number): StorageProblem {
     if (status === 403) {
         return new StorageProblem(status, 'Only owners and admins of this space can manage storage.')
     }
-    if (status === 503) {
+    if (status === 503 && action !== 'saveFileStorage') {
         return new StorageProblem(status, 'Storage is unavailable. Check the details and the provider, then try again.')
+    }
+    if (action === 'saveFileStorage' && status >= 400 && status < 500) {
+        return new StorageProblem(status, 'The server refused the save. Try again in a moment.')
     }
     const failed = {
         fileStorage: 'Couldn’t read the storage setting. Check your connection and try again.',
