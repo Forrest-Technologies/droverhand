@@ -171,6 +171,7 @@ If you cannot meet one of these, stop and say which and why. Do not work around 
 - Repository admins may use the protection ruleset bypass only through a pull request. Direct pushes remain protected.
 - Preserve an explicitly documented dependency branch until its prerequisite merges, then retarget to `develop`.
 - One issue, one branch, one pull request. The pull request body starts with `Closes #n` or `Part of #n` and says how the issue's verification plan was carried out.
+- When the work has a card on the planning board, also write `Refs DROVER-n` in the pull request body to link it. Never make up an ID. If there is no card, leave it out. Cards with the Roadmap label are public, so keep private details out of them.
 - Name every new work branch `<type>/<short-description>` before the first commit (`feat/`, `bug/` or `fix/`, `docs/`, `test/`, `build/`, `refactor/`, `chore/`).
 - Pull request titles follow Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `build:`, `refactor:`, with `!` for a breaking change.
 - A change that goes against a decision in `docs/adr` adds the ADR that supersedes it, in the same pull request.

@@ -10,6 +10,7 @@
 <p align="center">
   <a href="https://github.com/Forrest-Technologies/droverhand/actions/workflows/ci.yml"><img src="https://github.com/Forrest-Technologies/droverhand/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0" /></a>
+  <a href="https://plan.forresttech.net/share/view/c0cf8abb-fcb5-4228-9d61-55648dacb731"><img src="https://img.shields.io/badge/roadmap-public%20board-blue" alt="Public roadmap board" /></a>
   <a href="https://github.com/Forrest-Technologies/droverhand/releases"><img src="https://img.shields.io/github/v/release/Forrest-Technologies/droverhand?include_prereleases&label=android%20preview" alt="Latest Android preview release" /></a>
 </p>
 
@@ -384,7 +385,7 @@ Follow a message through the [run lifecycle](docs/architecture/03-run-lifecycle.
 
 ## Roadmap
 
-The [roadmap](ROADMAP.md) describes the goals. Find current work by area in [capabilities](docs/capabilities.md). Each issue holds its acceptance criteria and status.
+The [public roadmap board](https://plan.forresttech.net/share/view/c0cf8abb-fcb5-4228-9d61-55648dacb731) shows planned features and what is in progress. It is read-only and needs no account. The [roadmap](ROADMAP.md) describes the goals. Find current work by area in [capabilities](docs/capabilities.md). Each issue holds its acceptance criteria and status.
 
 ## Contributing
 
