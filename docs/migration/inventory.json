@@ -1895,9 +1895,16 @@
         "RevokePrivateInput"
       ],
       "actions": [
+        "privateInputs",
+        "privateInput",
+        "submitPrivateInput",
+        "declinePrivateInput",
+        "revokePrivateInput",
         "answer"
       ],
       "sources": [
+        "client/src/PrivateInputCard.tsx",
+        "client/src/privateInput.ts",
         "client/src/Runs.tsx",
         "client/src/Chat.tsx",
         "client/src/ApprovalDetails.tsx",
@@ -1906,6 +1913,8 @@
         "client/src/timestamp.ts"
       ],
       "tests": [
+        "client/tests/private-input.test.mjs",
+        "client/browser/privateInput.mjs",
         "client/tests/approval-fields.test.mjs",
         "client/tests/timestamp.test.mjs",
         "client/tests/approvals.test.mjs",
