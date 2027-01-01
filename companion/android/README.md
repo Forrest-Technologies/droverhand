@@ -30,7 +30,7 @@ The Gradle wrapper is the pinned one in `client/android`; there is no second wra
 
 ## Signed APK
 
-Every merge to `develop` runs [Android Companion release](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion-release.yml?query=branch%3Adevelop), which:
+Every merge to `develop` runs [Android Play internal](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-play-internal.yml?query=branch%3Adevelop), which calls the Android Companion release workflow (`.github/workflows/android-companion-release.yml`) in the same run. That workflow has no trigger of its own and cannot be started by hand; if it fails, re-run the failed jobs of that run. The version code is 3000 plus the Play workflow run number. It:
 
 1. runs `:core:test`, `:app:verifyLicenses`, `:app:verifyReleaseApk`, and `:app:lintDebug`;
 2. checks the APK's package, version, and accessibility/notification/Shizuku components;
@@ -40,6 +40,8 @@ Every merge to `develop` runs [Android Companion release](https://github.com/For
 6. uploads `signed-companion-apk` with `droverhand-companion.apk` and its checksum;
 7. packages the Chromium browser companion as `droverhand-chromium.zip` with its checksum;
 8. updates the fixed [`companion` release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion) with both files.
+
+The calling workflow then attaches the same signed APK and checksum to that merge's `android-play-v0.1.0-internal.<code>` prerelease, beside the two DroverHand app APKs. It publishes that prerelease only if the companion and both app APKs are present and match their checksums. The `companion` release above is refreshed by the same push either way.
 
 Download the signed APK and the Chromium ZIP from the [`companion` release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion), or from the newest green run on `develop` artifact `signed-companion-apk`. Workflow artifacts expire after 30 days; the release stays. The companion is never submitted to an app store.
 

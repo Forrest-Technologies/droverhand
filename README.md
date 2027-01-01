@@ -149,7 +149,7 @@ Every merge to `develop` builds and signs it with the DroverHand Android release
 [companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion). The release holds
 `droverhand-companion.apk` and `droverhand-chromium.zip`, each with a SHA-256 file. The same signed APK is the
 `signed-companion-apk` artifact of the
-[Android Companion release workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion-release.yml?query=branch%3Adevelop)
+[Android Play internal workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-play-internal.yml?query=branch%3Adevelop)
 and expires after 30 days. The companion installs beside DroverHand, not over it, and is never submitted to Google Play.
 
 #### Apple devices
