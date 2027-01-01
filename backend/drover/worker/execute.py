@@ -516,7 +516,9 @@ class Runner:
                 claim.space,
                 claim.user,
             )
+            cancelled = row["cancel_requested_at"] is not None
             # A live input owner holds the session lock checked by sys.claim_runs.
+            # Leave cancelled private requests claimed for _finish to deny with the run.
             # Resume an abandoned request once with a safe outcome. Never retry delivery.
             await work.connection.execute(
                 """UPDATE tool_calls SET
@@ -525,10 +527,11 @@ class Runner:
                 result=CASE WHEN tool_name='conversation_request_input' THEN '{"status":"unavailable"}'::jsonb
                     ELSE '{"typed":false,"note":"The value was not confirmed typed."}'::jsonb END
                 WHERE run_id=$1 AND status='claimed'
-                AND tool_name IN ('computer.ask_secret','computer_ask_secret','conversation_request_input')""",
+                AND (tool_name IN ('computer.ask_secret','computer_ask_secret')
+                     OR (tool_name='conversation_request_input' AND NOT $2))""",
                 claim.run,
+                cancelled,
             )
-            cancelled = row["cancel_requested_at"] is not None
 
             if row["board_number"] is not None and not await board_runs.current(
                 work, row, self.policy

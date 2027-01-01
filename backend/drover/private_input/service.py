@@ -19,6 +19,7 @@ from drover.policy import Policy
 from drover.private_input.broker import Broker
 from drover.private_input.scope import NAME, TOOL, Scope, question
 from drover.rules.runtime import RuleRuntime
+from drover.runs.screen import refresh_wait_reason
 from drover.runs.signals import notify_decision
 from drover.spaces import lock_membership
 from drover.worker.guardrails import tool_rule
@@ -127,7 +128,7 @@ def state(call: asyncpg.Record) -> tuple[str, datetime | None]:
     if call["status"] == "claimed":
         return data["status"], datetime.fromisoformat(data["expiresAt"])
     if call["status"] == "denied":
-        return "cancelled", None
+        return data.get("status", "cancelled"), None
     return data.get("status", "closed"), None
 
 
@@ -161,6 +162,8 @@ async def transition(
         "claimed" if expiry else "approved",
         json.dumps(result),
     )
+    if status == "pending" or expiry is None:
+        await refresh_wait_reason(work, run["id"])
     await notify_decision(work, run)
 
 
@@ -212,9 +215,6 @@ class PrivateInputs:
             expiry = datetime.now(UTC) + timedelta(minutes=_PROMPT_MINUTES)
             await transition(
                 work, run, scope.call, "pending", expiry, owner=connection.get_server_pid()
-            )
-            await work.connection.execute(
-                "UPDATE runs SET status_reason='awaiting_input' WHERE id=$1", scope.run
             )
             # The watcher opens its own short scopes, never inheriting this transaction.
             task = asyncio.create_task(self._watch(scope, sessions, connection), context=Context())
@@ -296,9 +296,6 @@ class PrivateInputs:
     ) -> None:
         try:
             async with asyncio.timeout(25):
-                valid, role = await self.auth.accounts.check_session(identity, space=scope.space)
-                if not valid or role is None:
-                    return
                 async with self.begin(scope) as work:
                     run, call = await locked(
                         work, scope.space, scope.user, scope.thread, scope.call
@@ -306,6 +303,8 @@ class PrivateInputs:
                     if (
                         state(call) != ("submitted", expiry)
                         or await self.verify(work, run, call) != scope
+                        or identity.user_id != scope.user
+                        or not await self.auth.accounts.lock_current(work, identity)
                     ):
                         return
                     if datetime.now(UTC) >= expiry:
