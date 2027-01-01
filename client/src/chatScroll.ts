@@ -85,6 +85,7 @@ export type ScrollHost = {
     scrollToOffset: (offset: number) => void
     onInterrupt?: () => void
     onSettleNeeded?: () => void
+    onPrependSettled?: () => void
 }
 
 export type ScrollEventInput = {
@@ -93,6 +94,7 @@ export type ScrollEventInput = {
     viewWidth: number
     contentOffsetY: number
     older: boolean
+    hasEarlier?: boolean
     positions: ReadonlyMap<string, LineBox>
 }
 
@@ -105,13 +107,36 @@ export type ScrollEventResult =
           away: boolean
           offset: number
           anchor?: Anchor
+          loadEarlier: boolean
       }
+
+export type PrependTarget = {
+    row: string
+    y?: number
+    bodyHeight: number
+    bodyApplied?: boolean
+}
+
+/** Distance from the top of the transcript within which scrolling up prefetches earlier messages. */
+export const earlierScrollThreshold = 320
+
+export function topLoadThreshold(viewport: number) {
+    if (viewport <= 0) return 0
+    return Math.min(earlierScrollThreshold, Math.max(120, Math.round(viewport * 0.5)))
+}
+
+export function isNearStart(contentHeight: number, viewport: number, offset: number) {
+    const threshold = topLoadThreshold(viewport)
+    return threshold > 0 && contentHeight > viewport && Math.max(0, offset) <= threshold
+}
 
 const momentumWatchdogMs = 120
 const webGestureMs = 260
 const widthReflowWindowMs = 250
 const bookmarkRestoreWindowMs = 400
+const prependWindowMs = 300
 const minMomentumVelocity = 0.05
+const rearmScrollDelta = 16
 
 /**
  * Coordinates transcript scrolling without continuous Cell.onLayout loops or wedged iOS drag flags.
@@ -137,12 +162,25 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
     let anchor: Anchor | undefined
     let restoreTarget: RestoreTarget | undefined
     let waitingSeek = 0
+    let prependActive = false
+    let prependSettling = false
+    let prependTarget: PrependTarget | undefined
+    let pendingPrepend: { from: number; to: number } | undefined
+    let echoPrependOffset: number | undefined
+    let rearmBelowOffset: number | undefined
+    let landingActive = false
+    let autoLoadSuppressed = false
+    let scrollToEndGuard = false
 
     let cancelSettle: (() => void) | undefined
     let cancelNewest: (() => void) | undefined
     let cancelWatchdog: (() => void) | undefined
     let cancelWebGesture: (() => void) | undefined
     let cancelRestoreWindow: (() => void) | undefined
+    let cancelPrependWindow: (() => void) | undefined
+    let cancelSuppressWindow: (() => void) | undefined
+    let cancelEndGuard: (() => void) | undefined
+    let cancelEchoGuard: (() => void) | undefined
 
     function clearTimers() {
         cancelSettle?.()
@@ -155,6 +193,60 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
         cancelWebGesture = undefined
         cancelRestoreWindow?.()
         cancelRestoreWindow = undefined
+        cancelPrependWindow?.()
+        cancelPrependWindow = undefined
+        cancelSuppressWindow?.()
+        cancelSuppressWindow = undefined
+        cancelEndGuard?.()
+        cancelEndGuard = undefined
+        cancelEchoGuard?.()
+        cancelEchoGuard = undefined
+    }
+
+    function updateRearm(settledOffset: number) {
+        const threshold = listHeight > 0 ? topLoadThreshold(listHeight) : earlierScrollThreshold
+        rearmBelowOffset = settledOffset <= threshold ? settledOffset : undefined
+    }
+
+    function cancelPrepend() {
+        cancelPrependWindow?.()
+        cancelPrependWindow = undefined
+        cancelEchoGuard?.()
+        cancelEchoGuard = undefined
+        prependActive = false
+        prependSettling = false
+        prependTarget = undefined
+        pendingPrepend = undefined
+        echoPrependOffset = undefined
+        rearmBelowOffset = undefined
+    }
+
+    function clearAutoLoadSuppression() {
+        cancelSuppressWindow?.()
+        cancelSuppressWindow = undefined
+        autoLoadSuppressed = false
+        landingActive = false
+    }
+
+    function suppressAutoLoad(durationMs = 350) {
+        cancelSuppressWindow?.()
+        autoLoadSuppressed = true
+        cancelSuppressWindow = host.after(durationMs, () => {
+            cancelSuppressWindow = undefined
+            autoLoadSuppressed = false
+        })
+    }
+
+    function applyPrependOffset(nextOffset: number) {
+        const from = offset
+        const clamped = Math.max(0, nextOffset)
+        offset = clamped
+        readerOffset = clamped
+        pendingPrepend = { from, to: clamped }
+        prependSettling = true
+        updateRearm(clamped)
+        host.scrollToOffset(clamped)
+        host.onPrependSettled?.()
     }
 
     function disarmRestore() {
@@ -209,6 +301,12 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
 
     function scrollToNewest() {
         if (mode !== 'following' || userActive()) return
+        cancelEndGuard?.()
+        scrollToEndGuard = true
+        cancelEndGuard = host.after(120, () => {
+            cancelEndGuard = undefined
+            scrollToEndGuard = false
+        })
         host.scrollToEnd()
     }
 
@@ -246,9 +344,68 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
         get bodyHeight() {
             return bodyHeight
         },
+        get prependActive() {
+            return prependActive
+        },
 
         setBodyHeight(height: number) {
+            if (prependTarget && !prependTarget.bodyApplied && height > prependTarget.bodyHeight + 0.5) {
+                const delta = height - prependTarget.bodyHeight
+                prependTarget.bodyHeight = height
+                prependTarget.bodyApplied = true
+                if (prependTarget.y !== undefined) prependTarget.y += delta
+                applyPrependOffset(offset + delta)
+            }
             bodyHeight = height
+        },
+
+        beginPrepend(target?: PrependTarget) {
+            cancelPrependWindow?.()
+            cancelEchoGuard?.()
+            cancelEchoGuard = undefined
+            prependActive = true
+            prependSettling = true
+            pendingPrepend = undefined
+            echoPrependOffset = undefined
+            prependTarget = target ? { ...target } : undefined
+            cancelPrependWindow = host.after(prependWindowMs, () => {
+                cancelPrependWindow = undefined
+                prependActive = false
+                prependSettling = false
+                prependTarget = undefined
+                pendingPrepend = undefined
+                updateRearm(offset)
+                host.onPrependSettled?.()
+            })
+        },
+
+        settlePrepend(settledOffset: number, shifted = false) {
+            const clamped = Math.max(0, settledOffset)
+            offset = clamped
+            readerOffset = clamped
+            prependSettling = false
+            pendingPrepend = undefined
+            if (shifted) {
+                cancelEchoGuard?.()
+                echoPrependOffset = clamped
+                cancelEchoGuard = host.frame(() => {
+                    cancelEchoGuard = undefined
+                    echoPrependOffset = undefined
+                })
+            }
+            updateRearm(clamped)
+            host.onPrependSettled?.()
+        },
+
+        cancelPrepend,
+        suppressAutoLoad,
+
+        beginLanding() {
+            landingActive = true
+        },
+
+        endLanding() {
+            landingActive = false
         },
 
         setOffset(y: number) {
@@ -263,6 +420,8 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
 
         setReading(nextOffset?: number) {
             cancelProgrammatic()
+            cancelPrepend()
+            suppressAutoLoad(400)
             mode = 'reading'
             dragging = false
             momentum = false
@@ -280,11 +439,13 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
             if (next) {
                 anchor = undefined
                 disarmRestore()
+                cancelPrepend()
             }
         },
 
         latest() {
             cancelProgrammatic()
+            cancelPrepend()
             cancelWatchdog?.()
             cancelWatchdog = undefined
             cancelWebGesture?.()
@@ -307,6 +468,7 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
         touchStart() {
             touching = true
             dragWidth = listWidth
+            clearAutoLoadSuppression()
             cancelProgrammatic()
         },
 
@@ -318,6 +480,7 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
         beginDrag() {
             cancelWatchdog?.()
             cancelWatchdog = undefined
+            clearAutoLoadSuppression()
             touching = true
             dragging = true
             momentum = false
@@ -351,6 +514,7 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
         },
 
         webGesture() {
+            clearAutoLoadSuppression()
             dragging = true
             dragWidth = listWidth
             cancelProgrammatic()
@@ -373,22 +537,137 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
                 momentum = false
                 return { ignored: true }
             }
+            const prevOffset = offset
+            const clamped = Math.max(0, input.contentOffsetY)
+            const threshold = topLoadThreshold(input.viewHeight)
+
+            // Ignore the synthetic scroll event echoed right after web DOM prepend anchoring.
+            if (echoPrependOffset !== undefined) {
+                const echoed = Math.abs(clamped - echoPrependOffset) <= 2
+                cancelEchoGuard?.()
+                cancelEchoGuard = undefined
+                echoPrependOffset = undefined
+                if (echoed) {
+                    offset = clamped
+                    readerOffset = clamped
+                    anchor = anchorAt(input.positions, offset)
+                    return {
+                        ignored: false,
+                        userScrolled: false,
+                        near: false,
+                        away: true,
+                        offset,
+                        anchor,
+                        loadEarlier: false,
+                    }
+                }
+            }
+
+            // Guard against stale in-flight native scroll events while scrollToOffset crosses the bridge.
+            if (pendingPrepend) {
+                const distToTarget = Math.abs(clamped - pendingPrepend.to)
+                const distToOld = Math.abs(clamped - pendingPrepend.from)
+                if (distToTarget > 4 && distToOld < distToTarget) {
+                    return {
+                        ignored: false,
+                        userScrolled: false,
+                        near: false,
+                        away: true,
+                        offset,
+                        anchor,
+                        loadEarlier: false,
+                    }
+                }
+                pendingPrepend = undefined
+                prependSettling = false
+                offset = clamped
+                readerOffset = clamped
+                anchor = anchorAt(input.positions, offset)
+                updateRearm(clamped)
+                if (distToTarget <= 4) {
+                    return {
+                        ignored: false,
+                        userScrolled: false,
+                        near: false,
+                        away: true,
+                        offset,
+                        anchor,
+                        loadEarlier: false,
+                    }
+                }
+            }
+
             const active = userActive()
-            if (active || waitingSeek === 0) offset = Math.max(0, input.contentOffsetY)
-            if (active || mode === 'reading') readerOffset = Math.max(0, input.contentOffsetY)
+            if (active || waitingSeek === 0) offset = clamped
+            if (active || mode === 'reading') readerOffset = clamped
+
+            if (prependSettling && clamped > prevOffset + 1) {
+                prependSettling = false
+                rearmBelowOffset = clamped <= threshold ? clamped : undefined
+                host.onPrependSettled?.()
+            } else if (rearmBelowOffset !== undefined && clamped > rearmBelowOffset + 1) {
+                // Re-sync if a native maintainVisibleContentPosition shift arrived after the settle timer.
+                rearmBelowOffset = clamped <= threshold ? clamped : undefined
+            }
+            if (clamped > threshold) rearmBelowOffset = undefined
+
+            const movingUp = clamped < prevOffset - 0.5
+            const canLoadAt =
+                rearmBelowOffset === undefined ||
+                clamped < rearmBelowOffset - rearmScrollDelta ||
+                (movingUp && clamped <= 2)
+            const nearStart = isNearStart(input.contentHeight, input.viewHeight, clamped)
+
             if (dragging || momentum) {
                 const near = !input.older && isNearEnd(input.contentHeight, input.viewHeight, input.contentOffsetY)
                 mode = near ? 'following' : 'reading'
                 anchor = near ? undefined : anchorAt(input.positions, offset)
-                return { ignored: false, userScrolled: true, near, away: !near, offset, anchor }
+                const upwardIntent = movingUp || (clamped <= 2 && prevOffset <= 2)
+                const allowAtTop = !near || (movingUp && clamped <= 2 && input.contentHeight > input.viewHeight)
+                const loadEarlier =
+                    !!input.hasEarlier &&
+                    !prependSettling &&
+                    allowAtTop &&
+                    upwardIntent &&
+                    canLoadAt &&
+                    nearStart
+                return { ignored: false, userScrolled: true, near, away: !near, offset, anchor, loadEarlier }
             }
+
+            const programmatic =
+                waitingSeek > 0 || !!restoreTarget || landingActive || autoLoadSuppressed || scrollToEndGuard
+            // Non-gesture upward scroll (e.g. OS scrollbar thumb drag or Linux) transitions to reading.
+            if (
+                mode === 'following' &&
+                !programmatic &&
+                movingUp &&
+                !input.older &&
+                !isNearEnd(input.contentHeight, input.viewHeight, clamped)
+            ) {
+                mode = 'reading'
+                anchor = anchorAt(input.positions, offset)
+                const loadEarlier = !!input.hasEarlier && !prependSettling && canLoadAt && nearStart
+                return { ignored: false, userScrolled: true, near: false, away: true, offset, anchor, loadEarlier }
+            }
+
+            const near = mode === 'following'
+            if (mode === 'reading') anchor = anchorAt(input.positions, offset)
+            const loadEarlier =
+                !!input.hasEarlier &&
+                !prependSettling &&
+                mode === 'reading' &&
+                !programmatic &&
+                movingUp &&
+                canLoadAt &&
+                nearStart
             return {
                 ignored: false,
                 userScrolled: false,
-                near: mode === 'following',
-                away: mode !== 'following',
+                near,
+                away: !near,
                 offset,
                 anchor,
+                loadEarlier,
             }
         },
 
@@ -431,6 +710,17 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
         },
 
         onCellLayout(id: string, box: LineBox) {
+            if (prependTarget && prependTarget.row === id) {
+                prependTarget.bodyApplied = true
+                if (prependTarget.y !== undefined) {
+                    const delta = box.y - prependTarget.y
+                    prependTarget.y = box.y
+                    if (Math.abs(delta) > 0.5) applyPrependOffset(offset + delta)
+                } else {
+                    prependTarget.y = box.y
+                }
+                return
+            }
             if (
                 restoreTarget?.kind === 'anchor' &&
                 restoreTarget.anchor.id === id &&
@@ -516,6 +806,15 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
         dispose() {
             clearTimers()
             restoreTarget = undefined
+            prependActive = false
+            prependSettling = false
+            prependTarget = undefined
+            pendingPrepend = undefined
+            echoPrependOffset = undefined
+            rearmBelowOffset = undefined
+            landingActive = false
+            autoLoadSuppressed = false
+            scrollToEndGuard = false
         },
     }
 }

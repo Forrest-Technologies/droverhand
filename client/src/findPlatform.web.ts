@@ -1,6 +1,6 @@
 import type { ScrollView } from 'react-native'
 import type { MatchView } from './findLanding'
-import { findCommand, type FindPress, type FindShortcuts } from './findShortcuts'
+import { findCommand, type FindPress, type FindShortcuts } from './findShortcuts.ts'
 
 type Box = { top: number; height: number }
 type Node = {
@@ -10,9 +10,12 @@ type Node = {
     scrollTop: number
     clientHeight: number
     scrollHeight: number
+    style?: { overflowAnchor?: string }
     getBoundingClientRect: () => Box
     getClientRects: () => ArrayLike<Box>
+    getAttribute: (name: string) => string | null
     querySelector: (query: string) => Node | null
+    querySelectorAll: (query: string) => ArrayLike<Node>
     scrollIntoView: (place: { block: 'center' | 'nearest'; inline: 'center' | 'nearest' }) => void
 }
 type Key = FindPress & { defaultPrevented: boolean; preventDefault: () => void }
@@ -84,6 +87,89 @@ export function revealFocus(scroller: Scroller) {
     const held = (scroller as unknown as Node | null)?.querySelector(':focus')
     held?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     return !!held
+}
+
+/** Disables browser CSS scroll anchoring on the virtualized list so spacer swaps never nudge scrollTop. */
+export function disableScrollAnchoring(scroller: Scroller) {
+    const list = scroller as unknown as Node | null
+    if (list?.style) list.style.overflowAnchor = 'none'
+}
+
+export type PrependAnchor = {
+    row: string
+    y?: number
+    viewportOffset: number
+    located: boolean
+    tries: number
+}
+
+/** Captures the top visible row's exact viewport & content coordinates before prepending older rows. */
+export function capturePrependAnchor(
+    scroller: Scroller,
+    fallbackRow?: string,
+    skipIds?: ReadonlySet<string>,
+): PrependAnchor | undefined {
+    const list = scroller as unknown as Node | null
+    if (!list) return
+    const listTop = list.getBoundingClientRect().top
+    const rows = Array.from(list.querySelectorAll('[data-row]'))
+    let chosen: Node | undefined
+    for (const row of rows) {
+        const rowId = row.getAttribute('data-row')
+        if (!rowId || skipIds?.has(rowId)) continue
+        const box = row.getBoundingClientRect()
+        if (box.height > 0 && box.top + box.height > listTop) {
+            chosen = row
+            break
+        }
+    }
+    const id = chosen?.getAttribute('data-row') ?? fallbackRow
+    if (!id) return
+    const target = chosen ?? list.querySelector('[data-row=' + JSON.stringify(id) + ']')
+    if (!target) return { row: id, y: undefined, viewportOffset: 0, located: false, tries: 0 }
+    const viewportOffset = target.getBoundingClientRect().top - listTop
+    const y = viewportOffset + list.scrollTop
+    return { row: id, y, viewportOffset, located: true, tries: 0 }
+}
+
+/**
+ * Synchronously shifts DOM scrollTop after rows are prepended above the anchor row.
+ * When VirtualizedList temporarily unmounts the anchor row on a full-page prepend, returns
+ * `located: false` so the caller can bring the anchor's index into the render window and then
+ * align it directly to `viewportOffset` without double-shifting.
+ */
+export function applyPrependAnchor(
+    scroller: Scroller,
+    anchor: PrependAnchor,
+): { offset: number; next: PrependAnchor; shifted: boolean; located: boolean } | undefined {
+    const list = scroller as unknown as Node | null
+    if (!list) return
+    const target = list.querySelector('[data-row=' + JSON.stringify(anchor.row) + ']')
+    if (!target) {
+        return {
+            offset: list.scrollTop,
+            shifted: false,
+            located: false,
+            next: { ...anchor, located: false },
+        }
+    }
+    const listTop = list.getBoundingClientRect().top
+    const currentViewportTop = target.getBoundingClientRect().top - listTop
+    const currentY = currentViewportTop + list.scrollTop
+    const delta = anchor.located && anchor.y !== undefined
+        ? currentY - anchor.y
+        : currentViewportTop - anchor.viewportOffset
+    const shifted = Math.abs(delta) > 0.5
+    if (shifted) {
+        list.scrollTop = Math.max(0, list.scrollTop + delta)
+    }
+    const nextY = target.getBoundingClientRect().top - listTop + list.scrollTop
+    return {
+        offset: list.scrollTop,
+        shifted,
+        located: true,
+        next: { ...anchor, y: nextY, located: true },
+    }
 }
 
 export function measureMatch(scroller: Scroller, _place: unknown, _known: unknown, done: (at?: MatchView) => void) {

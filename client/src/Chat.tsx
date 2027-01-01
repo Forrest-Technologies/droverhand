@@ -50,8 +50,17 @@ import { DelegatedWork, type WorkSelection } from './Delegation'
 import { focusControl, Pending, Recovery } from './Feedback'
 import FilePreview from './FilePreview'
 import FindBar from './FindBar'
-import { aim, land, rowOffset, type LandingHost } from './findLanding'
-import { holdFocus, measureMatch, measureRow, watchEscape, type MatchPlace } from './findPlatform'
+import { aim, land, type LandingHost } from './findLanding'
+import {
+    applyPrependAnchor,
+    capturePrependAnchor,
+    disableScrollAnchoring,
+    holdFocus,
+    measureMatch,
+    watchEscape,
+    type MatchPlace,
+    type PrependAnchor,
+} from './findPlatform'
 import type { FindShortcuts } from './findShortcuts'
 import { joinPage, refreshCursor, rowAfter, type HistoryCursor } from './historyWindow'
 import type { LookupLinks } from './LookupCard'
@@ -295,10 +304,10 @@ export default function Chat({
     const [nextPage, setNextPage] = useState<string>()
     const [pageSize, setPageSize] = useState(0)
     const [earlier, setEarlier] = useState(false)
+    const [loadingEarlier, setLoadingEarlier] = useState(false)
+    const [earlierError, setEarlierError] = useState('')
     const [loading, setLoading] = useState(false)
     const [away, setAway] = useState(false)
-    // The row to keep in place while earlier messages go in above it.
-    const [held, hold] = useState<{ row?: string }>()
     const [undo, setUndo] = useState<UndoTurn & { below?: string }>()
     useEffect(() => {
         if (!undo) return
@@ -353,10 +362,16 @@ export default function Chat({
     const seen = useRef(false)
     const botPaused = bot?.status === 'paused'
     const [paused, pause] = useState(AppState.currentState === 'background')
-    const cursor = useRef<(string | undefined)[]>(bookmark.current?.cursors.slice() ?? [undefined])
     const live = useRef(true)
     const counter = useRef(0)
     const pending = useRef(false)
+    const loadingEarlierRef = useRef(false)
+    const earlierGen = useRef(0)
+    const earlierButtonActivated = useRef(false)
+    const earlierButtonRef = useRef<React.ComponentRef<typeof View>>(null)
+    const rowsRef = useRef<Message[]>([])
+    const prependRef = useRef<PrependAnchor | undefined>(undefined)
+    const [prependSeq, setPrependSeq] = useState(0)
     const list = useRef<FlatList<Message>>(null)
     const composerRef = useRef<ComposerHandle>(null)
     const footerHeight = useRef(0)
@@ -422,7 +437,7 @@ export default function Chat({
         }
     }, [id, prefs.statusBar])
 
-    const older = cursor.current.length > 1 || !!match
+    const older = !!match
     const reconnecting = !!run && !!activity?.reconnecting
     const approval =
         !run || reconnecting
@@ -430,6 +445,7 @@ export default function Chat({
             : activity?.tools.find((tool) => tool.state === 'awaiting_approval')
 
     const settleRef = useRef<() => void>(() => {})
+    const prependSettledRef = useRef<() => void>(() => {})
     const scrollRef = useRef<ReturnType<typeof createScrollController> | undefined>(undefined)
     if (!scrollRef.current) {
         scrollRef.current = createScrollController(
@@ -458,6 +474,7 @@ export default function Chat({
                     landing.current = undefined
                 },
                 onSettleNeeded: () => settleRef.current(),
+                onPrependSettled: () => prependSettledRef.current(),
             },
             !focus && !bookmark.current,
         )
@@ -523,7 +540,18 @@ export default function Chat({
         [scroll],
     )
 
+    function resetEarlierLoad() {
+        earlierGen.current++
+        loadingEarlierRef.current = false
+        setLoadingEarlier(false)
+        setEarlierError('')
+        earlierButtonActivated.current = false
+        prependRef.current = undefined
+        scroll.cancelPrepend()
+    }
+
     function latest() {
+        resetEarlierLoad()
         setAway(false)
         remember(places, id, undefined)
         scroll.latest()
@@ -535,7 +563,7 @@ export default function Chat({
         focusControl(list.current?.getNativeScrollRef() ?? null)
         pastStart.current = run
         if (older || unconfirmed) {
-            void load(undefined, 'latest')
+            void load('latest')
             return
         }
         latest()
@@ -595,10 +623,10 @@ export default function Chat({
         setRefreshCards(true)
     }, [suggestion])
     useEffect(() => {
-        if (!refreshCards || loading || sending || paused) return
+        if (!refreshCards || loading || loadingEarlier || sending || paused) return
         setRefreshCards(false)
-        void load(cursor.current.at(-1), 'cards', undefined, rowAfter(messages, cardAction?.id))
-    }, [refreshCards, loading, sending, paused])
+        void load('cards', undefined, rowAfter(messages, cardAction?.id))
+    }, [refreshCards, loading, loadingEarlier, sending, paused])
 
     async function chooseCard(message: Message, intent: Decision) {
         if (answering.current !== undefined || pending.current || loading || !live.current) return
@@ -646,18 +674,99 @@ export default function Chat({
         }
     }
 
+    async function loadEarlier() {
+        if (!id || !ready || !earlier || loadingEarlierRef.current || loading || paused) return
+        const first = messagesRef.current.find((row) => !row.pending)
+        if (!first) return
+        if (scroll.following) {
+            scroll.setFollowing(false)
+            setAway(true)
+        }
+        const gen = earlierGen.current
+        loadingEarlierRef.current = true
+        setLoadingEarlier(true)
+        setEarlierError('')
+        try {
+            let before = first.id
+            let page: History | undefined
+            for (let attempt = 0; attempt < 4; attempt++) {
+                try {
+                    page = await request<History>('history', { thread: id, before, exchanges: true })
+                    break
+                } catch (e) {
+                    if ((e as { status?: number })?.status !== 404 || attempt === 3) throw e
+                    if (!live.current || earlierGen.current !== gen) return
+                    const placed = messagesRef.current.filter((row) => !row.pending)
+                    const at = placed.findIndex((row) => row.id === before)
+                    const fallback = at >= 0 ? placed[at + 1]?.id : placed[0]?.id
+                    if (!fallback) throw e
+                    before = fallback
+                }
+            }
+            if (!page || !live.current || earlierGen.current !== gen) return
+            if (!page.messages.length) {
+                setEarlier(false)
+                return
+            }
+            const beforeIdx = messagesRef.current.findIndex((row) => row.id === before)
+            if (beforeIdx < 0) return
+            const evicted =
+                beforeIdx > 0
+                    ? new Set(messagesRef.current.slice(0, beforeIdx).map((row) => row.id))
+                    : undefined
+            const fallbackRow =
+                rowsRef.current.find((row) => !evicted?.has(row.id))?.id ?? before
+
+            if (Platform.OS === 'web') {
+                const anchor = capturePrependAnchor(scroller(), fallbackRow, evicted)
+                if (anchor) {
+                    prependRef.current = anchor
+                    scroll.beginPrepend()
+                    setPrependSeq((seq) => seq + 1)
+                }
+            } else if (Platform.OS === 'ios' || Platform.OS === 'android') {
+                scroll.beginPrepend()
+            } else {
+                const anchorId =
+                    scroll.anchor?.id && !evicted?.has(scroll.anchor.id)
+                        ? scroll.anchor.id
+                        : fallbackRow
+                const box = positions.current.get(anchorId)
+                scroll.beginPrepend({
+                    row: anchorId,
+                    y: box?.y,
+                    bodyHeight: scroll.bodyHeight,
+                })
+            }
+
+            if (finding.open) find.more()
+            setMessages((heldRows) => joinPage(heldRows, page.messages, before))
+            setEarlier(page.hasEarlier)
+        } catch (e) {
+            if (!live.current || earlierGen.current !== gen) return
+            setEarlierError(failure(e))
+        } finally {
+            if (earlierGen.current === gen) {
+                loadingEarlierRef.current = false
+                setLoadingEarlier(false)
+            }
+        }
+    }
+
+    // Restore keyboard focus cleanly after the fallback "Earlier messages" button finishes loading.
+    const restoreEarlierFocus = React.useEffectEvent(() => {
+        if (loadingEarlier || !earlierButtonActivated.current) return
+        earlierButtonActivated.current = false
+        focusControl(
+            (!earlierError && earlier ? earlierButtonRef.current : null) ??
+                list.current?.getNativeScrollRef() ??
+                null,
+        )
+    })
+    useEffect(() => restoreEarlierFocus(), [loadingEarlier])
+
     async function load(
-        before?: string,
-        mode:
-            | 'refresh'
-            | 'older'
-            | 'newer'
-            | 'latest'
-            | 'signal'
-            | 'cards'
-            | 'next'
-            | 'quote'
-            | 'extend' = 'refresh',
+        mode: 'refresh' | 'latest' | 'signal' | 'cards' | 'next' | 'quote' = 'refresh',
         link?: { target: string; reply?: string },
         below?: string,
     ) {
@@ -665,47 +774,49 @@ export default function Chat({
             setReady(true)
             return
         }
+        if (mode === 'latest' || mode === 'next' || mode === 'quote' || link) {
+            resetEarlierLoad()
+        }
         const revision = ++counter.current
         readingHistory.current = true
         if (mode !== 'signal' && mode !== 'cards') {
             setLoading(true)
             setError('')
+            if (mode === 'refresh') setEarlierError('')
         }
         try {
             const around = link
                 ? link.target
                 : mode === 'next'
                   ? nextPage
-                  : mode === 'latest' || before || ready
+                  : mode === 'latest' || ready
                     ? undefined
                     : match
             // While reading, a sliding newest page can evict the row that holds our place. What is held
             // stays, and only its last page is read again.
             const holds =
-                mode === 'extend' ||
-                ((find.view.open || !!match || !scroll.following) &&
-                    !around &&
-                    (mode === 'refresh' || mode === 'signal' || mode === 'cards'))
-            let at: HistoryCursor = before
-                ? { before }
-                : !holds
-                  ? {}
-                  : messages.length
-                    ? refreshCursor(messages, pageSize, below)
-                    : { from: bookmark.current?.first }
+                (find.view.open || !!match || !scroll.following || loadingEarlierRef.current) &&
+                !around &&
+                (mode === 'refresh' || mode === 'signal' || mode === 'cards')
+            let at: HistoryCursor = !holds
+                ? {}
+                : messagesRef.current.length
+                  ? refreshCursor(messagesRef.current, pageSize, below)
+                  : { from: bookmark.current?.first }
             let page: History
             const started = inboxVersion?.()
             try {
                 page = await request<History>('history', { thread: id, around, ...at, exchanges: true })
             } catch (e) {
-                if (before || !(at.from || at.before) || (e as { status?: number })?.status !== 404)
+                if (!(at.from || at.before) || (e as { status?: number })?.status !== 404)
                     throw e
                 if (!live.current || revision !== counter.current) return
                 at = {}
                 page = await request<History>('history', { thread: id, exchanges: true })
             }
             if (!live.current || revision !== counter.current) return
-            const rows = holds ? joinPage(messages, page.messages, at.before) : page.messages
+            const heldNow = messagesRef.current
+            const rows = holds ? joinPage(heldNow, page.messages, at.before) : page.messages
             if (typeof answering.current === 'number' && revision > answering.current) {
                 answering.current = undefined
                 setCardAction((action) => {
@@ -738,19 +849,12 @@ export default function Chat({
                 }
                 setNotice('')
                 returnTo(link.reply)
-            } else if (mode === 'older' || mode === 'newer' || mode === 'latest' || mode === 'next')
-                returnTo(undefined)
-            if (mode === 'older' || mode === 'newer' || mode === 'next' || link) {
-                scroll.setReading(0)
-            }
+            } else if (mode === 'latest' || mode === 'next') returnTo(undefined)
             if (mode === 'next' || link) {
-                cursor.current = [undefined]
+                scroll.setReading(0)
                 setMatch(around)
             }
-            if (mode === 'older') cursor.current.push(before)
-            if (mode === 'newer') cursor.current.pop()
             if (mode === 'latest') {
-                cursor.current = [undefined]
                 setMatch(undefined)
                 if (unconfirmed) {
                     if (appearedInHistory(unconfirmed, page.messages))
@@ -765,18 +869,20 @@ export default function Chat({
             seen.current = false
             updated(page.summary, started)
             if (holds && match && !rows.some((row) => row.id === match)) setMatch(undefined)
-            if (mode === 'extend') find.more()
             setMessages((heldRows) => (holds ? joinPage(heldRows, page.messages, at.before) : page.messages))
             setResponse((current) => (current?.busy ? current : undefined))
             if (!page.summary.activeRunId || page.summary.activeRunId !== run) setActivity(undefined)
             setRun(page.summary.activeRunId ?? undefined)
             // Rows kept above the page that was read say nothing new about what comes before them.
-            if (!holds || rows[0]?.id !== messages[0]?.id || rows[0]?.id === page.messages[0]?.id)
+            if (
+                !loadingEarlierRef.current &&
+                (!holds || rows[0]?.id !== heldNow[0]?.id || rows[0]?.id === page.messages[0]?.id)
+            )
                 setEarlier(page.hasEarlier)
             setNextPage(page.next)
             setPageSize(page.pageSize)
             setReady(true)
-            if (!before && !around && scroll.following && page.summary.attention?.hasNew) {
+            if (!around && scroll.following && page.summary.attention?.hasNew) {
                 seen.current = true
                 request('seen', { thread: id }).catch(() => {
                     seen.current = false
@@ -785,8 +891,7 @@ export default function Chat({
             if (page.summary.attention?.failed) setNotice('The last run failed.')
             const saved = bookmark.current
             bookmark.current = undefined
-            if (mode === 'extend') hold({ row: messages[0]?.id })
-            else if (saved) {
+            if (saved) {
                 const restored = scroll.restoreBookmark(
                     saved,
                     page.messages[0]?.id,
@@ -794,25 +899,16 @@ export default function Chat({
                     !!saved.anchor && page.messages.some((m) => m.id === saved.anchor?.id),
                 )
                 if (restored !== 'none') setAway(true)
-                else if (before) scroll.seek(0)
                 else latest()
             } else if (around && (!ready || link || mode === 'next')) {
                 const index = page.messages.filter(shown).findIndex((m) => m.id === around)
-                if (index >= 0)
+                if (index >= 0) {
+                    scroll.suppressAutoLoad(400)
                     requestAnimationFrame(() =>
                         list.current?.scrollToIndex({ index, viewPosition: 0.35, animated: false }),
                     )
-                else setNotice('This message is no longer visible.')
-            } else if (!before && !around && scroll.following && mode !== 'latest') settleStream()
-            else if (mode === 'newer' || mode === 'older') {
-                setAway(!before)
-                if (mode === 'older') {
-                    // The adjacent messages are at the foot of the previous page.
-                    requestAnimationFrame(() => {
-                        if (!scroll.userActive) list.current?.scrollToEnd({ animated: false })
-                    })
-                } else scroll.seek(0)
-            }
+                } else setNotice('This message is no longer visible.')
+            } else if (!around && scroll.following && mode !== 'latest') settleStream()
             // A refresh or the end of a run must leave readers at their current offset.
         } catch (e) {
             if (revision !== counter.current) return
@@ -836,10 +932,14 @@ export default function Chat({
     // Start history fetch immediately on mount (in parallel with ChatComposer's draft/parts read).
     useEffect(() => {
         live.current = true
-        void load(cursor.current.at(-1))
+        resetEarlierLoad()
+        void load()
         return () => {
             live.current = false
             counter.current++
+            earlierGen.current++
+            loadingEarlierRef.current = false
+            prependRef.current = undefined
         }
     }, [id])
 
@@ -847,7 +947,7 @@ export default function Chat({
     const reactionReads = useRef(new Map<string, number>())
     const applyChange = React.useEffectEvent(() => {
         if (change.history) {
-            if (!pending.current && !error) void load(cursor.current.at(-1), 'signal')
+            if (!pending.current && !error) void load('signal')
             return
         }
         for (const messageId of change.reactions) {
@@ -875,14 +975,17 @@ export default function Chat({
     })
     useEffect(() => {
         // A child may finish during the initial read or a send. Keep the invalidation until it can be read.
-        if (lastChange.current === change || !ready || paused || loading || sending) return
+        if (lastChange.current === change || !ready || paused || loading || loadingEarlier || sending) return
         lastChange.current = change
         applyChange()
-    }, [change, ready, paused, loading, sending])
+    }, [change, ready, paused, loading, loadingEarlier, sending])
 
     const onReturn = React.useEffectEvent(() => {
         if (refreshOnReturn('background', 'active', draftReadyRef.current, pending.current))
-            void load(cursor.current.at(-1))
+            void load()
+    })
+    const onBackground = React.useEffectEvent(() => {
+        resetEarlierLoad()
     })
     useEffect(() => {
         let background = AppState.currentState === 'background'
@@ -890,6 +993,7 @@ export default function Chat({
             if (next === 'background') {
                 background = true
                 pause(true)
+                onBackground()
             } else if (next === 'active' && background) {
                 background = false
                 pause(false)
@@ -900,7 +1004,7 @@ export default function Chat({
     }, [])
 
     // Navigation and scrolling can change while a subscription is open.
-    const refreshAfterRun = React.useEffectEvent(() => load(cursor.current.at(-1)))
+    const refreshAfterRun = React.useEffectEvent(() => load())
     useEffect(() => {
         if (paused || !run) return
         let watching = true
@@ -991,6 +1095,7 @@ export default function Chat({
             setSending(true)
             setError('')
             setNotice('')
+            resetEarlierLoad()
             try {
                 const result = await ordered(key, async () => {
                     let accepted = false
@@ -1029,8 +1134,8 @@ export default function Chat({
                     started({ ...made.current, activeRunId: result.run })
                     return
                 }
-                if (match || cursor.current.length > 1 || messagesRef.current.length >= pageSize)
-                    await load(undefined, 'latest')
+                if (match || messagesRef.current.length >= pageSize)
+                    await load('latest')
                 else
                     setMessages((previous) => [
                         ...previous.filter((item) => item.id !== result.message.id),
@@ -1086,8 +1191,10 @@ export default function Chat({
         composerRef.current?.clearQuoteIfIn(result.ids)
         setMessages((rows) => rows.filter((row) => !result.ids.includes(row.id)))
         setActionId(undefined)
-        if (match && result.ids.includes(match)) void load(undefined, 'latest')
-        else void load(cursor.current.at(-1))
+        scroll.suppressAutoLoad(300)
+        resetEarlierLoad()
+        if (match && result.ids.includes(match)) void load('latest')
+        else void load()
     }
 
     async function restore() {
@@ -1099,7 +1206,8 @@ export default function Chat({
             await request('undoTurn', { thread: id, message: undo.message })
             setUndo(undefined)
             setNotice('')
-            await load(cursor.current.at(-1), 'refresh', undefined, undo.below)
+            resetEarlierLoad()
+            await load('refresh', undefined, undo.below)
         } catch (e) {
             setError(failure(e))
         } finally {
@@ -1140,7 +1248,7 @@ export default function Chat({
     function retryConversation() {
         returnToReload.current = uncertainDecision
         if (unconfirmed) jump()
-        else void load(cursor.current.at(-1))
+        else void load()
         setReconnect((v) => v + 1)
     }
 
@@ -1198,11 +1306,11 @@ export default function Chat({
                           : 'This card is no longer open.'
                 setRefusals((previous) => new Map(previous).set(call, text))
                 setResponse(undefined)
-                if (status === 409) await load(undefined, 'latest')
+                if (status === 409) await load('latest')
             } else {
                 // A dropped response may hide a successful write. Check without repeating the POST.
                 setResponse({ call, locked: 'Check the conversation before answering again.' })
-                await load(undefined, 'latest')
+                await load('latest')
                 if (live.current) setNotice('Couldn’t confirm the answer. Check the conversation.')
             }
         } finally {
@@ -1232,6 +1340,7 @@ export default function Chat({
     // Search and quote destinations use their ungrouped message indices.
     const history = useMemo(() => (match ? undefined : toolGroups(visible, run)), [match, visible, run])
     const rows = history?.rows ?? visible
+    rowsRef.current = rows
     const placed = useMemo(() => placeFixes(fixes.shown, rows, !older), [fixes.shown, rows, older])
     const dreamt = useMemo(() => placeFixes(dreams.shown, rows, !older), [dreams.shown, rows, older])
     const placedRules = useMemo(
@@ -1306,7 +1415,7 @@ export default function Chat({
                 : visible,
         [visible, liveId, liveText],
     )
-    const incomplete = earlier || cursor.current.length > 1
+    const incomplete = earlier
     const searchedRef = useRef(searched)
     const incompleteRef = useRef(incomplete)
     searchedRef.current = searched
@@ -1317,12 +1426,7 @@ export default function Chat({
         if (finding.open) find.update(searched, incomplete)
     }, [find, finding.open, searched, incomplete])
 
-    function bring(
-        row: string,
-        measure: LandingHost['measure'],
-        landed: () => void,
-        goal?: typeof rowOffset,
-    ) {
+    function bring(row: string, measure: LandingHost['measure'], landed: () => void) {
         const at = visible.findIndex((m) => m.id === row)
         const index =
             history && at >= 0
@@ -1330,40 +1434,40 @@ export default function Chat({
                 : at
         landing.current?.()
         scroll.setReading()
+        scroll.beginLanding()
         let tries = 0
-        landing.current = land(
-            {
-                frame: (fn) => {
-                    requestAnimationFrame(fn)
-                },
-                measure,
-                approach: () => {
-                    if (index < 0) list.current?.scrollToEnd({ animated: false })
-                    else
-                        list.current?.scrollToIndex({
-                            index,
-                            viewPosition: 0.5,
-                            viewOffset: -aim(tries++) * scroll.listHeight,
-                            animated: false,
-                        })
-                    return scroll.bodyHeight
-                },
-                scroll: (y) => {
-                    scroll.setOffset(y)
-                    list.current?.scrollToOffset({ offset: y, animated: false })
-                },
-                interrupted: () => scroll.userActive,
-                landed: (y) => {
-                    if (y !== undefined) scroll.setOffset(y)
-                    const fits = scroll.bodyHeight <= scroll.listHeight
-                    scroll.setAnchor(fits ? undefined : anchorAt(positions.current, scroll.offset))
-                    scroll.setFollowing(fits && !older)
-                    setAway(!fits)
-                    landed()
-                },
+        landing.current = land({
+            frame: (fn) => {
+                requestAnimationFrame(fn)
             },
-            goal,
-        )
+            measure,
+            approach: () => {
+                if (index < 0) list.current?.scrollToEnd({ animated: false })
+                else
+                    list.current?.scrollToIndex({
+                        index,
+                        viewPosition: 0.5,
+                        viewOffset: -aim(tries++) * scroll.listHeight,
+                        animated: false,
+                    })
+                return scroll.bodyHeight
+            },
+            scroll: (y) => {
+                scroll.setOffset(y)
+                list.current?.scrollToOffset({ offset: y, animated: false })
+            },
+            interrupted: () => scroll.userActive,
+            landed: (y) => {
+                scroll.endLanding()
+                scroll.suppressAutoLoad(250)
+                if (y !== undefined) scroll.setOffset(y)
+                const fits = scroll.bodyHeight <= scroll.listHeight
+                scroll.setAnchor(fits ? undefined : anchorAt(positions.current, scroll.offset))
+                scroll.setFollowing(fits && !older)
+                setAway(!fits)
+                landed()
+            },
+        })
         return history?.rows[index]?.id
     }
 
@@ -1373,17 +1477,50 @@ export default function Chat({
         body: scroll.bodyHeight,
     })
     const scroller = () => list.current?.getNativeScrollRef() as Parameters<typeof measureMatch>[0]
-    const holdRow = React.useEffectEvent((row: string) =>
-        bring(
-            row,
-            (done) => measureRow(scroller(), row, positions.current.get(row)?.y, known(), done),
-            () => {},
-            rowOffset,
-        ),
+
+    const locatePrependAnchor = useCallback(
+        (anchor: PrependAnchor) => {
+            if (anchor.tries >= 6) return
+            const index = rowsRef.current.findIndex((row) => row.id === anchor.row)
+            if (index < 0) return
+            anchor.tries++
+            list.current?.scrollToIndex({
+                index,
+                viewPosition: 0,
+                viewOffset: anchor.viewportOffset,
+                animated: false,
+            })
+            requestAnimationFrame(() => {
+                const pendingPrepend = prependRef.current
+                if (!pendingPrepend || pendingPrepend.located || !scroll.prependActive) return
+                const applied = applyPrependAnchor(scroller(), pendingPrepend)
+                if (!applied) return
+                prependRef.current = applied.next
+                if (applied.located) {
+                    scroll.settlePrepend(applied.offset, applied.shifted)
+                }
+            })
+        },
+        [scroll],
     )
+
     useEffect(() => {
-        if (held?.row) holdRow(held.row)
-    }, [held])
+        if (ready) disableScrollAnchoring(scroller())
+    }, [ready, id])
+
+    // Synchronously compensate DOM scrollTop before paint when earlier messages prepend on web.
+    React.useLayoutEffect(() => {
+        const pendingPrepend = prependRef.current
+        if (!pendingPrepend) return
+        const applied = applyPrependAnchor(scroller(), pendingPrepend)
+        if (!applied) return
+        prependRef.current = applied.next
+        if (applied.located) {
+            scroll.settlePrepend(applied.offset, applied.shifted)
+        } else {
+            locatePrependAnchor(applied.next)
+        }
+    }, [prependSeq, scroll, locatePrependAnchor])
 
     const showMatch = React.useEffectEvent(() => {
         if (!found) return
@@ -1401,20 +1538,24 @@ export default function Chat({
     }, [finding.landing])
 
     function keepPlace(near = false) {
-        if (messages.length)
+        const firstId = messagesRef.current[0]?.id
+        if (firstId)
             remember(
                 places,
                 id,
                 near
                     ? undefined
                     : {
-                          first: messages[0].id,
+                          first: firstId,
                           width,
                           anchor: scroll.anchor,
                           offset: scroll.offset,
-                          cursors: cursor.current.slice(),
+                          cursors: [undefined],
                       },
             )
+    }
+    prependSettledRef.current = () => {
+        if (!match && !scroll.following) keepPlace(false)
     }
 
     const findButton = useRef<React.ComponentRef<typeof View>>(null)
@@ -1440,11 +1581,11 @@ export default function Chat({
         find.close()
         dismissKeyboard()
     }
-    const searchEarlier = () => load(messages[0]?.id, 'extend')
+    const searchEarlier = () => loadEarlier()
     const openWanted = React.useEffectEvent(async (findReq: FindRequest) => {
         took()
         if (!messages.some((m) => m.id === findReq.message))
-            await load(undefined, 'quote', { target: findReq.message })
+            await load('quote', { target: findReq.message })
         if (live.current) {
             find.update(searchedRef.current, incompleteRef.current)
             find.show(findReq)
@@ -1515,7 +1656,7 @@ export default function Chat({
     latestActions.current = {
         openQuote: (target, reply) => {
             dismissKeyboard()
-            void load(undefined, 'quote', { target, reply })
+            void load('quote', { target, reply })
         },
         openFile: (file) => {
             dismissKeyboard()
@@ -1558,6 +1699,7 @@ export default function Chat({
         answerCard: (m, card, answer) => void answerCard(m, card, answer),
         toggleTools: (itemId) => {
             dismissKeyboard()
+            scroll.suppressAutoLoad(300)
             if (scroll.following && !scroll.userActive) {
                 scroll.setOffset(Math.max(0, scroll.bodyHeight - scroll.listHeight))
             }
@@ -1566,11 +1708,11 @@ export default function Chat({
         },
         openFixMessage: (target) => {
             dismissKeyboard()
-            void load(undefined, 'quote', { target })
+            void load('quote', { target })
         },
         openDreamMessage: ({ threadId, messageId }) => {
             dismissKeyboard()
-            if (threadId === id) void load(undefined, 'quote', { target: messageId })
+            if (threadId === id) void load('quote', { target: messageId })
             else openMessage({ thread: threadId, id: messageId })
         },
     }
@@ -1647,7 +1789,6 @@ export default function Chat({
     const canSpeak = !!voices?.speak.selected
     const speechBlocked = speech.dictating || audio.phase === 'call'
     const playingMessageId = audio.phase === 'playing' ? audio.id : undefined
-    const atNewestPage = cursor.current.length === 1
 
     const runningHandoffTools = useMemo(
         () => (activity?.tools.some((tool) => !!tool.handoff) ? activity.tools : undefined),
@@ -1705,7 +1846,7 @@ export default function Chat({
                     canSpeak={canSpeak}
                     speechBlocked={speechBlocked}
                     playingMessageId={playingMessageId === item.id ? playingMessageId : undefined}
-                    matchHere={match === item.id && atNewestPage}
+                    matchHere={match === item.id}
                     replyId={match === item.id ? replyId : undefined}
                     chosenHere={chosen === item.id}
                     choosingRef={choosing}
@@ -1764,7 +1905,6 @@ export default function Chat({
             speechBlocked,
             playingMessageId,
             match,
-            atNewestPage,
             replyId,
             chosen,
             cardLocksByMessage,
@@ -1910,8 +2050,9 @@ export default function Chat({
                         setNotice('')
                         setActivity(undefined)
                         setRun(next)
+                        resetEarlierLoad()
                         scroll.setFollowing(true)
-                        void load(undefined, 'latest')
+                        void load('latest')
                     }}
                 />
             )}
@@ -1945,14 +2086,22 @@ export default function Chat({
             {deleting && <Confirmation title="Delete chat?" summary={name} action="Delete chat" danger
                 busy={removing} error={deleteError} cancel={() => setDeleting(false)} confirm={deleteChat} />}
             {findShown && (
-                <FindBar
-                    {...{ store, asked, loading }}
-                    within={inFind}
-                    bot={name}
-                    close={closeFind}
-                    choose={chooseMatch}
-                    earlier={earlier ? searchEarlier : undefined}
-                />
+                <>
+                    <FindBar
+                        {...{ store, asked }}
+                        loading={loading || loadingEarlier}
+                        within={inFind}
+                        bot={name}
+                        close={closeFind}
+                        choose={chooseMatch}
+                        earlier={earlier ? searchEarlier : undefined}
+                    />
+                    {!!earlierError && (
+                        <View style={{ width: '100%', maxWidth, alignSelf: 'center', paddingHorizontal: layout.inset }}>
+                            <Problem text={earlierError} retry={() => void loadEarlier()} />
+                        </View>
+                    )}
+                </>
             )}
             <View
                 style={[
@@ -1981,7 +2130,19 @@ export default function Chat({
                             keyExtractor={(item) => item.id}
                             // The row is below everything drawn so far. A place guessed from the average
                             // height can fall short, and the list would then draw nothing new.
-                            onScrollToIndexFailed={() => {
+                            onScrollToIndexFailed={(info) => {
+                                const pendingPrepend = prependRef.current
+                                if (pendingPrepend && !pendingPrepend.located && scroll.prependActive) {
+                                    const estimated = Math.max(
+                                        0,
+                                        info.averageItemLength * info.index - pendingPrepend.viewportOffset,
+                                    )
+                                    list.current?.scrollToOffset({
+                                        offset: estimated,
+                                        animated: false,
+                                    })
+                                    return
+                                }
                                 list.current?.scrollToOffset({
                                     offset: Math.max(0, scroll.bodyHeight - scroll.listHeight),
                                     animated: false,
@@ -1996,6 +2157,11 @@ export default function Chat({
                                 gap: 5,
                             }}
                             removeClippedSubviews={false}
+                            maintainVisibleContentPosition={
+                                Platform.OS === 'ios' || Platform.OS === 'android'
+                                    ? { minIndexForVisible: 0 }
+                                    : undefined
+                            }
                             onTouchStart={() => scroll.touchStart()}
                             onTouchEnd={() => scroll.touchEnd()}
                             onTouchCancel={() => scroll.touchEnd()}
@@ -2011,6 +2177,8 @@ export default function Chat({
                                     viewWidth: layoutMeasurement.width,
                                     contentOffsetY: contentOffset.y,
                                     older,
+                                    hasEarlier:
+                                        earlier && !loading && !loadingEarlier && !earlierError && !error,
                                     positions: positions.current,
                                 })
                                 if (result.ignored) return
@@ -2027,11 +2195,27 @@ export default function Chat({
                                     }
                                     if (!match) keepPlace(result.near)
                                 }
+                                if (result.loadEarlier) void loadEarlier()
                             }}
                             scrollEventThrottle={32}
                             onScrollEndDrag={(e) => scroll.endDrag(e.nativeEvent.velocity?.y)}
                             onContentSizeChange={(_, height) => {
                                 scroll.setBodyHeight(height)
+                                const pendingPrepend = prependRef.current
+                                if (pendingPrepend && scroll.prependActive) {
+                                    const wasLocated = pendingPrepend.located
+                                    const applied = applyPrependAnchor(scroller(), pendingPrepend)
+                                    if (applied) {
+                                        prependRef.current = applied.next
+                                        if (applied.located) {
+                                            if (applied.shifted || !wasLocated) {
+                                                scroll.settlePrepend(applied.offset, applied.shifted)
+                                            }
+                                        } else {
+                                            locatePrependAnchor(applied.next)
+                                        }
+                                    }
+                                }
                                 if (resizingTools.current) {
                                     resizingTools.current = false
                                     const near =
@@ -2050,20 +2234,49 @@ export default function Chat({
                                     positions: positions.current,
                                 })
                             }}
-                            ListHeaderComponent={
-                                earlier ? (
-                                    <Button
-                                        title="Earlier messages"
-                                        disabled={loading}
-                                        press={() => {
-                                            dismissKeyboard()
-                                            void (finding.open
-                                                ? searchEarlier()
-                                                : load(messages[0]?.id, 'older'))
-                                        }}
-                                    />
-                                ) : undefined
-                            }
+                            ListHeaderComponent={(() => {
+                                const showHeader =
+                                    earlier || loadingEarlier || (!!earlierError && !findShown)
+                                const keepMounted =
+                                    Platform.OS === 'ios' || Platform.OS === 'android'
+                                if (!showHeader && !keepMounted) return undefined
+                                return (
+                                    <View
+                                        style={
+                                            showHeader
+                                                ? {
+                                                      minHeight: c.desktop?.target ?? layout.target,
+                                                      justifyContent: 'center',
+                                                      alignItems: 'center',
+                                                  }
+                                                : { marginBottom: -5 }
+                                        }
+                                    >
+                                        {!showHeader ? null : loadingEarlier ? (
+                                            <Pending>Loading earlier messages…</Pending>
+                                        ) : earlierError ? (
+                                            <Problem
+                                                text={earlierError}
+                                                retry={() => {
+                                                    earlierButtonActivated.current = true
+                                                    void loadEarlier()
+                                                }}
+                                            />
+                                        ) : (
+                                            <Button
+                                                ref={earlierButtonRef}
+                                                title="Earlier messages"
+                                                disabled={loading}
+                                                press={() => {
+                                                    dismissKeyboard()
+                                                    earlierButtonActivated.current = true
+                                                    void loadEarlier()
+                                                }}
+                                            />
+                                        )}
+                                    </View>
+                                )
+                            })()}
                             ListEmptyComponent={
                                 !thread.isYours && ready && !run && !error ? (
                                     <View style={[s.center, s.inset]}>
@@ -2088,13 +2301,11 @@ export default function Chat({
                             ListFooterComponent={
                                 <ChatLiveFooter
                                     older={older}
-                                    canLoadNewer={cursor.current.length > 1 || !!nextPage}
+                                    canLoadNewer={!!nextPage}
                                     loading={loading}
                                     onLoadNewer={() => {
                                         dismissKeyboard()
-                                        void (cursor.current.length > 1
-                                            ? load(cursor.current.at(-2), 'newer')
-                                            : load(undefined, 'next'))
+                                        void load('next')
                                     }}
                                     run={run}
                                     activity={activity}
@@ -2203,7 +2414,7 @@ export default function Chat({
                                         disabled={loading}
                                         press={() => {
                                             dismissKeyboard()
-                                            void load(undefined, 'quote', { target: replyId })
+                                            void load('quote', { target: replyId })
                                         }}
                                         style={{
                                             backgroundColor: c.panel,

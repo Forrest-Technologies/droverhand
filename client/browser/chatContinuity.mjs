@@ -25,14 +25,16 @@ const row = (position, text, role = 'assistant') => ({
 })
 const rows = Array.from({ length: 24 }, (_, i) =>
     row(
-        i + 11,
+        i + 71,
         'Review ' +
             (i + 1) +
             '. ' +
             'Check the sample invitation and the location before sending it to the group. '.repeat(2),
     ),
 )
-const previous = Array.from({ length: 10 }, (_, i) => row(i + 1, 'Earlier sample note ' + (i + 1)))
+// Full 55-message page (>= pageSize 50) exercises VirtualizedList windowing on prepend.
+const previous = Array.from({ length: 55 }, (_, i) => row(i + 16, 'Earlier sample note ' + (i + 1)))
+const oldest = Array.from({ length: 15 }, (_, i) => row(i + 1, 'Oldest sample note ' + (i + 1)))
 let messages, connected, historyFailure, hold, sendFailure, resume, read, cursor
 const sent = []
 const server = http.createServer(async (req, res) => {
@@ -65,7 +67,9 @@ const server = http.createServer(async (req, res) => {
         cursor = url.searchParams.get('from')
         await read?.promise
         if (historyFailure) return json({}, 503)
-        if (url.searchParams.has('before')) return json({ messages: previous, hasEarlier: false })
+        const before = url.searchParams.get('before')
+        if (before === rows[0].id) return json({ messages: previous, hasEarlier: true })
+        if (before === previous[0].id) return json({ messages: oldest, hasEarlier: false })
         return json({ messages, hasEarlier: messages.length > 0 })
     }
     if (path === chat + '/messages') {
@@ -301,12 +305,45 @@ async function exercise(page, width, mode) {
     delta(5, time)
     await page.getByText(/starts at noon/).waitFor()
     await bottom()
+    read = Promise.withResolvers()
+    historyFailure = true
     await history.press('Home')
     await jump.waitFor()
-    await page.waitForFunction(() => document.querySelector('[data-testid=chat-history]').scrollTop === 0)
-    await act('Earlier messages')
-    await button('Newer messages').waitFor()
-    await bottom()
+    await page.getByText('Loading earlier messages…').waitFor()
+    read.resolve()
+    read = undefined
+    await button('Try again').waitFor()
+    assert.ok(await input.isEditable())
+    assert.equal(await button('Newer messages').count(), 0)
+    historyFailure = false
+    read = Promise.withResolvers()
+    await act('Try again')
+    await page.getByText('Loading earlier messages…').waitFor()
+    const anchorTopBefore = await page
+        .locator('[data-row="' + rows[0].id + '"]')
+        .evaluate(node => node.getBoundingClientRect().top)
+    read.resolve()
+    read = undefined
+    // Full 55-message page (>= pageSize 50) prepends cleanly without double-shift teleportation.
+    await page.getByText('Earlier sample note 55', { exact: true }).waitFor()
+    assert.equal(await button('Newer messages').count(), 0)
+    await page.waitForFunction(() => document.querySelector('[data-testid=chat-history]').scrollTop > 0)
+    // Wait past the 300ms prepend settle window to confirm VirtualizedList remount does not double-shift.
+    await page.waitForTimeout(350)
+    const anchorTopAfter = await page
+        .locator('[data-row="' + rows[0].id + '"]')
+        .evaluate(node => node.getBoundingClientRect().top)
+    assert.ok(
+        Math.abs(anchorTopAfter - anchorTopBefore) <= 2,
+        `expected anchor row top to stay stable after 55-row prepend (before=${anchorTopBefore}, after=${anchorTopAfter})`,
+    )
+    // Scroll to the top of the prepended page to trigger a second infinite-scroll load to the start.
+    await history.focus()
+    await history.press('Home')
+    await page.getByText('Oldest sample note 15', { exact: true }).waitFor()
+    assert.equal(await button('Earlier messages').count(), 0)
+    assert.equal(await button('Newer messages').count(), 0)
+    await page.getByTestId('live-reply').waitFor()
     await button('Jump to latest').click()
     await page.getByTestId('live-reply').waitFor()
     await bottom()
@@ -314,7 +351,7 @@ async function exercise(page, width, mode) {
     await jump.waitFor()
     await page.waitForFunction(() => document.querySelector('[data-testid=chat-history]').scrollTop === 0)
     const final = await page.getByTestId('live-reply').innerText()
-    messages = [...rows, { ...row(35, directions + more + ' Use the south entrance.' + time), id: reply }]
+    messages = [...rows, { ...row(95, directions + more + ' Use the south entrance.' + time), id: reply }]
     delete thread.activeRunId
     read = Promise.withResolvers()
     frame(6, 'run.completed', { status: 'completed' })
@@ -330,13 +367,13 @@ async function exercise(page, width, mode) {
     await act('Try again')
     await button('Try again').waitFor({ state: 'hidden' })
     await page.getByTestId('live-reply').waitFor({ state: 'hidden' })
-    await checkDirections(history)
-    assert.equal(cursor, rows[0].id)
+    assert.equal(cursor, previous[29].id)
     assert.equal(await offset(), 0)
     assert.equal(await input.inputValue(), draft + ' Check the time too.')
     await remove.waitFor()
     await jump.press('Space')
     await bottom()
+    await checkDirections(history)
     const actions = page.getByRole('button', { name: /^Message actions/ }).last()
     await actions.press('Shift+F10')
     await button('Close message').waitFor()
