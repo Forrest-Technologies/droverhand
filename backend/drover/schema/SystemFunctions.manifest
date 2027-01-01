@@ -39,3 +39,5 @@ sys.purge_expired(integer)           # Deletes expired OAuth flows and destroyed
 sys.health()                         # Counts for the status page and the first-run check; no tenant data
 sys.applied_migration()              # The status page compares the newest applied migration with the build's own; returns one migration id, no tenant data
 sys.board_sources_due(text, text, text) # Return only space and binding ids for due repository polls or verified deliveries before a tenant is known
+sys.claim_orphan_file_locations()  # Cleanup claims up to 50 expired or removed remote objects across spaces and returns only space and file ids.
+sys.usage_pricing_due(uuid)          # Return only space IDs awaiting pricing after an upgrade, override or public catalog change. All reads and updates of calls run under space isolation.

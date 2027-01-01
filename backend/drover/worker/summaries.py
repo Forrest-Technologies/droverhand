@@ -16,7 +16,7 @@ from drover.agents.events import UsageRecorded
 from drover.agents.summary import SummaryAnswer, summarize
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.limits import Selection
-from drover.models.catalog import project
+from drover.models.catalog import project, select_model
 from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
@@ -236,7 +236,7 @@ class ConversationSummarizer:
                 row["model_connection_id"],
                 row["model"],
             )
-            view = project(catalog) if catalog else {}
+            view = project(catalog, row) if catalog else {}
             capabilities = _object(view.get("capabilities"))
             model_settings = _object(json.loads(row["model_settings"] or "{}"))
             threshold = _compaction_threshold(memory, capabilities, model_settings)
@@ -274,8 +274,7 @@ class ConversationSummarizer:
             )
             if plan is None:
                 return None
-            price = _object(view.get("price"))
-            selection = Selection.create(row["model_connection_id"], row["model"], price)
+            selection = select_model(row, row["model"], catalog)
             sign_in = uses_sign_in(row)
             config = (
                 None
@@ -310,7 +309,7 @@ class ConversationSummarizer:
                 connection,
                 model,
             )
-            view = project(catalog) if catalog else {}
+            view = project(catalog, row) if catalog else {}
             discovered = _object(json.loads(catalog["capabilities"] or "{}")) if catalog else {}
             raw_reasoning = discovered.get("reasoning")
             discovered_reasoning = raw_reasoning if isinstance(raw_reasoning, bool) else None
@@ -332,7 +331,7 @@ class ConversationSummarizer:
                 return
             if config and config.openai_api:
                 config = replace(config, allowed_efforts=frozenset([effort] if effort else []))
-            selected = Selection.create(connection, model, _object(view.get("price")))
+            selected = select_model(row, model, catalog)
             pending = _Pending(
                 plan,
                 config,

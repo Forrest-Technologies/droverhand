@@ -319,7 +319,7 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
     | _columns("tool_calls", "SELECT", "space_id run_id status sandbox_id")
     | _columns("users", "SELECT", "id normalized_email")
     | _columns("memberships", "SELECT", "space_id user_id role")
-    | _columns("spaces", "SELECT", "id kind name slug search_backfilled_at")
+    | _columns("spaces", "SELECT", "id kind name slug search_backfilled_at usage_priced_at")
     | _columns(
         "oauth_flows",
         "SELECT",
@@ -342,6 +342,8 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
         "id space_id audience_user_id cleanup_claim_until created_at",
     )
     | _columns("pending_upload_deletions", "UPDATE", "cleanup_claim_until")
+    | _columns("file_locations", "SELECT", "space_id id cleanup_after")
+    | _columns("file_locations", "UPDATE", "cleanup_after claimed")
     | _columns(
         "tool_connection_credentials",
         "SELECT",
@@ -395,6 +397,7 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
     | _columns("person_initiative", "UPDATE", "next_check_at next_brief_at next_outreach_at")
     | _columns("__EFMigrationsHistory", "SELECT", "migration_id")
     | _columns("server_owner", "SELECT", "user_id")
+    | _columns("model_price_cache", "SELECT", "changed_at")
     # Never the model or its connection: the relay reads those under the space's policy.
     | _columns("board_sources", "SELECT", "space_id id host installation repository next_poll")
     | _columns("board_sources", "UPDATE", "next_poll")

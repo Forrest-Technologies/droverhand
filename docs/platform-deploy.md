@@ -142,7 +142,7 @@ Run the image with no command and only these variables. This table is the strict
 | `Database__SslMode` | Only to require TLS, the same value as the initialization |
 | `Drover__Policy__Rules__AllowMigrationCredentialInServer` | `false` |
 | `DataProtection__KeyPath` | `/var/lib/drover/keys` |
-| `Files__Path` | `/var/lib/drover/files` |
+| `Files__Path` | `/data` |
 | `DROVER_PUBLIC_URL` | The HTTPS address people open DroverHand at, such as `https://drover.example.org` |
 | `Drover__Proxy__TrustedAddresses__0` | The platform proxy's network, see below |
 
@@ -160,7 +160,7 @@ Volumes, both writable by the image's user:
 | --- | --- |
 | `/var/lib/drover/keys` | The key ring used by web cookies, native sessions, and stored secrets. Reuse the same mounted volume on every deploy. Back it up along with the database. |
 | `/var/lib/drover/upgrade-backup` | The backup taken when an older install is upgraded. Written once; Drover never deletes it. Needed only for that move, and harmless to keep. |
-| `/var/lib/drover/files` | Files people attach to messages. The image defaults `Files__Path` to this directory. Mount persistent storage here, or set `Files__Path` to the existing writable file volume. Back it up with the database: a message's file is read from here. Nothing scans these files for viruses. |
+| `/data` | Files people attach to messages. New images default to this directory. Keep existing mounts at `/var/lib/drover/files` or explicitly set `Files__Root`. See [storage and recovery](architecture/file-storage.md). Mount persistent storage here, or set `Files__Path` to the existing writable file volume. Back it up with the database: a message's file is read from here. Nothing scans these files for viruses. |
 
 The image runs as a non-root user (uid 1654) and owns these paths. Leave the user as it is. If the platform lets you,
 also make the root file system read-only (with `/tmp` writable), drop every Linux capability, and set

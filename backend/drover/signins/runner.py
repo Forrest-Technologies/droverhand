@@ -30,6 +30,7 @@ from drover.providers.failures import (
     from_status,
     from_timeout,
 )
+from drover.providers.quotas import Quotas, reset_time
 from drover.providers.transport import SecureTransport
 
 # ClaudeRunner.Missing, in this server's setting names: a platform starts no runner for you.
@@ -103,7 +104,7 @@ class ClaudeRunnerClient(
         options: Mapping[str, Any],
     ) -> AsyncIterator[ChatResponseUpdate]:
         body, names = _turn(self._model, messages, options)
-        stream = _Stream(self._model, names)
+        stream = _Stream(self._model, names, getattr(self._transport, "quotas", None))
         try:
             async with self._transport.stream(
                 "POST",
@@ -196,7 +197,8 @@ class _Stream:
     printed.
     """
 
-    def __init__(self, model: str, names: Mapping[str, str]) -> None:
+    def __init__(self, model: str, names: Mapping[str, str], quotas: Quotas | None = None) -> None:
+        self._quotas = quotas
         self._model = model
         self._names = names
         self._blocks: dict[int, dict[str, str]] = {}
@@ -307,9 +309,11 @@ class _Stream:
         return []
 
     def _limit(self, info: Mapping[str, Any]) -> list[ChatResponseUpdate]:
+        if self._quotas:
+            self._quotas.claude(info)
         resets = info.get("resetsAt")
         if isinstance(resets, int):
-            self._resets = datetime.fromtimestamp(resets, UTC)
+            self._resets = reset_time(resets)
         if info.get("status") == "rejected":
             raise self._plan_limit()
         return []

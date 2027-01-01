@@ -39,6 +39,7 @@ from drover.data.pool import PoolBusyError
 from drover.decisions.routes import decision_routes
 from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
+from drover.files.storage_routes import storage_routes
 from drover.git import git_routes
 from drover.git.board import routes as repository_routes
 from drover.git.command import GitCommands
@@ -51,6 +52,7 @@ from drover.memory import memory_routes, shared_memory_routes
 from drover.memory.dream_routes import dream_routes
 from drover.memory.model_choice import memory_model_routes
 from drover.memory.watch import MemoryWatch
+from drover.models import price_cache
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
@@ -161,11 +163,16 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             async with database_lifetime(), serve_pictures(previews):
+                if schema_ready:
+                    await price_cache.load(pool)
                 if relay:
                     await relay.start()
+                prices = asyncio.create_task(price_cache.follow(pool))
                 try:
                     yield
                 finally:
+                    prices.cancel()
+                    await asyncio.wait([prices])
                     if relay:
                         await relay.close()
         finally:
@@ -193,6 +200,7 @@ def create_app(
             sandbox_available=sandbox_provider is not None and vault is not None
         )
     ).constrained(policy)
+    files = replace(files, storage_vault=vault)
     grants = PreviewGrants()
     app.add_middleware(
         Boundary,
@@ -373,6 +381,7 @@ def create_app(
             phone_routes(auth, pool, vault, policy, {p.kind: p for p in voice.phone})
         )
     if vault is not None:
+        app.include_router(storage_routes(auth, pool, vault, files.root))
         app.include_router(extension_routes(auth, pool, vault, policy))
         app.include_router(context_meter_routes(auth, pool, policy, vault))
         app.include_router(
@@ -408,7 +417,7 @@ def create_app(
         )
     )
     app.include_router(page_routes(auth, pool, policy))
-    app.include_router(usage_routes(auth, pool))
+    app.include_router(usage_routes(auth, pool, vault, policy))
     app.include_router(signin_routes(auth, pool, vault, policy))
     app.include_router(picker_routes(auth, pool, policy))
     app.include_router(fallback_routes(auth, pool))

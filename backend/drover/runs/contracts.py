@@ -102,3 +102,22 @@ class UserSignal(WireModel):
     threadId: UUID | None = None
     runId: UUID | None = None
     messageId: UUID | None = None
+
+
+class QuotaWindow(WireModel):
+    label: str
+    checkedAt: str
+    resetsAt: str | None
+    remainingPercent: float | None
+    remaining: int | None
+    maximum: int | None
+
+
+class ProviderLimits(WireModel):
+    id: UUID
+    provider: str
+    connection: str
+    personal: bool
+    model: str | None
+    windows: list[QuotaWindow]
+    refresh: Literal["live", "partial", "runs", "unavailable"]

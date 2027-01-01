@@ -9,12 +9,12 @@
 | Implemented | 113 | 52 | 78 |
 | Partial | 5 | 18 | 29 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 11 | 61 | 24 |
+| Missing | 12 | 62 | 25 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 7 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
 
-138 capabilities. They differ in size, so do not read these counts as a percentage of the work.
+139 capabilities. They differ in size, so do not read these counts as a percentage of the work.
 Wave 4 is the historical React preview. develop is the current baseline.
 
 ## What develop changes since Wave 4
@@ -89,13 +89,14 @@ These are new work, not regressions.
 - [Knowledge bases of linked pages](capabilities.md#botsknowledge)
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries)
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets)
+- [Choose and test a destination for new space files](capabilities.md#spacefile-storage)
 
 ## Test levels
 
 | Highest level on record | Capabilities |
 | --- | --- |
 | None | 12 |
-| Offline tests | 39 |
+| Offline tests | 40 |
 | Sample in an app | 63 |
 | Running server | 24 |
 | Physical device | 0 |
@@ -105,8 +106,8 @@ These are new work, not regressions.
 
 | Source | Entries | Mapped |
 | --- | --- | --- |
-| [v1 operations](../../contracts/openapi/v1.json) | 405 | 405 |
-| [Client actions](../../client/src/actions.ts) | 373 | 373 |
+| [v1 operations](../../contracts/openapi/v1.json) | 409 | 409 |
+| [Client actions](../../client/src/actions.ts) | 374 | 374 |
 | [Bot settings](../../client/bot-editor-inventory.json) | 77 | 77 |
 | Old routes | 35 | 35 |
 
@@ -118,7 +119,7 @@ These are new work, not regressions.
 
 ## Gaps with no tracking issue
 
-56 of 83 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
+57 of 84 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
 
 | Capability | Related issues | Work package |
 | --- | --- | --- |
@@ -155,6 +156,7 @@ These are new work, not regressions.
 | [Defaults for new and existing bots](capabilities.md#spacebot-defaults) | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1433](https://github.com/Forrest-Technologies/droverhand/issues/1433) | [space-automation](work-packages.md#space-automation) |
 | [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1830](https://github.com/Forrest-Technologies/droverhand/issues/1830) | [models-admin](work-packages.md#models-admin) |
 | [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | [#400](https://github.com/Forrest-Technologies/droverhand/issues/400) | [space-automation](work-packages.md#space-automation) |
+| [Choose and test a destination for new space files](capabilities.md#spacefile-storage) | None | [space-automation](work-packages.md#space-automation) |
 | [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | [#850](https://github.com/Forrest-Technologies/droverhand/issues/850), [#52](https://github.com/Forrest-Technologies/droverhand/issues/52), [#526](https://github.com/Forrest-Technologies/droverhand/issues/526), [#1817](https://github.com/Forrest-Technologies/droverhand/issues/1817) | [models-admin](work-packages.md#models-admin) |
 | [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | [#581](https://github.com/Forrest-Technologies/droverhand/issues/581) | [models-admin](work-packages.md#models-admin) |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018) | [models-admin](work-packages.md#models-admin) |

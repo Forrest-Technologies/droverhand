@@ -202,7 +202,9 @@ RUN apt-get update \
         xfwm4 \
         xvfb \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --home-dir /home/user --shell /bin/bash --uid 1000 user
+    && useradd --create-home --home-dir /home/user --shell /bin/bash --uid 1000 user \
+    && install -d -o 1000 -g 1000 -m 0700 /home/user/data \
+    && ln -s /home/user/data /data
 
 # Firefox reads the proxy address from the environment but not the login inside it, so one started from a bot's
 # command, rather than from the desktop, stops at a proxy sign-in box. The desktop runs a relay on 127.0.0.1:3128

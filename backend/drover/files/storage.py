@@ -31,10 +31,17 @@ class SavedFile:
     size: int
     sha256: str
     head: bytes
+    remote: bool = False
 
 
 def storage_key(space: UUID, file: UUID) -> str:
     return f"{space.hex}/{file.hex}"
+
+
+def file_id(space: UUID, key: str) -> UUID:
+    if _KEY.fullmatch(key) is None or not key.startswith(f"{space.hex}/"):
+        raise UnsafeStorageError("The storage key does not belong to this space.")
+    return UUID(hex=key[33:])
 
 
 class LocalFiles:
@@ -42,9 +49,7 @@ class LocalFiles:
         self.root = root.absolute()
 
     def _path(self, space: UUID, key: str) -> Path:
-        expected = f"{space.hex}/"
-        if _KEY.fullmatch(key) is None or not key.startswith(expected):
-            raise UnsafeStorageError("The storage key does not belong to this space.")
+        file_id(space, key)
         if self.root.is_symlink() or (self.root / space.hex).is_symlink():
             raise UnsafeStorageError("Unsafe file directory.")
         return self.root / space.hex / key[33:]

@@ -3,11 +3,13 @@
 import asyncio
 import hashlib
 import hmac
-from typing import Literal
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
+from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 
@@ -170,10 +172,11 @@ def file_routes(
         request: Request,
         space_id: UUID,
         file_id: UUID,
+        lifetime: Annotated[AsyncExitStack, Depends(_download_lifetime)],
         download: bool | None = None,
     ) -> Response:
         files, _ = await service(request, space_id)
-        return await _download(files, file_id, None, download)
+        return await _download(lifetime, files, file_id, None, download)
 
     @router.get("/projects/{project_id:uuid}/files/{file_id:uuid}")
     async def download_project(
@@ -181,10 +184,11 @@ def file_routes(
         space_id: UUID,
         project_id: UUID,
         file_id: UUID,
+        lifetime: Annotated[AsyncExitStack, Depends(_download_lifetime)],
         download: bool | None = None,
     ) -> Response:
         files, _ = await service(request, space_id)
-        return await _download(files, file_id, project_id, download)
+        return await _download(lifetime, files, file_id, project_id, download)
 
     @router.get("/projects/{project_id:uuid}/files")
     async def list_project(
@@ -370,11 +374,29 @@ def _upload_problem(problem: str | None, settings: FileSettings) -> Response:
     )
 
 
+async def _download_lifetime() -> AsyncIterator[AsyncExitStack]:
+    # FastAPI closes a request dependency after FileResponse sends the body, even on failure.
+    async with AsyncExitStack() as lifetime:
+        yield lifetime
+
+
 async def _download(
-    files: Files, file_id: UUID, project_id: UUID | None, force_download: bool | None
+    lifetime: AsyncExitStack,
+    files: Files,
+    file_id: UUID,
+    project_id: UUID | None,
+    force_download: bool | None,
 ) -> Response:
     file = await files.find(file_id, project_id)
-    if file is None or (path := files.path(file)) is None:
+    if file is None:
+        raise Problem(404)
+    try:
+        path = await lifetime.enter_async_context(
+            files.store.open(files.space, file.storage_key, file.size)
+        )
+    except OSError:
+        raise Problem(503, "File storage is unavailable.") from None
+    if path is None:
         raise Problem(404)
     inline = force_download is not True and (
         file.content_type.startswith(("image/", "text/", "audio/", "video/"))
@@ -387,6 +409,7 @@ async def _download(
         else "application/octet-stream"
     )
     response = FileResponse(path, media_type=media_type)
+    response.headers["Cache-Control"] = "private, no-store"
     disposition = "inline" if inline else "attachment"
     response.headers["Content-Disposition"] = (
         f"{disposition}; filename*=UTF-8''{quote(file.name, safe='')}"

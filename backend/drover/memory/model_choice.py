@@ -23,7 +23,7 @@ from drover.audit import record
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.limits import Selection
-from drover.models.catalog import project
+from drover.models.catalog import select_model
 from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.models.embeddings import EmbeddingBatch, EmbeddingService
@@ -138,7 +138,7 @@ async def load_chosen(pool: DatabasePool, vault: Vault | None, policy: Policy, u
             config = await provider_config(work, space, row, vault, choice["model"], policy)
         except (ProviderError, ValueError):
             raise ModelUnavailable("The connection chosen for memory cannot be used.") from None
-        price = await _price(work, row["id"], choice["model"])
+        price = await _price(work, row, choice["model"])
     return Chosen(
         space,
         user,
@@ -152,12 +152,13 @@ async def load_chosen(pool: DatabasePool, vault: Vault | None, policy: Policy, u
     )
 
 
-async def _price(work: TenantWork, connection: UUID, model: str) -> Selection:
+async def _price(work: TenantWork, connection: asyncpg.Record, model: str) -> Selection:
     entry = await work.connection.fetchrow(
-        "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2", connection, model
+        "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2",
+        connection["id"],
+        model,
     )
-    price = project(entry)["price"] if entry else None
-    return Selection.create(connection, model, price if isinstance(price, dict) else {})
+    return select_model(connection, model, entry)
 
 
 async def ask(
@@ -317,7 +318,7 @@ def memory_model_routes(
             if row is None:
                 raise Problem(404, "This model connection is no longer available.")
             config = await _usable(work, space, row, vault, model, policy)
-            price = await _price(work, connection, model)
+            price = await _price(work, row, model)
         previous = (await _newest(pool)).get(use)
         before = await _row(pool, previous[0], user, use) if previous else None
         dimensions = effort = None

@@ -172,7 +172,9 @@ RUN printf 'export PATH="%s"\n' "$PATH" > /etc/profile.d/toolchains.sh
 
 # Kept apart from the profile script so the shared toolchain layers end at the same step in both images.
 # hadolint ignore=DL3059
-RUN useradd --create-home --home-dir /home/user --shell /bin/bash --uid 1000 user
+RUN useradd --create-home --home-dir /home/user --shell /bin/bash --uid 1000 user \
+    && install -d -o 1000 -g 1000 -m 0700 /home/user/data \
+    && ln -s /home/user/data /data
 
 USER 1000:1000
 WORKDIR /home/user

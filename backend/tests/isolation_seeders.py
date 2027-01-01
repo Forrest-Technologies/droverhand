@@ -31,6 +31,18 @@ Key = dict[str, Any]
 EVERYONE_ID = UUID(EVERYONE)
 
 
+async def seed_public_prices(session: Session) -> str:
+    """The global price table already has its one row from the migration."""
+    rates = json.dumps({"google": {"gemini-pro-latest": {"base": ["2", "12", "0.2"], "tiers": []}}})
+    assert (
+        await session.execute(
+            "UPDATE model_price_cache SET prices=$1::jsonb,changed_at=now()", rates
+        )
+        == 1
+    )
+    return rates
+
+
 @dataclass(frozen=True, slots=True)
 class Placement:
     """Whose space a row is in, which audience may read it, and which user acts for or owns it."""
@@ -374,6 +386,10 @@ U = Ownership.USER
 _WATCHED_KINDS = itertools.cycle(("calendar", "mail"))
 
 SEEDERS: Mapping[str, Seeder] = {
+    "file_destinations": Seeder(S, lambda seed: {"id": uuid7(), "configuration": b"x"}),
+    "file_locations": Seeder(
+        S, lambda seed: {"id": uuid7(), "destination_id": seed.parent("file_destinations")}
+    ),
     # --- Space and members ---
     "memberships": Seeder(
         S,

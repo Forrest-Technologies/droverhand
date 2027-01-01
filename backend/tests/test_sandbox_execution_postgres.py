@@ -14,7 +14,7 @@ import pytest
 
 from drover.accounts.service import Accounts
 from drover.data import DatabasePool, TenantContext, TenantScope
-from drover.files.service import Files
+from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.policy import DEFAULT, Policy
 from drover.redaction import Secrets
@@ -558,6 +558,46 @@ async def test_sandbox_publication_stays_private_until_governed_attachment(
     assert saved_call is not None and saved_call["result_file_id"] == file_id
     parts = json_dumps(await database.fetchval("SELECT parts FROM messages WHERE id=$1", source))
     assert str(file_id) in parts
+
+    # A sent attachment can be brought into this conversation's authorized sandbox.
+    bridge = GovernedSandbox(broker)
+    context = SandboxRunContext(
+        seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1
+    )
+    run = next(tool for tool in sandbox_tools(provider, DEFAULT) if tool.name == "sandbox.run")
+    arguments: dict[str, object] = {"command": "printf worked", "attachment_id": str(file_id)}
+    prepared = PreparedSandboxInvocation(seed.call, run, context, arguments)
+    assert (
+        await bridge.invoke(replace(prepared, context=replace(context, thread_id=uuid4())))
+    ).is_error
+    assert not provider.files and not provider.commands
+    assert not (await bridge.invoke(prepared)).is_error
+    assert provider.files == {f"data/{file_id}": b"hello report"}
+    provider.files.clear()
+    read = Files.read_bounded
+
+    async def withhold_during_read(files: Files, file: StoredFile, limit: int) -> bytes | None:
+        data = await read(files, file, limit)
+        await database.execute("UPDATE messages SET withheld=true WHERE id=$1", source)
+        return data
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Files, "read_bounded", withhold_during_read)
+        assert (await bridge.invoke(prepared)).is_error
+        assert not provider.files and len(provider.commands) == 1
+    assert (await bridge.invoke(prepared)).is_error
+    await database.execute(
+        "UPDATE messages SET withheld=false,shelved_at=now() WHERE id=$1", source
+    )
+    assert (await bridge.invoke(prepared)).is_error
+    await database.execute("UPDATE messages SET deleted_at=now() WHERE id=$1", source)
+    assert (await bridge.invoke(prepared)).is_error
+    await database.execute(
+        "UPDATE messages SET deleted_at=NULL,shelved_at=NULL WHERE id=$1", source
+    )
+    await database.execute("UPDATE threads SET context_from_position=1 WHERE id=$1", seed.thread)
+    assert (await bridge.invoke(prepared)).is_error
+    assert not provider.files and len(provider.commands) == 1
 
 
 def json_dumps(value: object) -> str:

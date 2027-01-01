@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import secrets
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -18,7 +20,8 @@ from drover.data import DatabasePool
 from drover.files import FileSettings
 from drover.files.preview import sanitize_html
 from drover.files.service import FileCleanupError
-from drover.files.storage import LocalFiles
+from drover.files.storage import LocalFiles, storage_key
+from drover.files.store import FileStore
 
 
 async def _client(
@@ -276,6 +279,55 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
         assert (
             await database.fetchval("SELECT stored_file_bytes FROM spaces WHERE id=$1", space) == 0
         )
+
+
+async def test_project_download_keeps_temporary_bytes_until_the_response_is_sent(
+    tmp_path: Path,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner, _, space, _ = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets, file_settings=FileSettings(tmp_path / "stored"))
+    async with await _client(app, tickets, owner) as client:
+        projects = f"/api/spaces/{space}/projects"
+        made = await client.post(
+            projects,
+            json={"name": "Downloads", "description": "", "instructions": "", "botIds": []},
+        )
+        files = f"{projects}/{made.json()['id']}/files"
+        added = await client.post(f"{files}?name=notes.txt", content=b"notes")
+        file = UUID(added.json()["file"]["id"])
+        temporary = tmp_path / "temporary"
+
+        @asynccontextmanager
+        async def materialize(
+            store: FileStore, owner_space: UUID, key: str, limit: int
+        ) -> AsyncIterator[Path]:
+            assert (owner_space, key, limit) == (space, storage_key(space, file), 5)
+            if unavailable:
+                raise OSError("provider details")
+            temporary.write_bytes(b"notes")
+            try:
+                yield temporary
+            finally:
+                temporary.unlink()
+
+        unavailable = False
+        monkeypatch.setattr(FileStore, "open", materialize)
+        response = await client.get(f"{files}/{file}", headers={"range": "bytes=1-3"})
+        assert response.status_code == 206
+        assert response.content == b"ote"
+        assert response.headers["cache-control"] == "private, no-store"
+        assert not temporary.exists()
+        invalid = await client.get(f"{files}/{file}", headers={"range": "bytes=9-10"})
+        assert invalid.status_code == 416
+        assert not temporary.exists()
+        unavailable = True
+        failed = await client.get(f"{files}/{file}")
+        assert failed.status_code == 503
+        assert "provider details" not in failed.text
 
 
 async def test_a_removed_projects_files_are_all_deleted_and_a_repeat_finishes_the_rest(

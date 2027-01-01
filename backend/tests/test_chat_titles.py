@@ -595,10 +595,10 @@ async def test_unrefreshed_gemini_catalog_row_still_selects_lowest_effort(
                FROM model_catalog WHERE model='local-test'"""
         )
         row = await database.fetchrow(
-            "SELECT * FROM model_catalog WHERE model='gemini-3.1-flash-lite'"
+            "SELECT m.*,c.kind,c.auth_kind,c.base_url FROM model_catalog m JOIN model_connections c ON c.id=m.model_connection_id WHERE m.model='gemini-3.1-flash-lite'"
         )
         assert row is not None
-        view = project(row)
+        view = project(row, row)
         capabilities = view["capabilities"]
         assert isinstance(capabilities, dict) and capabilities["reasoning"] is False
         assert lowest_effort(view, None, gemini_model="gemini-3.1-flash-lite") == "minimal"

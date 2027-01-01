@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork, storable
+from drover.providers.quotas import Quotas
 from drover.runs.signals import RUN_CHANNEL, USER_CHANNEL
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ class CallLog:
     # RunExecutor.ExecuteSession: the calls an earlier execution's log holds tool.requested for,
     # by tool_calls id (RunSession.MarkRequested).
     before: frozenset[UUID] = frozenset()
+    quotas: Quotas | None = None
     # tool.requested events of calls the model asked for, waiting for the run's next write.
     asked: list[dict[str, object]] = field(default_factory=list)
     # Model call ids requested, and completed, by this execution (TryMarkRequested/Completed).

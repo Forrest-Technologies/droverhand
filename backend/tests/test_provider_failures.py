@@ -128,7 +128,7 @@ async def _server(script: _Script) -> AsyncIterator[str]:
         "/v1beta/models/gemini-test:streamGenerateContent",
     ):
         app.router.add_post(path, answer)
-    for path in ("/models", "/v1/models", "/v1beta/models"):
+    for path in ("/api.json", "/models", "/v1/models", "/v1beta/models"):
         app.router.add_get(path, answer)
     runner = web.AppRunner(app)
     await runner.setup()

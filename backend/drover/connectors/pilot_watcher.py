@@ -29,7 +29,7 @@ from drover.agents.watch import ask_json
 from drover.connectors.pilot_plan import PilotPlanError, PilotStep, read_steps
 from drover.data import DatabasePool
 from drover.limits import Limits, Selection
-from drover.models.catalog import project
+from drover.models.catalog import project, select_model
 from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import Policy
@@ -248,8 +248,7 @@ class PilotWatcher:
                 row["id"],
                 row["chosen_model"],
             )
-            view = project(catalog) if catalog else {}
-            price = view.get("price")
+            view = project(catalog, row) if catalog else {}
             capabilities = view.get("capabilities")
             sign_in = uses_sign_in(row)
             if sign_in and self._vault is None:
@@ -271,9 +270,7 @@ class PilotWatcher:
         return Watching(
             row["id"],
             row["chosen_model"],
-            Selection.create(
-                row["id"], row["chosen_model"], price if isinstance(price, dict) else {}
-            ),
+            select_model(row, row["chosen_model"], catalog),
             isinstance(capabilities, dict) and capabilities.get("vision") is True,
             sign_in,
             config,

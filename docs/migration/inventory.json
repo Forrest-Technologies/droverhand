@@ -4800,6 +4800,31 @@
       "package": "space-automation"
     },
     {
+      "id": "space.file-storage",
+      "title": "Choose and test a destination for new space files",
+      "scope": "shared",
+      "states": {
+        "dotnet": "missing",
+        "develop": "missing",
+        "wave4": "missing"
+      },
+      "tested": "offline",
+      "operations": [
+        "GetFileStorage",
+        "SetFileStorage",
+        "TestFileStorage"
+      ],
+      "sources": [
+        "backend/drover/files/storage_routes.py"
+      ],
+      "tests": [
+        "backend/tests/test_file_storage_routes_postgres.py",
+        "backend/tests/test_file_destinations_postgres.py"
+      ],
+      "gap": "The server supports local, S3, Azure Blob and WebDAV storage. DROVER-107 tracks the space settings screen and connection test.",
+      "package": "space-automation"
+    },
+    {
       "id": "models.connections",
       "title": "Add, test, re-key and remove model connections",
       "scope": "shared",
@@ -5403,10 +5428,12 @@
       "operations": [
         "GetRunUsage",
         "GetCrewUsage",
+        "GetProviderLimits",
         "ListCostliestRuns"
       ],
       "actions": [
         "crewUsage",
+        "providerLimits",
         "usage"
       ],
       "legacyRoutes": [
@@ -5417,7 +5444,9 @@
         "src/Drover.Native/Pages/Usage/UsageTable.cs"
       ],
       "sources": [
-        "client/src/Usage.tsx"
+        "client/src/Usage.tsx",
+        "client/src/UsageLimits.tsx",
+        "client/src/UsageOverview.tsx"
       ],
       "tests": [
         "client/tests/crew-usage.test.mjs"

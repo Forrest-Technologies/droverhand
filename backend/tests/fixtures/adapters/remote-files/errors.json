@@ -1,0 +1,13 @@
+{
+  "provenance": "hand-written",
+  "source": "HTTP errors and a redirect within the same origin",
+  "exchanges": [
+    {"method": "GET", "path": "*", "bytes_base64": "AP9maWxl"},
+    {"method": "GET", "path": "*", "status": 307, "headers": {"Location": "/elsewhere"}},
+    {"method": "GET", "path": "*", "status": 403, "body": {"error": "{secret}"}},
+    {"method": "DELETE", "path": "*", "status": 500},
+    {"method": "MKCOL", "path": "*", "status": 405},
+    {"method": "PUT", "path": "*", "status": 307, "headers": {"Location": "/elsewhere"}},
+    {"method": "MKCOL", "path": "*", "status": 403}
+  ]
+}

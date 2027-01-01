@@ -92,6 +92,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | 5 | Implemented |
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | 8 | Implemented |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | 2 | Implemented |
+| [Choose and test a destination for new space files](../capabilities.md#spacefile-storage) | 3 | Missing |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | 13 | Partial |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 8 | Implemented |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Implemented |
@@ -101,7 +102,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Implemented |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | 2 | Implemented |
 | [Themes added by an extension](../capabilities.md#accountextension-themes) | 1 | Partial |
-| [Usage by bot and the costliest runs](../capabilities.md#systemusage) | 3 | Implemented |
+| [Usage by bot and the costliest runs](../capabilities.md#systemusage) | 4 | Implemented |
 | [Server status and health checks](../capabilities.md#systemstatus) | 2 | Implemented |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | 2 | Partial |
 | [Phone calls through the person's own SIM](../capabilities.md#callscellular) | 4 | Partial |

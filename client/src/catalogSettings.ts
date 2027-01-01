@@ -1029,12 +1029,17 @@ function nullableInt(record: Record<string, unknown>, field: string): number | n
     return parsed
 }
 
+export function catalogNumber(value: unknown): number | undefined {
+    const parsed =
+        typeof value === 'string' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) ? Number(value) : value
+    return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : undefined
+}
+
 function nullableNumber(record: Record<string, unknown>, field: string): number | null {
     const value = record[field]
     if (value === null) return null
-    const parsed =
-        typeof value === 'string' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) ? Number(value) : value
-    if (typeof parsed !== 'number' || !Number.isFinite(parsed)) throw unreadable(field)
+    const parsed = catalogNumber(value)
+    if (parsed === undefined) throw unreadable(field)
     return parsed
 }
 
