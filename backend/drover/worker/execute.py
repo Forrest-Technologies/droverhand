@@ -1067,9 +1067,37 @@ class Runner:
                 storable(json.dumps(error)) if error else None,
                 json.dumps(asdict(step.context)) if step and step.context else None,
             )
-            await work.connection.execute(
-                "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
-            )
+            quotas = claim.calls.quotas
+            if quotas and quotas.windows and quotas.generation:
+                # Publish in the existing round trip, fenced to the login or key that made the call.
+                await work.connection.execute(
+                    """WITH shared AS (
+                      UPDATE model_connections SET quota_windows=$4::jsonb
+                      WHERE id=$2 AND secret_id=$3 AND $5::boolean
+                        AND coalesce(quota_windows->>'checkedAt','') < $4::jsonb->>'checkedAt'
+                    ), personal AS (
+                      UPDATE model_connection_credentials SET quota_windows=$4::jsonb
+                      WHERE model_connection_id=$2 AND quota_generation=$3 AND NOT $5::boolean
+                        AND audience_user_id=$6 AND status='active'
+                        AND coalesce(quota_windows->>'checkedAt','') < $4::jsonb->>'checkedAt'
+                    ) UPDATE threads SET last_activity_at=now() WHERE id=$1""",
+                    claim.thread,
+                    quotas.connection,
+                    quotas.generation,
+                    json.dumps(
+                        {
+                            "checkedAt": max(str(w["checkedAt"]) for w in quotas.windows.values()),
+                            "windows": list(quotas.windows.values()),
+                            "model": quotas.model,
+                        }
+                    ),
+                    quotas.kind == "openai",
+                    claim.user,
+                )
+            else:
+                await work.connection.execute(
+                    "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
+                )
             if row["parent_run_id"] and status != "waiting":
                 await append_note(work, claim.run)
             if status in {"failed", "cancelled"}:

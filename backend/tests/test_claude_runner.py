@@ -406,3 +406,33 @@ def test_a_runner_app_configured_for_the_dotnet_runner_keeps_its_settings(
 def test_a_runner_without_its_secret_names_the_settings() -> None:
     with pytest.raises(ValueError, match="CLAUDE_RUNNER_SECRET.*ClaudeRunner__Secret"):
         create_app(RunnerOptions(secret=None))
+
+
+async def test_usage_control_reads_only_plan_windows_without_a_prompt(tmp_path: Path) -> None:
+    settings = options(tmp_path)
+    profile = Profiles.new_id()
+    Profiles(settings.profiles_path).create(profile)
+    process = _Process(
+        b'{"type":"control_response","response":{"request_id":"drover-models",'
+        b'"subtype":"success","response":{}}}\n'
+        b'{"type":"control_response","response":{"request_id":"drover-usage",'
+        b'"subtype":"success","response":{"rate_limits_available":true,"behaviors":["hidden"],'
+        b'"rate_limits":{"five_hour":{"utilization":45,"resets_at":"2030-01-01T00:00:00Z"},'
+        b'"seven_day":{"utilization":101},"other":{"utilization":20}}}}}\n'
+    )
+    async with await client_for(settings, _Launcher(process)) as client:
+        path = f"/v1/profiles/{profile}/usage"
+        assert (await client.get(path)).status_code == 401
+        assert (
+            await client.get(f"/v1/profiles/{Profiles.new_id()}/usage", headers=auth())
+        ).status_code == 404
+        response = await client.get(path, headers=auth())
+        assert response.json() == {
+            "five_hour": {"usedPercent": 45, "resetsAt": "2030-01-01T00:00:00Z"}
+        }
+        messages = [json.loads(line) for line in process.input.data.splitlines()]
+        assert all(event["type"] == "control_request" for event in messages)
+        assert [event["request"] for event in messages] == [
+            {"subtype": "initialize"},
+            {"subtype": "get_usage", "skip_behaviors": True},
+        ]

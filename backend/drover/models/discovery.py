@@ -231,7 +231,7 @@ def discovery_routes(
                 result["connection"] = _view(changed)
             else:
                 result["models"] = [
-                    project(r)
+                    project(r, current)
                     for r in await db.fetch(
                         "SELECT * FROM model_catalog WHERE model_connection_id=$1 ORDER BY model",
                         connection,

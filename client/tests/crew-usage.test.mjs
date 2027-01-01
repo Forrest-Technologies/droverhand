@@ -5,6 +5,10 @@ import { ApiError } from '../src/http.ts'
 import {
     CrewUsageProblem,
     botIdOf,
+    cacheShare,
+    limitWords,
+    readProviderLimits,
+    costLines,
     costliestRunLimit,
     formatAmount,
     periodOf,
@@ -327,4 +331,94 @@ test('memory has its own total, which belongs to no bot', () => {
     assert.deepEqual(view.rows, [])
     assert.deepEqual(view.memory, { cost: 'USD 0.40', input: '50', output: '8' })
     for (const memory of [null, undefined]) assert.equal('memory' in readCrewUsage(crew({ memory })), false)
+})
+
+const usage = {
+    provider: 'OpenAI', connection: 'Sample', model: 'gpt-6.2-sol', currency: 'USD',
+    calls: 2, unpricedCalls: 0, included: false, cost: '0.87', wouldHaveCost: null,
+    inputTokens: 500000, cachedTokens: 100000, outputTokens: 6000,
+}
+
+test('Usage keeps plan value separate and weights cache hits by input across providers', () => {
+    const plan = { ...usage, included: true, cost: null, wouldHaveCost: '1.64', provider: 'ChatGPT plan',
+        inputTokens: 800000, cachedTokens: 650000, outputTokens: 4500, calls: 4 }
+    const { total, providers } = readCrewUsage(crew({ usageByModel: [usage, plan] })).breakdown
+    assert.deepEqual(costLines(total), [
+        { label: 'Estimated cost', amount: 'USD 0.87' },
+        { label: 'Would have cost', amount: 'USD 1.64' },
+    ])
+    assert.equal(total.output, 10500)
+    assert.equal(providers[0].name, plan.provider)
+    assert.equal(costLines(providers[0].stats).length, 1)
+    assert.deepEqual(cacheShare(total), { percent: 750000 / 1300000 * 100, label: '57.7% cache hit rate', hits: '750,000', misses: '550,000' })
+    assert.equal(readCrewUsage(crew()).breakdown, undefined)
+})
+
+test('Usage combines tiers within a model and keeps other connections, unknowns and currencies distinct', () => {
+    const { total, providers } = readCrewUsage(crew({ usageByModel: [
+        usage, { ...usage, cost: '1.25' }, { ...usage, currency: 'EUR', cost: 0 },
+        { ...usage, connection: 'Separate', unpricedCalls: 2, cost: null },
+    ] })).breakdown
+    assert.equal(providers[0].models.size, 2)
+    assert.equal(total.unknown, 2)
+    assert.equal(costLines(total)[0].amount, 'USD 2.12, EUR 0.00')
+    assert.equal(costLines([...providers[0].models.values()][1].stats)[0].amount, 'Price not known')
+})
+
+test('Usage handles missing input, a fully cached prompt, and invalid counts', () => {
+    const stats = (updates) => readCrewUsage(crew({ usageByModel: [{ ...usage, ...updates }] })).breakdown.total
+    assert.equal(cacheShare(stats({ inputTokens: 0, cachedTokens: 0 })), undefined)
+    assert.equal(cacheShare(stats({ cachedTokens: 500000 })).label, '100% cache hit rate')
+    assert.equal(cacheShare(stats({ cachedTokens: 0 })).label, '0% cache hit rate')
+    assert.throws(() => stats({ cachedTokens: 500001 }), CrewUsageProblem)
+    assert.throws(() => stats({ unpricedCalls: 3 }), CrewUsageProblem)
+})
+
+const checkedAt = '2030-01-01T00:00:00Z'
+const limit = {
+    label: 'Requests', checkedAt, resetsAt: '2030-01-01T00:00:30Z',
+    remainingPercent: 40, remaining: 24, maximum: 60,
+}
+const account = {
+    id: ids.bot, provider: 'OpenAI', personal: false, connection: 'Sample', model: 'gpt-6.2-sol', windows: [limit],
+}
+
+test('Limits requests current readings separately from historical usage and expires the bar', async () => {
+    const http = client(async ({ method, path }) => {
+        assert.equal(method, 'GET')
+        assert.equal(path, `/api/spaces/${ids.space}/usage/limits`)
+        return { status: 200, value: [account] }
+    })
+    const [entry] = await handleCrewUsage(http, 'providerLimits')
+    const now = Date.parse(checkedAt)
+    const window = entry.windows[0]
+    assert.deepEqual(limitWords(window, now, false), {
+        checked: 'Checked just now', reset: 'Resets in 30s', amount: '24 of 60', left: '40% left',
+    })
+    const expired = limitWords(window, now + 30000, false)
+    assert.equal(expired.reset, 'Reset time passed')
+    assert.equal(expired.left, undefined)
+    assert.equal(expired.amount, undefined)
+})
+
+test('Limits distinguishes partial, stale, missing and invalid readings', () => {
+    const read = changes => readProviderLimits([{ ...account, windows: [{ ...limit, ...changes }] }])[0].windows[0]
+    const now = Date.parse(checkedAt)
+    const window = read({ resetsAt: null, remainingPercent: 0, remaining: 0 })
+    assert.equal(limitWords(window, now, true).reset, 'Reset time unavailable')
+    assert.equal(limitWords(window, now + 900000, true).left, '0% left at last check')
+    assert.equal(limitWords(read({ remainingPercent: null, remaining: null, maximum: null }), now, true).left, undefined)
+    assert.equal(limitWords({ ...window, resetsAt: now + 90000000 }, now, true).reset, 'Resets in 1d 1h')
+    assert.deepEqual(readProviderLimits([{ ...account, windows: [] }])[0].windows, [])
+    for (const changes of [{ checkedAt: 'invalid' }, { remaining: 61 }, { remainingPercent: -1 }, { remainingPercent: 101 }]) {
+        assert.throws(() => read(changes), CrewUsageProblem)
+    }
+})
+
+test('Limits preserves per-connection refresh results and accepts earlier run-only readings', () => {
+    const states = ['runs', 'live', 'unavailable', 'partial']
+    const rows = states.map(refresh => ({ ...account, refresh }))
+    assert.deepEqual(readProviderLimits(rows).map(row => row.refresh), states)
+    assert.equal(readProviderLimits([account])[0].refresh, 'runs')
+    assert.throws(() => readProviderLimits([{ ...account, refresh: 'unknown' }]), CrewUsageProblem)
 })

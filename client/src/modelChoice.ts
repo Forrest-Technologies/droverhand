@@ -3,6 +3,7 @@
 
 import type { ScreenReaderChoice } from './botModel.ts'
 import { supported, type ModelInfo } from './catalog.ts'
+import { catalogNumber } from './catalogSettings.ts'
 import type { ConversationChoice } from './conversationModel.ts'
 
 export type ModelChoice = {
@@ -146,7 +147,10 @@ export function noMatch(query: string): string {
 
 function priceWords(price: Record<string, unknown>): string {
     const currency = typeof price.currency === 'string' ? price.currency : ''
-    const cost = (value: unknown) => typeof value === 'number' ? money(value, currency) : null
+    const cost = (value: unknown) => {
+        const amount = catalogNumber(value)
+        return amount === undefined ? null : money(amount, currency)
+    }
     const read = cost(price.inputPerMillion)
     const written = cost(price.outputPerMillion)
     if (read && written) return `${read} in, ${written} out per million tokens`

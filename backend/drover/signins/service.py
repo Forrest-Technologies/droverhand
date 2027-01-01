@@ -28,6 +28,7 @@ from drover.providers import (
 from drover.providers.failures import ProviderFailure
 from drover.providers.fixed import plan_default_effort
 from drover.providers.openai_compatible import OpenAICompatibleChatClient
+from drover.providers.quotas import Quotas
 from drover.providers.transport import ConversationConnections, SecureTransport
 from drover.signins.protocols import (
     OAuthTokens,
@@ -417,7 +418,7 @@ class ModelSignIns:
             else:
                 await work.connection.execute(
                     """UPDATE model_connection_credentials
-                          SET secret_id=$2,account_label=$3,status='active',expires_at=$4,
+                          SET quota_windows=NULL, quota_generation=gen_random_uuid(), secret_id=$2,account_label=$3,status='active',expires_at=$4,
                               renewed_at=now(),renew_attempted_at=NULL
                         WHERE id=$1""",
                     old["id"],
@@ -485,6 +486,7 @@ async def load_signed_in_provider(
     model: str,
     revealed: Callable[[str], None] | None = None,
     connections: ConversationConnections | None = None,
+    quotas: Quotas | None = None,
 ) -> OpenAICompatibleChatClient | OpenAIResponsesClient | ClaudeRunnerClient:
     """The person's signed-in client for one run. It borrows ``connections``, those of
     this person's calls only; a renewal of the sign-in always opens its own.
@@ -496,7 +498,7 @@ async def load_signed_in_provider(
     scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
     async with scope.begin() as work:
         row = await work.connection.fetchrow(
-            """SELECT c.kind,s.id credential_id,s.secret_id,s.status,s.account_label,
+            """SELECT c.kind,s.id credential_id,s.secret_id,s.status,s.account_label,s.quota_generation,
                         m.capabilities || coalesce(m.operator_capabilities, '{}'::jsonb) AS model_facts
                  FROM model_connections c
                  JOIN model_connection_credentials s ON s.model_connection_id=c.id
@@ -567,8 +569,11 @@ async def load_signed_in_provider(
     if kind != "anthropic_signin":
         await token.ready()
         current = token.tokens
+    if quotas and quotas.kind == kind:
+        quotas.generation = row["quota_generation"]
     transport = partial(
         SecureTransport,
+        quotas=quotas,
         model_stream_seconds=policy.limit("MaxModelStreamMinutes") * 60,
         connections=connections.signed_in(user_id) if connections else None,
     )
@@ -1125,3 +1130,76 @@ def _details(tokens: object) -> dict[str, str]:
         for key, value in tokens["details"].items()
         if isinstance(key, str) and isinstance(value, str)
     }
+
+
+async def plan_limits(
+    pool: DatabasePool, scope: TenantScope, space: UUID, viewer: UUID, vault: Vault, reading: Quotas
+) -> bool:
+    """False means this sign-in supports only limits reported during a run."""
+    async with scope.begin() as work:
+        row = await work.connection.fetchrow(
+            """SELECT s.id,s.secret_id FROM model_connection_credentials s
+               JOIN model_connections c ON c.id=s.model_connection_id
+               WHERE c.kind=$4 AND c.id=$1 AND s.audience_user_id=$2 AND c.status<>'disabled'
+                 AND s.quota_generation=$3 AND s.status='active'""",
+            reading.connection,
+            viewer,
+            reading.generation,
+            reading.kind,
+        )
+        if not row:
+            raise ProviderError("The sign-in is unavailable.")
+        current = _tokens(
+            json.loads(
+                await vault.reveal(work, space, row["secret_id"], "oauth_tokens", audience=viewer)
+            )
+        )
+    kind = reading.kind
+    if kind == "openai_signin" and current.details.get("flow") != "code":
+        # Browser access is scoped to the OpenAI API, never the ChatGPT account service.
+        return False
+    if kind in _RENEWED and current.expires_at and current.expires_at <= datetime.now(UTC):
+        if not current.refresh_token:
+            raise SignInEndedError
+        current, _ = await _refresh_tokens(
+            pool, vault, space, viewer, row["id"], cast("OAuthSignInKind", kind)
+        )
+    headers = {"Authorization": f"Bearer {current.access_token}"}
+    if kind == "xai_signin":
+        url, path = "https://cli-chat-proxy.grok.com/v1", "/billing?format=credits"
+        headers["X-XAI-Token-Auth"] = "xai-grok-cli"
+    elif kind == "openai_signin":
+        account = current.details.get("account_id")
+        if not account or current.details.get("flow") != "code":
+            raise ProviderError("No ChatGPT account is available.")
+        url, path = "https://chatgpt.com/backend-api", "/wham/usage"
+        headers.update({"chatgpt-account-id": account, "originator": "drover"})
+    elif kind == "copilot_signin":
+        url, path = "https://api.github.com", "/copilot_internal/user"
+        headers.update(
+            {
+                "User-Agent": "DroverHand",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2025-05-01",
+            }
+        )
+    elif kind == "anthropic_signin":
+        profile = current.details.get("profile")
+        if not profile or not _profile(profile):
+            raise ProviderError("No Claude profile is available.")
+        url, secret = _runner_settings()
+        headers = _runner_headers(secret)
+        path = f"/v1/profiles/{profile}/usage"
+    else:
+        return False
+    async with SecureTransport(
+        url,
+        allow_private_network=kind == "anthropic_signin",
+        timeout_seconds=7 if kind == "anthropic_signin" else 5,
+        quotas=reading if kind == "copilot_signin" else None,
+        max_json_bytes=256 * 1024,
+    ) as transport:
+        response = await transport.request_json("GET", path, headers=headers)
+    if response.status == 200:
+        reading.plan(response.body)
+    return True

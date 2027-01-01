@@ -1,5 +1,5 @@
 // Contract v1 crew usage: project CrewUsage and BotRunsUsage into the Usage screen.
-// Cached tokens, raw figures, and unopened run identities stay off the screen.
+// Preserve the bot drill-down when an older server has no provider breakdown.
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const emptyId = '00000000-0000-0000-0000-000000000000'
@@ -33,6 +33,7 @@ export type UsageTotal = {
 }
 export type UsageRun = { id: string; threadId: string; at: string; place: string; own: UsageAmount }
 export type CrewUsageView = {
+    breakdown?: UsageBreakdown
     periods: UsagePeriod[]
     rows: (UsageTotal | UsageRun)[]
     unopened?: string
@@ -93,6 +94,7 @@ export function readCrewUsage(value: unknown, space?: string): CrewUsageView {
     return {
         periods: [...periods],
         rows,
+        ...(record.usageByModel == null ? {} : { breakdown: breakdown(record.usageByModel) }),
         empty: rows.length === 0,
         ...(record.memory == null ? {} : { memory: formatAmount(readFigure(record.memory), currency) }),
     }
@@ -289,4 +291,159 @@ function text(record: Record<string, unknown>, field: string): string {
 
 function unreadable(field: string): CrewUsageProblem {
     return new CrewUsageProblem(`The server’s ${field} could not be read.`)
+}
+
+export type UsageStats = {
+    calls: number
+    unknown: number
+    input: number
+    output: number
+    cached: number
+    spend: Map<string, number>
+    equivalent: Map<string, number>
+    planCalls: number
+}
+export type ModelStats = { model: string; connection?: string; stats: UsageStats }
+export type UsageGroup = {
+    name: string
+    stats: UsageStats
+    models: Map<string, ModelStats>
+}
+export type UsageBreakdown = { total: UsageStats; providers: UsageGroup[] }
+
+function blank(): UsageStats {
+    return { calls: 0, unknown: 0, input: 0, output: 0, cached: 0, spend: new Map(), equivalent: new Map(), planCalls: 0 }
+}
+
+function breakdown(value: unknown): UsageBreakdown {
+    if (!Array.isArray(value)) throw unreadable('usageByModel')
+    const total = blank()
+    const groups = new Map<string, UsageGroup>()
+    for (const item of value) {
+        const row = objectOf(item, 'usageByModel')
+        const provider = text(row, 'provider')
+        const model = text(row, 'model')
+        const currency = text(row, 'currency')
+        const included = row.included
+        if (typeof included !== 'boolean') throw unreadable('included')
+        const calls = count(row.calls, 'calls')
+        const unknown = count(row.unpricedCalls, 'unpricedCalls')
+        const input = count(row.inputTokens, 'inputTokens')
+        const cached = count(row.cachedTokens, 'cachedTokens')
+        const output = count(row.outputTokens, 'outputTokens')
+        if (![calls, unknown, input, cached, output].every(n => Number.isSafeInteger(n) && n >= 0)
+            || cached > input || unknown > calls) throw unreadable('usageByModel')
+        const price = money(included ? row.wouldHaveCost : row.cost)
+        const group = groups.get(provider) ?? { name: provider, stats: blank(), models: new Map<string, ModelStats>() }
+        groups.set(provider, group)
+        const connection = row.connection && row.connection !== provider ? text(row, 'connection') : undefined
+        const key = JSON.stringify([connection, model])
+        const detail = group.models.get(key) ?? { model, connection, stats: blank() }
+        group.models.set(key, detail)
+        for (const stats of [total, group.stats, detail.stats]) {
+            stats.calls += calls
+            stats.unknown += unknown
+            stats.input += input
+            stats.cached += cached
+            stats.output += output
+            if (included) stats.planCalls += calls
+            const amounts = included ? stats.equivalent : stats.spend
+            if (price !== null) amounts.set(currency, (amounts.get(currency) ?? 0) + price)
+        }
+    }
+    const providers = [...groups.values()].sort((a, b) => b.stats.calls - a.stats.calls)
+    return { total, providers }
+}
+
+export function cacheShare({ input, cached }: UsageStats) {
+    if (!input) return undefined
+    const percent = cached / input * 100
+    const label = percent > 0 && percent < 0.1 ? '<0.1' : cached < input && percent > 99.9 ? '>99.9' : String(Number(percent.toFixed(1)))
+    return { percent, label: label + '% cache hit rate', hits: tokenWords(cached), misses: tokenWords(input - cached) }
+}
+
+export function costLines(stats: UsageStats) {
+    const format = (amounts: Map<string, number>) =>
+        [...amounts].map(([currency, value]) => moneyWords(value, currency)).join(', ') || 'Price not known'
+    const lines = []
+    if (stats.planCalls < stats.calls) lines.push({ label: 'Estimated cost', amount: format(stats.spend) })
+    if (stats.planCalls) lines.push({ label: 'Would have cost', amount: format(stats.equivalent) })
+    return lines
+}
+
+export type QuotaWindow = {
+    label: string
+    checkedAt: number
+    resetsAt?: number
+    percent?: number
+    remaining?: number
+    maximum?: number
+}
+
+export type ProviderLimits = {
+    id: string
+    provider: string
+    connection: string
+    personal: boolean
+    model?: string
+    refresh: 'live' | 'partial' | 'runs' | 'unavailable'
+    windows: QuotaWindow[]
+}
+
+function readWindow(value: unknown): QuotaWindow {
+    const row = objectOf(value, 'window')
+    const checkedAt = Date.parse(text(row, 'checkedAt'))
+    const resetsAt = row.resetsAt == null ? undefined : Date.parse(text(row, 'resetsAt'))
+    const percent = row.remainingPercent == null ? undefined : count(row.remainingPercent, 'remainingPercent')
+    const remaining = row.remaining == null ? undefined : count(row.remaining, 'remaining')
+    const maximum = row.maximum == null ? undefined : count(row.maximum, 'maximum')
+    if (!Number.isFinite(checkedAt) || (resetsAt !== undefined && !Number.isFinite(resetsAt))
+        || (percent === undefined ? resetsAt === undefined : percent < 0 || percent > 100)
+        || ((remaining !== undefined || maximum !== undefined) && (
+            remaining === undefined || maximum === undefined || !Number.isSafeInteger(remaining)
+            || !Number.isSafeInteger(maximum) || maximum <= 0 || remaining < 0 || remaining > maximum
+        ))) throw unreadable('window')
+    return { label: text(row, 'label'), checkedAt, resetsAt, percent, remaining, maximum }
+}
+
+export function readProviderLimits(value: unknown): ProviderLimits[] {
+    if (!Array.isArray(value)) throw unreadable('limits')
+    return value.map(item => {
+        const row = objectOf(item, 'limits')
+        const refresh = row.refresh ?? 'runs'
+        if (refresh !== 'live' && refresh !== 'partial' && refresh !== 'runs' && refresh !== 'unavailable') throw unreadable('limits')
+        if (typeof row.personal !== 'boolean' || !Array.isArray(row.windows)) throw unreadable('limits')
+        return {
+            id: idOf(row.id, 'id'), provider: text(row, 'provider'), connection: text(row, 'connection'),
+            personal: row.personal, model: row.model == null ? undefined : text(row, 'model'),
+            refresh, windows: row.windows.map(readWindow),
+        }
+    })
+}
+
+function duration(ms: number) {
+    const seconds = Math.ceil(ms / 1000)
+    if (seconds < 60) return seconds + 's'
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 60) return minutes + 'm ' + seconds % 60 + 's'
+    const hours = Math.floor(minutes / 60)
+    if (hours < 24) return hours + 'h ' + minutes % 60 + 'm'
+    return Math.floor(hours / 24) + 'd ' + hours % 24 + 'h'
+}
+
+export function limitWords(window: QuotaWindow, now: number, personal: boolean) {
+    const { resetsAt, percent, checkedAt, remaining, maximum } = window
+    const expired = resetsAt !== undefined && now >= resetsAt
+    const age = Math.max(0, now - checkedAt)
+    const stale = age >= (personal ? 15 : 1) * 60_000
+    const checked = age < 60_000 ? 'Checked just now' : 'Checked ' + new Date(checkedAt).toLocaleString()
+    const reset = expired ? 'Reset time passed' : resetsAt === undefined ? 'Reset time unavailable'
+        : 'Resets in ' + duration(resetsAt - now)
+    const value = percent === undefined || expired ? undefined
+        : percent > 0 && percent < 0.1 ? '<0.1'
+        : percent < 100 && percent > 99.9 ? '>99.9' : String(Number(percent.toFixed(1)))
+    const left = value === undefined ? undefined : value + (stale ? '% left at last check' : '% left')
+    const amount = expired || remaining === undefined || maximum === undefined ? undefined
+        : tokenWords(remaining) + ' of ' + tokenWords(maximum)
+    return { checked, reset, left, amount }
 }

@@ -36,14 +36,14 @@ from drover.files.settings import FileSettings
 from drover.knowledge.recall import LISTED as KNOWLEDGE
 from drover.knowledge.recall import knowledge_reference
 from drover.knowledge.tools import MODEL_NAMES as KNOWLEDGE_TOOLS
-from drover.limits import Selection
 from drover.memory.dreams import prepare as prepare_dream
-from drover.models.catalog import project
+from drover.models.catalog import project, select_model
 from drover.models.connections import SIGN_IN_KINDS, uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import OutboundConnections, ProviderClientFactory
 from drover.providers.openai_compatible import ProviderTooLong
+from drover.providers.quotas import Quotas
 from drover.push.jobs import PushQueue
 from drover.redaction import Secrets, redact_json
 from drover.rules.runtime import RuleRuntime, RuleSet
@@ -409,10 +409,7 @@ class Runtime:
                 row["id"],
                 row["chosen_model"],
             )
-            catalog_view = project(catalog) if catalog else {}
-            price = catalog_view.get("price", {})
-            if not isinstance(price, dict):
-                raise TypeError("Invalid model price")
+            catalog_view = project(catalog, row) if catalog else {}
             capabilities = catalog_view.get("capabilities", {})
             if config and config.openai_api and isinstance(capabilities, dict):
                 overrides = catalog_view.get("operatorSet")
@@ -429,7 +426,7 @@ class Runtime:
             model_reads_images = (
                 isinstance(capabilities, dict) and capabilities.get("vision") is True
             )
-            selected = Selection.create(row["id"], row["chosen_model"], price)
+            selected = select_model(row, row["chosen_model"], catalog)
             claim.calls.reply_model = (selected.connection, selected.model)
             # DailyReview.Instructions, a skill review's and a dream's replace everything else the run would
             # be told.
@@ -749,6 +746,11 @@ class Runtime:
             if self.connections
             else None
         )
+        if config and config.openai_api:
+            claim.calls.quotas = Quotas(row["id"], "openai", row["secret_id"], config.model)
+            config = replace(config, quotas=claim.calls.quotas)
+        elif personal and row["kind"] in ("openai_signin", "anthropic_signin", "copilot_signin"):
+            claim.calls.quotas = Quotas(row["id"], row["kind"])
         provider = (
             ProviderClientFactory.create(config, connections)
             if config
@@ -763,6 +765,7 @@ class Runtime:
                     row["chosen_model"],
                     revealed=secrets.remember,
                     connections=connections,
+                    quotas=claim.calls.quotas,
                 ),
                 row["name"],
             )
