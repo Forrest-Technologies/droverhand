@@ -35,6 +35,7 @@ from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.ids import uuid7
 from drover.knowledge import tools as knowledge
+from drover.limits import Selection
 from drover.mcp import McpAuthorizationError
 from drover.meaning import search as meaning
 from drover.meaning.index import EXTENSION
@@ -75,6 +76,7 @@ from drover.worker.guardrails import (
     withheld_result,
 )
 from drover.worker.ledger import Claim, announce, append, take_asked
+from drover.worker.meter import Meter
 from drover.worker.notes import NAMES, WRITES, approval_note, notes
 from drover.worker.plans import crew, plan
 from drover.worker.publication import PendingFile
@@ -328,6 +330,9 @@ class Governor:
         # is written when the person is asked): written to the log when the call is refused or
         # starts, with the call's id.
         self.ruled: dict[str, RuleDecision] = {}
+        # The primary model's vision and the budget for a separate paired-screen reader.
+        self.screen_vision = False
+        self.screen_meter: Meter | None = None
         # Browsers the run may use right now, and whether fast computer use is ready for them.
         self.browser_vision = False
         self.browser_names: tuple[str, ...] = ()
@@ -1848,7 +1853,13 @@ class Governor:
         # change that: a server chooses its own flag, and the text beside it still reaches the
         # model. The mark is dropped only where this method swaps the result for its own sentence.
         # `screen` is the computer whose own screen the result is, and nothing else.
+        from drover.worker.image_reader import describe_screen, screen_reader_setting
+
         c = self.claim
+        look = (
+            grant.tool.name == "local.look" and not grant.remote_name and result.picture is not None
+        )
+        reader_setting = None
         subject = RuleSubject(
             "after_tool",
             grant.tool.name,
@@ -1875,6 +1886,16 @@ class Governor:
                     c.run,
                 ):
                     return ToolOutcome({"error": "The call is no longer active."}, True)
+                if look and current == grant:
+                    target = await consent.resolve(work, c.run, grant.tool.name, request.arguments)
+                    if (
+                        not target
+                        or not target.allowed
+                        or target.id != screen
+                        or reader_setting is not None
+                        and reader_setting != await screen_reader_setting(work, c.bot)
+                    ):
+                        current = None
                 if (
                     judged is None
                     and current == grant
@@ -1906,6 +1927,41 @@ class Governor:
                     if decision:
                         result = await self._rule_on_result(work, call, decision, result)
                         taints = taints and decision.effect == "redact"
+                    elif look and result.picture is not None:
+                        screen_result: dict[str, JsonValue] = (
+                            result.result
+                            if isinstance(result.result, dict)
+                            else {"result": result.result}
+                        )
+                        setting = await screen_reader_setting(work, c.bot)
+                        vault = self.service.vault if self.service else None
+                        meter = self.screen_meter
+                        if setting is not None and meter is None and request.call_id in self.again:
+                            meter = await self._replay_screen_meter(work)
+                        if setting is not None and meter is not None and vault is not None:
+                            # The grant, consent and rules allow the raw result. Apply them again
+                            # to the returned description before giving it to the primary model.
+                            reader_setting = setting
+                            await work.commit()
+                            await work.close()
+                            result = await describe_screen(
+                                meter,
+                                vault,
+                                setting,
+                                screen_result,
+                                result.picture,
+                                request.arguments.get("question"),
+                            )
+                            subject = replace(subject, json=result.result)
+                            judged, scores = None, None
+                            continue
+                        if setting is not None or not self.screen_vision:
+                            reason = (
+                                "The selected screen reader is unavailable."
+                                if setting is not None
+                                else "Use treeOnly with a window, or choose a screen reader."
+                            )
+                            result = ToolOutcome({**screen_result, "reader": reason})
                     elif pending and not result.is_error:
                         attached = await pending.attach(work)
                         if not attached:
@@ -1952,6 +2008,24 @@ class Governor:
                 if decision and decision.effect == "stop":
                     raise self._end(decision)
                 return done
+
+    async def _replay_screen_meter(self, work: TenantWork) -> Meter | None:
+        """Recovered read calls run before the primary model is loaded for the next turn."""
+        c = self.claim
+        primary = await work.connection.fetchrow(
+            """SELECT m.id,m.kind,coalesce(t.model,b.model) AS model
+               FROM threads t JOIN bots b ON b.id=t.bot_id
+               JOIN model_connections m ON m.id=coalesce(t.model_connection_id,b.model_connection_id)
+               WHERE t.id=$1 AND b.id=$2 AND m.status<>'disabled'""",
+            c.thread,
+            c.bot,
+        )
+        if primary is None or not primary["model"] or not self.policy.offers(primary["kind"]):
+            return None
+        # The reader's model supplies the price when its usage is recorded.
+        return Meter(
+            self.pool, c, self.policy, Selection.create(primary["id"], primary["model"], {})
+        )
 
     async def _rule_on_result(
         self, work: TenantWork, call: UUID, outcome: RuleDecision, result: ToolOutcome

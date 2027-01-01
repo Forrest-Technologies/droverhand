@@ -945,6 +945,12 @@ class Bots:
                 if request.sandboxSettings is not None
                 else _json(row["sandbox_settings"])
             )
+            if (
+                request.sandboxSettings is not None
+                and "screenReader" not in request.sandboxSettings.model_fields_set
+            ):
+                previous_sandbox = _api_json(row["sandbox_settings"], {})
+                sandbox_settings["screenReader"] = previous_sandbox.get("screenReader")
             build_limits = (
                 request.buildLimits.model_dump(mode="json")
                 if request.buildLimits is not None

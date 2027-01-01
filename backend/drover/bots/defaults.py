@@ -190,8 +190,6 @@ def _change(
             after.append(_sandbox(*new))
             mode, network, desktop = new
             options.update(network=network, desktop=desktop)
-            if not desktop:
-                options["screenReader"] = None
             patch.update(mode=mode, sandbox=_stored(options))
     if setting == "voice":
         voice = (

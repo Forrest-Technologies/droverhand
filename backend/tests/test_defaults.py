@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 
 from drover.accounts.credentials import Tickets
@@ -111,3 +112,69 @@ def test_space_settings_keep_numeric_sandbox_enums_separate_from_wire_names() ->
                 )
                 == defaults
             )
+
+
+@pytest.mark.parametrize("change", ["ceiling", "apply", "edit"])
+async def test_turning_off_the_desktop_preserves_the_screen_reader(
+    database: asyncpg.Connection, app_pool: DatabasePool, change: str
+) -> None:
+    from test_run_shaping_postgres import _world
+
+    async with _world(database, app_pool) as world:
+        connection = await database.fetchval(
+            "SELECT model_connection_id FROM bots WHERE id=$1", UUID(world.bot)
+        )
+        await database.execute(
+            """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,
+                 capabilities,state,last_seen_at)
+               VALUES($1,$2,'eye','Eye','{"vision":true}','available',now())""",
+            world.space,
+            connection,
+        )
+        path = f"{world.prefix}/bot-defaults"
+        definition = f"{world.prefix}/bots/{world.bot}/definition"
+        reader = {"modelConnectionId": str(connection), "model": "eye"}
+        saved = await world.client.put(
+            definition,
+            json={
+                "sandboxPolicy": "private",
+                "sandboxSettings": {"desktop": True, "screenReader": reader},
+            },
+        )
+        assert saved.is_success, saved.text
+        assert (await world.client.get(definition)).json()["sandboxSettings"][
+            "screenReader"
+        ] == reader
+
+        if change == "ceiling":
+            defaults = (await world.client.get(path)).json()["defaults"] | {
+                "sandboxChangeable": False,
+            }
+            plan = (await world.client.post(path + "/preview", json=defaults)).json()
+            assert len(plan["changes"]) == 1
+            disabled = await world.client.put(
+                path, json={"defaults": defaults, "fingerprint": plan["fingerprint"]}
+            )
+        elif change == "apply":
+            plan = (await world.client.get(path + "/apply/sandbox")).json()
+            assert len(plan["changes"]) == 1
+            disabled = await world.client.post(
+                path + "/apply", json={"setting": "sandbox", "fingerprint": plan["fingerprint"]}
+            )
+        else:
+            disabled = await world.client.put(
+                definition, json={"sandboxPolicy": "none", "sandboxSettings": {"desktop": False}}
+            )
+        assert disabled.is_success, disabled.text
+        bot = (await world.client.get(definition)).json()
+        assert bot["sandboxPolicy"] == "none"
+        assert not bot["sandboxSettings"]["desktop"]
+        assert bot["sandboxSettings"]["screenReader"] == reader
+
+        cleared = await world.client.put(
+            definition, json={"sandboxSettings": {"screenReader": None}}
+        )
+        assert cleared.is_success, cleared.text
+        assert (await world.client.get(definition)).json()["sandboxSettings"][
+            "screenReader"
+        ] is None
