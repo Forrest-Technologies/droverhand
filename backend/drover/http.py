@@ -350,6 +350,14 @@ class Boundary:
             and re.fullmatch(r"/api/calls/[^/]+", scope["path"]) is not None
         )
         limit = 65536 if scope["path"] in _ACCOUNT_PATHS else 1048576
+        private_input = re.match(
+            r"/api/spaces/[^/]+/threads/[^/]+/private-inputs(?:/|$)", scope["path"]
+        )
+        if private_input:
+            if scope.get("scheme") != "https":
+                await Response(status_code=400)(scope, receive, respond)
+                return
+            limit = 8192
         if public_call:
             # One address's calls are counted across every routine. A call past the limit is
             # answered as every other refused call is.
@@ -434,7 +442,10 @@ class Boundary:
                 if delivered:
                     return await receive()
                 delivered = True
-                return {"type": "http.request", "body": bytes(body), "more_body": False}
+                payload = bytes(body)
+                if private_input:
+                    body[:] = bytes(len(body))
+                return {"type": "http.request", "body": payload, "more_body": False}
 
             await self.app(scope, bounded, respond)
         else:

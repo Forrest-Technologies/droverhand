@@ -22,6 +22,7 @@ CHAT_TOOLS = frozenset(
         "conversation.search",
         "conversation.reply_to",
         "conversation.show",
+        "conversation.request_input",
     }
 )
 

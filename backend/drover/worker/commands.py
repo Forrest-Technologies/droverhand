@@ -13,6 +13,8 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
+from drover.private_input.scope import NAME as REQUEST_INPUT
+from drover.private_input.service import PrivateInputs
 from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import PERSONAL_TOOLS, Runs
 from drover.runs.screen import HANDOVERS, SECRET_REQUESTS, release_screen
@@ -31,7 +33,13 @@ class Decision(BaseModel):
     reason: str | None = None
 
 
-def command_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DEFAULT) -> APIRouter:
+def command_routes(
+    auth: Authentication,
+    pool: DatabasePool,
+    policy: Policy = DEFAULT,
+    *,
+    inputs: PrivateInputs | None = None,
+) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     def shown(found: RunSummary | None) -> RunSummary:
@@ -159,6 +167,8 @@ def command_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
             if secret:
                 # Only the dedicated secret endpoint can type. Never retain free text here.
                 result = json.dumps({"typed": False, "note": "The person cancelled."})
+            elif name == REQUEST_INPUT and not body.approved:
+                result = json.dumps({"status": "declined"})
             elif not body.approved:
                 reason = (body.reason or "").strip()[:1000]
                 declined = "The person declined this call." + (
@@ -175,6 +185,10 @@ def command_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
                 call_id,
                 not body.approved and not secret,
             )
+            if name == REQUEST_INPUT and body.approved:
+                if not inputs or source != "builtin" or request.url.scheme != "https":
+                    raise Problem(409)
+                await inputs.open(work, run, call)
             if secret:
                 await release_screen(work, run["acting_run"], call_id)
                 await db.execute(

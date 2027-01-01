@@ -516,13 +516,16 @@ class Runner:
                 claim.space,
                 claim.user,
             )
-            # A live private input holds the advisory lock checked by sys.claim_runs.
-            # Recover a crashed input as indeterminate without retyping the value.
+            # A live input owner holds the session lock checked by sys.claim_runs.
+            # Resume an abandoned request once with a safe outcome. Never retry delivery.
             await work.connection.execute(
-                """UPDATE tool_calls SET status='completed',finished_at=now(),
-                result='{"typed":false,"note":"The value was not confirmed typed."}'::jsonb
+                """UPDATE tool_calls SET
+                status=CASE WHEN tool_name='conversation_request_input' THEN 'approved' ELSE 'completed' END,
+                finished_at=CASE WHEN tool_name<>'conversation_request_input' THEN now() END,
+                result=CASE WHEN tool_name='conversation_request_input' THEN '{"status":"unavailable"}'::jsonb
+                    ELSE '{"typed":false,"note":"The value was not confirmed typed."}'::jsonb END
                 WHERE run_id=$1 AND status='claimed'
-                AND tool_name IN ('computer.ask_secret','computer_ask_secret')""",
+                AND tool_name IN ('computer.ask_secret','computer_ask_secret','conversation_request_input')""",
                 claim.run,
             )
             cancelled = row["cancel_requested_at"] is not None

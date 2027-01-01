@@ -61,6 +61,8 @@ from drover.models.picker import picker_routes
 from drover.pages import page_routes
 from drover.policy import DEFAULT, Policy
 from drover.precedence import refused_first
+from drover.private_input.routes import input_routes
+from drover.private_input.service import PrivateInputs
 from drover.projects import project_routes
 from drover.proxies import TrustedProxies
 from drover.push.channel import Channel
@@ -167,6 +169,7 @@ def create_app(
                 try:
                     yield
                 finally:
+                    await inputs.close()
                     if relay:
                         await relay.close()
         finally:
@@ -341,7 +344,10 @@ def create_app(
     app.include_router(export_routes(auth, pool))
     app.include_router(schedule_routes(auth, pool, policy, vault=vault))
     app.include_router(run_routes(auth, pool, stopping=stopping, max_streams=max_streams))
-    app.include_router(command_routes(auth, pool, policy))
+    inputs = PrivateInputs(auth, pool, policy)
+    app.state.private_inputs = inputs
+    app.include_router(input_routes(inputs))
+    app.include_router(command_routes(auth, pool, policy, inputs=inputs))
     app.include_router(model_routes(auth, pool, vault, policy))
     app.include_router(catalog_routes(auth, pool, policy))
     app.include_router(preference_routes(auth, pool))

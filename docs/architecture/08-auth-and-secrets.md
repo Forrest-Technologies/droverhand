@@ -199,3 +199,7 @@ In the single-container compose deployment both passwords sit on the same secret
   adds `sandbox`, and permits framing only by the configured application origin. Preview query strings are suppressed
   from server request logs, and the provided proxy discards preview access logs.
 - Outbound requests the server makes on a user's behalf (MCP URLs, OAuth discovery, model base URLs) are checked against private and link-local address ranges on the hosted service, so a tenant cannot aim the server at internal addresses. Self-hosters allow private ranges by default, since local models and LAN servers are normal there; a server that opens registration to strangers must forbid them, or it does not start ([16-deployment-policies.md](16-deployment-policies.md)).
+
+## One-use chat input
+
+See [Private input in a chat](private-input.md) for the write-only card, separate tool approval, one-use broker, GitHub Actions read and recovery rules.
