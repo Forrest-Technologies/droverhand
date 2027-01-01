@@ -204,7 +204,7 @@ async function check(page, width, theme, out, policy) {
     await text('Only owners and admins of this space can manage storage.')
     await capture('denied')
     await act('Check again')
-    await text('Storage read again.')
+    await text('Storage read again. This can’t show whether new credentials were saved.')
     await landed('Storage read again.')
     assert.equal(await field('Bucket').inputValue(), 'other-files')
 
