@@ -19,15 +19,15 @@ from drover.policy import Policy
 from drover.private_input.broker import Broker
 from drover.private_input.scope import NAME, TOOL, Scope, question
 from drover.rules.runtime import RuleRuntime
-from drover.runs.screen import refresh_wait_reason
+from drover.runs.screen import RUN_CLAIM_SEED, refresh_wait_reason
 from drover.runs.signals import notify_decision
 from drover.spaces import lock_membership
 from drover.worker.guardrails import tool_rule
 from drover.worker.ledger import Claim
 
 _LOG = logging.getLogger(__name__)
-# Same session lock as sys.claim_runs. Losing the session releases the run for recovery.
-_LOCK = 4923084574618157069
+# Only one private card may own a run, even across API processes.
+_CARD_SEED = 0x44524F564552000E
 _MAX_OPEN = 8
 _PROMPT_MINUTES = 15
 
@@ -209,7 +209,11 @@ class PrivateInputs:
             raise Problem(503) from None
         try:
             if not await connection.fetchval(
-                "SELECT pg_try_advisory_lock(hashtextextended($1::text,$2))", str(scope.run), _LOCK
+                """SELECT pg_try_advisory_lock(hashtextextended($1::text,$2))
+                      AND pg_try_advisory_lock_shared(hashtextextended($1::text,$3))""",
+                str(scope.run),
+                _CARD_SEED,
+                RUN_CLAIM_SEED,
             ):
                 raise Problem(409, "Finish the other private request in this run first.")
             expiry = datetime.now(UTC) + timedelta(minutes=_PROMPT_MINUTES)
@@ -273,12 +277,16 @@ class PrivateInputs:
             or run["cancel_requested_at"]
             or call["status"] != "claimed"
             or not await work.connection.fetchval(
-                """SELECT true FROM pg_locks, hashtextextended($1::text,$2) AS key
-                   WHERE locktype='advisory' AND granted AND pid=$3 AND objsubid=1
+                """SELECT count(*)=2 FROM pg_locks JOIN (VALUES
+                     (hashtextextended($1::text,$2), 'ExclusiveLock'),
+                     (hashtextextended($1::text,$3), 'ShareLock')
+                   ) AS required(key, lock_mode) ON mode=lock_mode
+                   WHERE locktype='advisory' AND granted AND pid=$4 AND objsubid=1
                      AND classid::bigint=(key>>32 & 4294967295) AND objid::bigint=(key & 4294967295)
                      AND database=(SELECT oid FROM pg_database WHERE datname=current_database())""",
                 str(run["id"]),
-                _LOCK,
+                _CARD_SEED,
+                RUN_CLAIM_SEED,
                 int(json.loads(call["result"])["owner"]),
             )
         ):

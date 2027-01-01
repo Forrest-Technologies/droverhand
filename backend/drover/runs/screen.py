@@ -4,6 +4,9 @@ from uuid import UUID
 
 from drover.data import TenantWork
 
+# sys.claim_runs needs this lock exclusively to recover an abandoned claim.
+# Screen typing and a private card can each hold it in shared mode.
+RUN_CLAIM_SEED = 4923084574618157069
 HANDOVERS = frozenset({"computer.handover", "computer_handover"})
 SECRET_REQUESTS = frozenset({"computer.ask_secret", "computer_ask_secret"})
 

@@ -28,6 +28,7 @@ from drover.policy import DEFAULT
 from drover.private_input import broker, service
 from drover.private_input.scope import Scope
 from drover.sandboxes import SandboxBroker, SandboxRuntime, ensure_sandbox_tools
+from drover.worker import cancellation
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim
 from drover.worker.runtime import Runtime
@@ -590,6 +591,34 @@ async def test_screen_takes_precedence_until_handback(
         assert (await world.status(run))["status"] == "completed"
 
 
+async def test_only_one_private_card_can_own_a_run_at_a_time(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _chat(database, app_pool) as world:
+        client = world.client
+        question: dict[str, object] = {"reason": "Choose a label", "fields": ["answer"]}
+        world.reply[0] = _then_done(
+            _calls(
+                ("first", "conversation_request_input", question),
+                ("second", "conversation_request_input", question | {"reason": "Choose a color"}),
+            )
+        )
+        thread = (await client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()["id"]
+        run = await world.run(thread, "Help me.")
+        first, second = (_tool_call_id(run, name) for name in ("first", "second"))
+        decision = f"{world.prefix}/tool-calls/{second}/decision"
+        opened = await client.post(
+            f"{world.prefix}/tool-calls/{first}/decision", json={"approved": True}
+        )
+        assert opened.status_code == 200
+        assert (await client.post(decision, json={"approved": True})).status_code == 409
+        path = f"{world.prefix}/threads/{thread}/private-inputs/{first}"
+        assert (await client.post(path + "/decline")).status_code == 200
+        inputs = cast(Any, client)._transport.app.state.private_inputs
+        await asyncio.wait_for(asyncio.gather(*inputs._watchers), timeout=6)
+        assert (await client.post(decision, json={"approved": True})).status_code == 200
+
+
 @pytest.mark.parametrize("typing_first", [True, False])
 async def test_worker_cannot_recover_a_live_screen_or_private_card(
     database: asyncpg.Connection, app_pool: DatabasePool, typing_first: bool
@@ -604,30 +633,52 @@ async def test_worker_cannot_recover_a_live_screen_or_private_card(
         decision = f"{world.prefix}/tool-calls/{private}/decision"
         reason = "SELECT status_reason FROM runs WHERE id=$1"
         assert await database.fetchval(reason, run) == "awaiting_takeover"
-        if typing_first:
-            typing = asyncio.create_task(
-                screen.submit_secret(UUID(world.bot), secret, "one-time-value", 1, 2)
+        path = f"{world.prefix}/threads/{thread}/private-inputs/{private}"
+        inputs = cast(Any, client)._transport.app.state.private_inputs
+
+        async def open_card() -> None:
+            opened = await client.post(decision, json={"approved": True})
+            assert opened.status_code == 200
+            assert opened.json()["statusReason"] == "awaiting_takeover"
+
+        async def answer_card() -> None:
+            card = (await client.get(path)).json()
+            receipt = await client.post(
+                path + "/submit",
+                json={
+                    "confirmation": card["confirmation"],
+                    "ttlMinutes": 1,
+                    "answer": "Green",
+                    "shareAnswer": True,
+                },
             )
-            try:
-                await asyncio.wait_for(provider.secret_started.wait(), timeout=8)
-                assert (await client.post(decision, json={"approved": True})).status_code == 409
-                assert (await client.post(decision, json={"approved": False})).status_code == 200
+            assert receipt.status_code == 200
+            await asyncio.gather(*inputs._deliveries)
+            assert (await client.get(path)).json()["status"] == "used"
+            await asyncio.wait_for(asyncio.gather(*inputs._watchers), timeout=6)
+
+        if not typing_first:
+            await open_card()
+        typing = asyncio.create_task(
+            screen.submit_secret(UUID(world.bot), secret, "one-time-value", 1, 2)
+        )
+        try:
+            await asyncio.wait_for(provider.secret_started.wait(), timeout=8)
+            if typing_first:
+                await open_card()
+            assert not await runner.run_one()
+            if typing_first:
+                await answer_card()
                 assert await database.fetchval(reason, run) == "awaiting_takeover"
                 assert not await runner.run_one()
-            finally:
-                provider.secret_release.set()
-                await typing
-            assert provider.secret_submissions == [(1, 2, False)]
-        else:
-            opened = await client.post(decision, json={"approved": True})
-            assert opened.json()["statusReason"] == "awaiting_takeover"
-            declined = await client.post(
-                f"{world.prefix}/tool-calls/{secret}/decision", json={"approved": False}
-            )
-            assert declined.json()["statusReason"] == "awaiting_input"
+        finally:
+            provider.secret_release.set()
+            await asyncio.wait_for(typing, timeout=8)
+        assert provider.secret_submissions == [(1, 2, False)]
+        if not typing_first:
+            assert await database.fetchval(reason, run) == "awaiting_input"
             assert not await runner.run_one()
-            path = f"{world.prefix}/threads/{thread}/private-inputs/{private}"
-            assert (await client.post(path + "/decline")).status_code == 200
+            await answer_card()
         assert await database.fetchval(reason, run) == "awaiting_approval"
         assert await runner.run_one()
         assert (await world.status(run))["status"] == "completed"
@@ -663,6 +714,52 @@ async def test_interrupted_screen_finish_releases_the_screen_before_card_approva
         assert (await world.client.post(path + "/decline")).status_code == 200
         assert await runner.run_one()
         assert (await world.status(run))["status"] == "completed"
+
+
+async def test_cancellation_locks_the_call_before_interrupted_typing_can_expire_it(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _chat(database, app_pool) as world:
+        provider = SyntheticProvider()
+        provider.block_secret = True
+        run, _, runner, screen = await _screen_and_card(world, provider, typing=True)
+        secret = _tool_call_id(run, "screen")
+        expire = cancellation.expire
+
+        async def cancel_while_typing(work: TenantWork, runs: list[UUID]) -> None:
+            # Cancellation owns the run. Wait until the typing cleanup needs that same row.
+            provider.secret_release.set()
+            async with asyncio.timeout(8):
+                while not await database.fetchval(  # noqa: ASYNC110 - Observe the real PostgreSQL lock wait.
+                    "SELECT true FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))",
+                    work.connection.get_server_pid(),
+                ):
+                    await asyncio.sleep(0.01)
+            await work.connection.execute(
+                "SELECT id FROM tool_calls WHERE id=$1 FOR UPDATE NOWAIT", secret
+            )
+            await expire(work, runs)
+
+        async def interrupted(bot: UUID, call: UUID, result: dict[str, object]) -> None:
+            raise TimeoutError
+
+        monkeypatch.setattr(cancellation, "expire", cancel_while_typing)
+        monkeypatch.setattr(screen, "_finish_secret", interrupted)
+        typing = asyncio.create_task(
+            screen.submit_secret(UUID(world.bot), secret, "one-time-value", 1, 2)
+        )
+        try:
+            await asyncio.wait_for(provider.secret_started.wait(), timeout=8)
+            cancelled = await world.client.post(f"{world.prefix}/runs/{run}/cancel")
+            assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+        finally:
+            provider.secret_release.set()
+            with pytest.raises(TimeoutError):
+                await typing
+        row = await database.fetchrow("SELECT status,result FROM tool_calls WHERE id=$1", secret)
+        assert row and row["status"] == "denied" and json.loads(row["result"])["typed"] is False
+        assert provider.secret_submissions == [(1, 2, False)]
+        assert not await runner.run_one()
 
 
 async def test_consumption_holds_session_and_stamp_until_commit(

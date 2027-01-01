@@ -1214,8 +1214,11 @@ class SandboxRuntime:
         self, bot_id: UUID, tool_call_id: UUID, result: dict[str, object]
     ) -> None:
         async with self._scope().begin() as work:
+            await _lock_secret_runs(work, tool_call_id)
             current = await work.connection.fetchrow(
-                "SELECT * FROM tool_calls WHERE id=$1 FOR UPDATE", tool_call_id
+                """SELECT c.*,r.root_run_id FROM tool_calls c JOIN runs r ON r.id=c.run_id
+                   WHERE c.id=$1 FOR UPDATE OF c""",
+                tool_call_id,
             )
             if current is None or current["status"] != "claimed":
                 raise SandboxRefusal(409, "This secret request is no longer waiting.")
@@ -1243,6 +1246,7 @@ class SandboxRuntime:
 
     async def _expire_secret(self, tool_call_id: UUID) -> None:
         async with self._scope().begin() as work:
+            await _lock_secret_runs(work, tool_call_id)
             run = await work.connection.fetchval(
                 """UPDATE tool_calls SET status='completed',result=$2::jsonb,is_error=false,
                 finished_at=now() WHERE id=$1 AND status='claimed' RETURNING run_id""",
@@ -1925,6 +1929,16 @@ async def _live(work: TenantWork, owner: UUID) -> asyncpg.Record | None:
     )
 
 
+async def _lock_secret_runs(work: TenantWork, tool_call_id: UUID) -> None:
+    # Match cancellation and approval decisions: root, acting run, then the call.
+    await work.connection.execute(
+        """SELECT r.id FROM tool_calls c JOIN runs acting ON acting.id=c.run_id
+           JOIN runs r ON r.id IN (acting.root_run_id,acting.id)
+           WHERE c.id=$1 ORDER BY r.depth FOR UPDATE OF r""",
+        tool_call_id,
+    )
+
+
 async def _secret_call(
     work: TenantWork,
     bot_id: UUID,
@@ -1944,7 +1958,8 @@ async def _secret_call(
         JOIN threads thread ON thread.id=call.thread_id
         WHERE call.id=$1"""
     if lock:
-        query += " FOR UPDATE OF call,run,root"
+        await _lock_secret_runs(work, tool_call_id)
+        query += " FOR UPDATE OF call"
     row = await work.connection.fetchrow(
         query,
         tool_call_id,
@@ -2001,11 +2016,7 @@ async def _append_secret_events(
 ) -> None:
     """SecretInputService.Finish: tool.approved, then ToolCompleted with the result's raw JSON as
     its preview, whole and unredacted, as the engine writes it (it holds no typed value)."""
-    root = call["run_id"]
-    run = await work.connection.fetchrow("SELECT root_run_id FROM runs WHERE id=$1", call["run_id"])
-    if run is None:
-        raise RuntimeError("The secret call's run disappeared.")
-    root = run["root_run_id"]
+    root = call["root_run_id"]
     await release_screen(work, call["run_id"], call["id"])
     for kind, data in (
         (
