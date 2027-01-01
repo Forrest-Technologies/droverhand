@@ -9,6 +9,7 @@ export type ApplePickedFile = {
     name: string
     size: number
     contentType?: string
+    thumbnail?: string
     width?: number
     height?: number
 }
@@ -25,13 +26,14 @@ const unavailable = 'The file picker is unavailable on this device.'
 
 export function createAppleFileOperations(native: AppleFilesNative | null | undefined): HostFileOperations {
     return {
-        async pick({ ticket, purpose }) {
+        async pick({ ticket, purpose, onThumbnail }) {
             if (!native) throw new Error(unavailable)
             let picked: ApplePickedFile | null
             if (ticket === undefined) picked = await native.pick()
             else {
                 if (purpose !== 'attachment' || !native.takePaste) throw new Error('Paste the image again.')
                 picked = await native.takePaste(ticket)
+                if (picked?.thumbnail) onThumbnail?.(picked.thumbnail)
             }
             if (!picked) return null
             return appleHandle(native, picked)

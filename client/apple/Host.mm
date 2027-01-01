@@ -138,12 +138,33 @@ BOOL DroverLineModifier(UIKeyModifierFlags flags);
 }
 @end
 
+static BOOL containsPrivateInput(UIView *view) {
+  if ([view.accessibilityIdentifier isEqualToString:@"private-input"]) return YES;
+  for (UIView *child in view.subviews) {
+    if (containsPrivateInput(child)) return YES;
+  }
+  return NO;
+}
+
 @interface DroverScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, strong) UIView *privacyCover;
 @property(nonatomic, strong) DroverDelegate *delegate;
 @property(nonatomic, strong) RCTReactNativeFactory *factory;
 @end
 @implementation DroverScene
+- (void)sceneWillResignActive:(UIScene *)scene {
+  if (self.privacyCover || !containsPrivateInput(self.window)) return;
+  UIView *cover = [[UIView alloc] initWithFrame:self.window.bounds];
+  cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  cover.backgroundColor = UIColor.systemBackgroundColor;
+  [self.window addSubview:cover];
+  self.privacyCover = cover;
+}
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+  [self.privacyCover removeFromSuperview];
+  self.privacyCover = nil;
+}
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
   (void)scene;
   (void)session;

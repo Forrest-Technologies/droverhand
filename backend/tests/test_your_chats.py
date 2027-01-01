@@ -333,6 +333,24 @@ async def test_bot_cannot_recruit_message_or_change_the_host(
         )
 
 
+async def test_existing_chat_offers_private_input_on_first_turn_after_upgrade(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as w:
+        chat = (await w.client.post(w.prefix + "/chats")).json()["id"]
+        # Simulate a space that already has a chat host but predates the new built-in.
+        tool = await database.fetchval(
+            "SELECT id FROM tools WHERE space_id=$1 AND name='conversation.request_input'", w.space
+        )
+        assert tool is not None
+        await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", tool)
+        await database.execute("DELETE FROM tools WHERE id=$1", tool)
+
+        run = await w.run(chat, "Check the latest build")
+        assert (await w.status(run))["status"] == "completed"
+        assert "conversation_request_input" in {t["function"]["name"] for t in w.called[0]["tools"]}
+
+
 async def test_no_connection_and_restoring_missing_grants(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:

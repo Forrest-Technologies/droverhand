@@ -228,10 +228,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Answer a tool approval.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
-- Tests: [client/tests/approval-fields.test.mjs](../../client/tests/approval-fields.test.mjs), [client/tests/timestamp.test.mjs](../../client/tests/timestamp.test.mjs), [client/tests/approvals.test.mjs](../../client/tests/approvals.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
-- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ApprovalDetails.tsx](../../client/src/ApprovalDetails.tsx), [client/src/approvalFields.ts](../../client/src/approvalFields.ts), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
-- Server operations: `DecideToolCall`
-- Client actions: `answer`
+- Tests: [client/tests/private-input.test.mjs](../../client/tests/private-input.test.mjs), [client/browser/privateInput.mjs](../../client/browser/privateInput.mjs), [client/tests/approval-fields.test.mjs](../../client/tests/approval-fields.test.mjs), [client/tests/timestamp.test.mjs](../../client/tests/timestamp.test.mjs), [client/tests/approvals.test.mjs](../../client/tests/approvals.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
+- Current source: [client/src/PrivateInputCard.tsx](../../client/src/PrivateInputCard.tsx), [client/src/privateInput.ts](../../client/src/privateInput.ts), [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ApprovalDetails.tsx](../../client/src/ApprovalDetails.tsx), [client/src/approvalFields.ts](../../client/src/approvalFields.ts), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
+- Server operations: `DecideToolCall`, `ListPrivateInputs`, `GetPrivateInput`, `SubmitPrivateInput`, `DeclinePrivateInput`, `RevokePrivateInput`
+- Client actions: `privateInputs`, `privateInput`, `submitPrivateInput`, `declinePrivateInput`, `revokePrivateInput`, `answer`
 
 ### chat.takeover
 
@@ -1006,13 +1006,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.file-storage
 
-**Choose and test a destination for new space files.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Choose and test a destination for new space files.** .NET: missing. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: The server supports local, S3, Azure Blob and WebDAV storage. DROVER-107 tracks the space settings screen and connection test.
+- Gap: Verify Storage against a running server with each provider, and check the native apps on devices.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_file_storage_routes_postgres.py](../../backend/tests/test_file_storage_routes_postgres.py), [backend/tests/test_file_destinations_postgres.py](../../backend/tests/test_file_destinations_postgres.py)
-- Current source: [backend/drover/files/storage_routes.py](../../backend/drover/files/storage_routes.py)
+- Evidence, 2026-12-31: Chromium sample covers choosing, testing and saving file storage, refusals, discarding a draft and a member without access, at 360 and 1280 px in light and dark. No running server, real provider or physical device. [client/browser/fileStorage.mjs](../../client/browser/fileStorage.mjs)
+- Tests: [client/browser/fileStorage.mjs](../../client/browser/fileStorage.mjs), [client/tests/file-storage.test.mjs](../../client/tests/file-storage.test.mjs), [backend/tests/test_file_storage_routes_postgres.py](../../backend/tests/test_file_storage_routes_postgres.py), [backend/tests/test_file_destinations_postgres.py](../../backend/tests/test_file_destinations_postgres.py)
+- Current source: [client/src/FileStorageSetting.tsx](../../client/src/FileStorageSetting.tsx), [client/src/fileStorage.ts](../../client/src/fileStorage.ts), [client/src/fileStorageHandlers.ts](../../client/src/fileStorageHandlers.ts), [backend/drover/files/storage_routes.py](../../backend/drover/files/storage_routes.py)
 - Server operations: `GetFileStorage`, `SetFileStorage`, `TestFileStorage`
+- Client actions: `fileStorage`, `testFileStorage`, `saveFileStorage`
 
 ## Models
 

@@ -15,7 +15,7 @@ from test_one_lead_postgres import _bot, _migrate, database_before
 from test_schedules_postgres import _add_person, _seed
 
 from drover.agents import ToolCallRequest, ToolOutcome
-from drover.awareness import items
+from drover.awareness import items, log
 from drover.awareness.events import SUMMARY_CHARACTERS, Event, record_event
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.ids import uuid7
@@ -173,6 +173,125 @@ async def test_nothing_is_given_in_a_shared_conversation_to_another_person_or_on
         assert "Send the scope" not in "".join((await _recall(database, app_pool, claim)).messages)
         assert await MemoryPlans(app_pool).list_plan(_mine(access), bot) == []
     assert item == str(await database.fetchval("SELECT id FROM awareness_items"))
+
+
+async def test_a_person_keeps_their_commitment_across_membership_changes(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, first = await _seed(database)
+    space = owner.space_id
+    second = await _bot(database, space, "Second")
+    person = (await _add_person(database, space, "member")).user_id
+    member = Access(space, person, "member")
+    elsewhere = uuid4()
+    await database.execute(
+        "INSERT INTO spaces(id,kind,name,slug) VALUES($1,'shared','Elsewhere',$2)",
+        elsewhere,
+        f"elsewhere-{elsewhere.hex}",
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'owner')",
+        uuid4(),
+        elsewhere,
+        person,
+    )
+    await database.execute(
+        "INSERT INTO person_initiative(space_id,audience_user_id) VALUES($1,$2)", space, person
+    )
+    item = await _add(app_pool, await _claim(database, app_pool, member, first), "Send the scope")
+    assert await _record(app_pool, member, _event("scope", summary="Scope requested"))
+    mine = TenantScope(app_pool.raw_pool, TenantContext(space, person))
+    async with mine.begin() as work:
+        await log.note(work.connection, space, person, "raised", datetime.now(UTC), item=UUID(item))
+        await work.commit()
+
+    async def visible(context: TenantContext) -> tuple[int, ...]:
+        async with TenantScope(app_pool.raw_pool, context).begin() as work:
+            row = await work.connection.fetchrow(
+                """SELECT (SELECT count(*) FROM awareness_items),
+                          (SELECT count(*) FROM awareness_events),
+                          (SELECT count(*) FROM awareness_log)"""
+            )
+            assert row is not None
+            return tuple(row)
+
+    async def check_membership(role: str | None) -> None:
+        async with TenantScope(app_pool.raw_pool, TenantContext(None, person)).begin() as work:
+            rows = await work.connection.fetch(
+                "SELECT space_id, role FROM sys.memberships_for_user()"
+            )
+            expected = {elsewhere: "owner"}
+            if role is not None:
+                expected[space] = role
+            assert {row["space_id"]: row["role"] for row in rows} == expected
+        assert await visible(TenantContext(space, owner.user_id)) == (0, 0, 0)
+        assert await visible(TenantContext(elsewhere, person)) == (0, 0, 0)
+        if role is not None:
+            assert await visible(TenantContext(space, person)) == (1, 1, 1)
+
+    await check_membership("member")
+    admin = TenantScope(app_pool.raw_pool, TenantContext(space, owner.user_id))
+    async with admin.begin() as work:
+        await work.connection.execute(
+            "UPDATE memberships SET role='owner' WHERE space_id=$1 AND user_id=$2", space, person
+        )
+        await work.commit()
+    await check_membership("owner")
+    claim = await _claim(database, app_pool, Access(space, person, "owner"), second)
+    given = await _recall(database, app_pool, claim)
+    assert 'noticed_by="Planner" "Send the scope"' in "".join(given.messages)
+    assert not (await _recall(database, app_pool, claim, audience=owner.user_id)).messages
+    changed = await _plan(
+        app_pool,
+        claim,
+        "plan_update",
+        operation="change",
+        list="loops",
+        entry_id=item,
+        text="Send the signed scope",
+    )
+    assert not changed.is_error
+    async with admin.begin() as work:
+        await work.connection.execute(
+            "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2", space, person
+        )
+        await work.commit()
+    await check_membership("member")
+    async with admin.begin() as work:
+        await work.connection.execute(
+            "DELETE FROM memberships WHERE space_id=$1 AND user_id=$2", space, person
+        )
+        await work.commit()
+    await check_membership(None)
+    assert await MemoryPlans(app_pool).list_plan(_mine(owner), None) == []
+    async with admin.begin() as work:
+        await work.connection.execute(
+            "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+            uuid4(),
+            space,
+            person,
+        )
+        await work.commit()
+    await check_membership("member")
+    assert not await _record(app_pool, member, _event("scope"))
+    (entry,) = await MemoryPlans(app_pool).list_plan(_mine(member), first) or []
+    assert (str(entry.id), entry.text) == (item, "Send the signed scope")
+    again = await _claim(database, app_pool, member, second)
+    recalled = await _recall(database, app_pool, again)
+    assert 'noticed_by="Planner" "Send the signed scope"' in "".join(recalled.messages)
+    closed = await _plan(
+        app_pool, again, "plan_update", operation="remove", list="loops", entry_id=item
+    )
+    assert not closed.is_error
+    async with mine.begin() as work:
+        assert (
+            await work.connection.fetchval(
+                "SELECT state FROM awareness_items WHERE id=$1", UUID(item)
+            )
+            == "done"
+        )
+    original = await _claim(database, app_pool, member, first)
+    assert not (await _recall(database, app_pool, original)).messages
 
 
 async def test_removing_the_bot_that_noticed_an_item_keeps_the_item(
@@ -576,3 +695,76 @@ async def test_the_upgrade_clears_due_dates_nobody_means(
             )
             == 2
         )
+
+
+async def test_shared_run_keeps_awareness_out_of_the_model_request(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from test_run_shaping_postgres import _world
+
+    async with _world(database, app_pool) as world:
+        bot = UUID(world.bot)
+        user = await database.fetchval("SELECT created_by_user_id FROM bots WHERE id=$1", bot)
+        access = Access(world.space, user, "owner")
+        await database.execute("UPDATE bots SET initiative_allowed=true WHERE id=$1", bot)
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+               SELECT $1,$2,id,'allow','current',$3 FROM tools
+               WHERE space_id=$1 AND name IN ('plan.read','plan.update') ON CONFLICT DO NOTHING""",
+            world.space,
+            bot,
+            user,
+        )
+        claim = await _claim(database, app_pool, access, bot)
+        item = await _add(app_pool, claim, "Private itinerary")
+        await database.execute("UPDATE runs SET status='completed' WHERE id=$1", claim.run)
+        assert await _record(app_pool, access, _event("flight", summary="Private flight"))
+        async with claim.scope(app_pool).begin() as work:
+            await log.note(
+                work.connection,
+                world.space,
+                user,
+                "already_raised",
+                datetime.now(UTC),
+                item=UUID(item),
+            )
+            await work.commit()
+        await world.run(str(claim.thread), "Private question")
+        assert "Private itinerary" in json.dumps(world.called[-1]["messages"])
+        assert {"plan_read", "plan_update"} <= {
+            t["function"]["name"] for t in world.called[-1]["tools"]
+        }
+
+        shared = uuid7()
+        everyone = UUID(int=0)
+        await database.execute(
+            """INSERT INTO threads(id,space_id,bot_id,owner_user_id,audience_user_id,origin)
+               VALUES($1,$2,$3,$4,$5,'chat')""",
+            shared,
+            world.space,
+            bot,
+            user,
+            everyone,
+        )
+        world.called.clear()
+        run = await world.run(str(shared), "Shared question")
+        assert (await world.status(run))["status"] == "completed"
+        assert world.called
+        for body in world.called:
+            assert not any(
+                t["function"]["name"].startswith("plan_") for t in body.get("tools") or []
+            )
+            for marker in (item, "Private itinerary", "Private flight", "already_raised"):
+                assert marker not in json.dumps(body)
+        shared_claim = Claim(run, world.space, user, "test", 1, shared, bot, everyone)
+        assert (await _plan(app_pool, shared_claim, "plan_read")).is_error
+        other = await _add_person(database, world.space, "member")
+        scope = TenantScope(app_pool.raw_pool, TenantContext(world.space, other.user_id))
+        async with scope.begin() as work:
+            messages = await work.connection.fetch(
+                "SELECT parts FROM messages WHERE thread_id=$1", shared
+            )
+            events = await work.connection.fetch("SELECT data FROM run_events WHERE run_id=$1", run)
+            assert "Shared question" in str(messages) and events
+            for marker in (item, "Private itinerary", "Private flight", "already_raised"):
+                assert marker not in str((messages, events))

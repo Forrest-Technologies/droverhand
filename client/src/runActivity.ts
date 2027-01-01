@@ -50,6 +50,7 @@ export function runStatusName(status: string, statusReason?: string): string {
     if (status === 'running') return 'Running'
     if (status === 'waiting') {
         if (statusReason === 'awaiting_takeover') return 'Waiting for you to take over the screen'
+        if (statusReason === 'awaiting_input') return 'Waiting for private input'
         if (statusReason === 'awaiting_approval') return 'Waiting for an approval'
         return 'Waiting'
     }
@@ -57,6 +58,7 @@ export function runStatusName(status: string, statusReason?: string): string {
 }
 
 const reasonWords: Record<string, string> = {
+    awaiting_input: 'Open the chat to review the private request.',
     awaiting_approval: 'A tool call is waiting for a person to approve it.',
     awaiting_takeover: 'A person is needed at the sandbox screen.',
     cancelled_by_user: 'Stopped by a person.',

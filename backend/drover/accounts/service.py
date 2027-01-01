@@ -257,6 +257,23 @@ class Accounts:
         valid, _ = await self.check_session(identity, renew=renew)
         return valid
 
+    @staticmethod
+    async def lock_current(work: TenantWork, identity: Identity) -> bool:
+        """Keep logout and security stamp changes ordered with this transaction's commit."""
+        stamp = await work.connection.fetchval(
+            """WITH held AS (
+                 SELECT u.security_stamp, s.last_seen_at, s.created_at
+                 FROM users u JOIN user_sessions s ON s.user_id=u.id
+                 WHERE s.id=$1 AND u.id=$2 FOR SHARE OF u,s
+               )
+               SELECT security_stamp FROM held
+               WHERE last_seen_at > clock_timestamp() - interval '14 days'
+                 AND created_at > clock_timestamp() - interval '14 days'""",
+            identity.session_id,
+            identity.user_id,
+        )
+        return bool(stamp and hmac.compare_digest(identity.stamp.encode(), stamp.encode()))
+
     async def check_session(
         self,
         identity: Identity,

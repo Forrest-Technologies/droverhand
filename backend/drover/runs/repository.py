@@ -28,6 +28,8 @@ TERMINAL = frozenset({"completed", "failed", "cancelled"})
 _DOTNET_EPOCH = datetime(1, 1, 1, tzinfo=UTC)
 PERSONAL_TOOLS = frozenset(
     {
+        "conversation.request_input",
+        "conversation_request_input",
         "computer.ask_secret",
         "computer_ask_secret",
         "local.browser",
@@ -190,7 +192,9 @@ class Runs:
                   JOIN runs child ON child.id = call.run_id
                   JOIN runs root ON root.id = child.root_run_id
                   JOIN threads root_thread ON root_thread.id = root.thread_id
-                 WHERE root.id = r.id AND call.status = 'pending_approval'
+                 WHERE root.id = r.id AND (call.status = 'pending_approval'
+                   OR (call.status='claimed' AND call.tool_name='conversation_request_input'
+                       AND call.result->>'status'='pending'))
                    AND root.status = 'waiting' AND root.cancel_requested_at IS NULL
                    AND (child.principal_user_id = $1 OR ($2 AND NOT call.tool_name = ANY($3::text[])))
                  LIMIT 1

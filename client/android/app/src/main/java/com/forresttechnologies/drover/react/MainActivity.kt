@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.widget.EditText
 import androidx.activity.result.ActivityResultLauncher
@@ -122,7 +123,24 @@ class MainActivity : ReactActivity() {
     override fun onResume() {
         super.onResume()
         inForeground = true
+        setPrivateInputVisible(privateInputShown)
         refreshWindowInsets()
+    }
+
+    private var privateInputShown = false
+    private var securedForInput = false
+
+    fun setPrivateInputVisible(visible: Boolean) {
+        privateInputShown = visible
+        val secure = WindowManager.LayoutParams.FLAG_SECURE
+        if (visible && (window.attributes.flags and secure) == 0) {
+            window.addFlags(secure)
+            securedForInput = true
+        } else if (!visible && securedForInput && inForeground) {
+            // Keep the recents snapshot protected while React clears a backgrounded form.
+            window.clearFlags(secure)
+            securedForInput = false
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -174,7 +192,7 @@ class MainActivity : ReactActivity() {
                 isShiftPressed = event.isShiftPressed,
                 isComposing = isComposing,
                 repeatCount = event.repeatCount,
-                inMultilineEditor = inMultiline,
+                inMultilineEditor = inMultiline && focused?.tag == "chat-composer",
             ),
         )
 

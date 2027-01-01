@@ -214,3 +214,85 @@ test('the share cap narrows a larger server limit before buffering the download'
     assert.equal(read, false)
     assert.deepEqual(app.sheets, [])
 })
+
+test('a later share survives both a late provider failure and a late successful read', async () => {
+    for (const failed of [false, true]) {
+        const app = setup()
+        const slow = Promise.withResolvers()
+        app.offer(slow.promise)
+        app.watch()
+        app.offer({ text: 'New note', files: [] })
+        await pause()
+        const latest = app.review
+        if (failed) slow.reject(new Error('provider closed'))
+        else slow.resolve(sample('stale'))
+        await pause()
+        assert.equal(app.review, latest)
+        assert.equal(latest.text, 'New note')
+        assert.ok(latest.current())
+        assert.deepEqual(app.released, failed ? [] : ['stale'])
+        assert.deepEqual(app.calls, [])
+    }
+})
+
+test('a failed provider read can be retried and a consumed share is absent after restart', async () => {
+    const app = setup()
+    const stop = app.watch()
+    app.offer(Promise.reject(new Error('provider closed')))
+    await pause()
+    assert.match(app.review.problem, /read this share/)
+    app.offer(sample('retry'))
+    await pause()
+    const review = app.review
+    stop()
+    app.watch()
+    await pause()
+    assert.equal(app.review, undefined)
+    assert.equal(review.current(), false)
+    await review.add(thread, 0, assert.fail, assert.fail)
+    assert.deepEqual(app.released, ['retry'])
+    assert.deepEqual(app.calls, [])
+})
+
+test('a closed draft rolls back its staged upload when the composer refuses the commit', async () => {
+    const app = setup()
+    app.watch()
+    app.offer(sample('closed'))
+    await pause()
+    await assert.rejects(app.review.add(thread, 0, () => {}, () => {
+        throw new Error('The chat was closed.')
+    }), /closed/)
+    assert.deepEqual(app.calls.map(([method]) => method), ['GET', 'POST', 'DELETE'])
+    assert.ok(app.calls.at(-1)[1].endsWith('/files/' + file.id))
+    assert.deepEqual(app.released, ['closed'])
+})
+
+test('an account change during the second upload never deletes through the replacement account', async () => {
+    const app = setup()
+    const fetch = app.gateway.fetch
+    const started = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    let uploads = 0
+    app.gateway.fetch = async (url, init) => {
+        const response = await fetch(url, init)
+        if (init.method === 'POST' && ++uploads === 2) {
+            started.resolve()
+            await resume.promise
+        }
+        return response
+    }
+    app.watch()
+    app.offer(sample('first', 'second'))
+    await pause()
+    const commits = []
+    const adding = app.review.add(thread, 0, () => {}, files => commits.push(files))
+    await started.promise
+    app.reset({ userId: randomUUID() })
+    app.watch()
+    resume.resolve()
+    await assert.rejects(adding)
+    assert.deepEqual(commits, [])
+    assert.equal(app.review, undefined)
+    assert.deepEqual(app.calls.map(([method]) => method), ['GET', 'POST', 'GET', 'POST'])
+    assert.deepEqual(app.released, ['first', 'second'])
+})

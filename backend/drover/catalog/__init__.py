@@ -153,7 +153,7 @@ def _builtin_columns(
         [t.sensitivity.lower() for t in rows],
         # ToolCatalog.IsBackfilledToExistingBots.
         [t.defaultAllow and not t.alwaysAsks and t.sensitivity == "Read" for t in rows],
-        [t.name == "tools.propose_connection" for t in rows],
+        [t.name in {"tools.propose_connection", "conversation.request_input"} for t in rows],
     )
 
 

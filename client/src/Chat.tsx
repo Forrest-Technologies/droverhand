@@ -2107,7 +2107,9 @@ export default function Chat({
                                     bot={bot}
                                     bots={bots}
                                     name={name}
-                                    threadId={id}
+                                    thread={thread}
+                                    change={change}
+                                    obscured={options || !!preview || !!actionId || findShown}
                                     request={request}
                                     manage={manage}
                                     workOpen={!!work}

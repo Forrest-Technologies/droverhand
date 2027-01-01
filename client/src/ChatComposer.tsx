@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { ActivityIndicator, AppState, FlatList, Keyboard, Platform, View } from 'react-native'
+import { ActivityIndicator, AppState, FlatList, Image, Keyboard, Platform, View } from 'react-native'
 import { composerReturn, composerTransfers, revealComposerCaret } from './bridge'
 import { createDraftSaver } from './chatDraft'
 import { isTouchKeyboardPlatform, shouldDismissOnSend } from './chatScroll'
@@ -44,7 +44,15 @@ export type UnconfirmedSend = {
     match?: boolean
 }
 
-export type AttachedDraft = { draft: Draft; parts: Parts }
+export type AttachedDraft = { draft: Draft; parts: Parts; focusAfterPaste?: boolean }
+
+// The same attachment object crosses the first-chat remount. Keep image bytes out of saved drafts.
+const thumbnails = new WeakMap<Attachment, string>()
+
+function PasteThumbnail({ uri }: { uri: string }) {
+    return <Image source={{ uri }} accessible={false} resizeMode="contain"
+        style={{ width: layout.target, height: layout.target, borderRadius: layout.control }} />
+}
 
 export type ComposerHandle = {
     focus: () => void
@@ -184,7 +192,6 @@ export default React.memo(function ChatComposer({
     const draft = written.text
     const [parts, setParts] = useState<Parts>(empty)
     const [draftReady, setDraftReady] = useState(false)
-    const draftReadyRef = useRef(false)
     const [skills, setSkills] = useState<BotSkill[]>([])
     const [botsFailed, setBotsFailed] = useState(false)
     const [skillsFailed, setSkillsFailed] = useState(false)
@@ -192,6 +199,8 @@ export default React.memo(function ChatComposer({
     const lookup = useRef(0)
     const [pointed, point] = useState(0)
     const [fileBusy, setFileBusy] = useState(false)
+    const [pasting, setPasting] = useState<{ uri?: string }>()
+    // Only retain previews for this draft. Never serialize clipboard data into saved parts.
     const [fileError, fileProblem] = useState('')
     const [percent, progress] = useState<number>()
     const [savingFailed, setSavingFailed] = useState(false)
@@ -302,7 +311,6 @@ export default React.memo(function ChatComposer({
             })
             .finally(() => {
                 if (live.current) {
-                    draftReadyRef.current = true
                     setDraftReady(true)
                     onDraftReady()
                 }
@@ -319,7 +327,6 @@ export default React.memo(function ChatComposer({
         page.addEventListener?.('pagehide', onPageHide)
         return () => {
             live.current = false
-            draftReadyRef.current = false
             bg.remove()
             page.removeEventListener?.('pagehide', onPageHide)
             saver.current?.dispose()
@@ -395,19 +402,14 @@ export default React.memo(function ChatComposer({
 
     async function attach(remove?: Attachment, ticket?: number) {
         if (attaching.current || fileBusy || sending) return
-        if (!draftReadyRef.current) {
-            const until = Date.now() + 10_000
-            while (!draftReadyRef.current && live.current && Date.now() < until) {
-                await new Promise<void>((resolve) => {
-                    setTimeout(resolve, 40)
-                })
-            }
-        }
-        if (!draftReadyRef.current) {
+        if (!draftReady) {
             fileProblem('Wait until the chat is ready, then attach the file again.')
             return
         }
-        if (touchMobile) Keyboard.dismiss()
+        const imagePaste = Platform.OS === 'ios' && ticket !== undefined
+        const keepFocus = imagePaste || (Platform.OS === 'ios' && !!remove)
+        if (touchMobile && !keepFocus) Keyboard.dismiss()
+        if (imagePaste) setPasting({})
         saver.current?.flush()
         let created: Thread | undefined
         attaching.current = true
@@ -427,9 +429,18 @@ export default React.memo(function ChatComposer({
                     created = await startChat()
                     return created.id
                 }
+                let thumbnail: string | undefined
+                const onThumbnail = (uri: string) => {
+                    if (!live.current) return
+                    thumbnail = uri
+                    setPasting({ uri })
+                }
                 const file = await request<(Attachment & { problem?: string }) | null>(
                     'attach',
-                    { thread: id, count: partsRef.current.files.length, ticket, start },
+                    {
+                        thread: id, count: partsRef.current.files.length, ticket, start,
+                        ...(imagePaste && { onThumbnail }),
+                    },
                     (event) => {
                         if ('kind' in event && event.kind === 'upload' && event.total && event.sent)
                             progress(Math.floor((100 * event.sent) / event.total))
@@ -437,9 +448,15 @@ export default React.memo(function ChatComposer({
                 )
                 if (file?.problem) throw new Error(file.problem)
                 if (file) {
+                    if (thumbnail) thumbnails.set(file, thumbnail)
                     const next = { ...partsRef.current, files: [...partsRef.current.files, file] }
-                    if (created && live.current) started(created, { draft: input.current, parts: next })
-                    else saveParts(next)
+                    if (created && live.current) {
+                        started(created, {
+                            draft: input.current,
+                            parts: next,
+                            focusAfterPaste: imagePaste && composer.current?.isFocused(),
+                        })
+                    } else saveParts(next)
                 }
             }
         } catch (e) {
@@ -453,6 +470,7 @@ export default React.memo(function ChatComposer({
             }
         } finally {
             attaching.current = false
+            setPasting(undefined)
             setFileBusy(false)
             onFileBusyChange(false)
             progress(undefined)
@@ -659,7 +677,7 @@ export default React.memo(function ChatComposer({
                     <Button title="Dismiss file error" icon="×" press={() => fileProblem('')} />
                 </View>
             )}
-            {percent !== undefined && (
+            {!pasting && percent !== undefined && (
                 <T kind="sub" center>
                     {percent >= 100 ? 'Processing file…' : 'Uploading ' + percent + '%'}
                 </T>
@@ -704,16 +722,26 @@ export default React.memo(function ChatComposer({
                         />
                     </View>
                 )}
+                {pasting && (
+                    <View style={[s.row, { paddingHorizontal: layout.inset, minHeight: layout.target }]}>
+                        {pasting.uri ? <PasteThumbnail uri={pasting.uri} /> : <ActivityIndicator color={c.live} />}
+                        <T kind="sub">{percent === 100 ? 'Processing image…' : percent === undefined
+                            ? 'Adding image…' : 'Uploading ' + percent + '%'}</T>
+                    </View>
+                )}
                 {!!parts.files.length && (
                     <FlatList
                         style={{ maxHeight: short ? 48 : 104 }}
+                        keyboardShouldPersistTaps={Platform.OS === 'ios' ? 'handled' : undefined}
                         data={parts.files}
                         keyExtractor={(file) => file.id}
                         renderItem={({ item: file }) => {
                             const staged = previewOf(file)
+                            const thumbnail = thumbnails.get(file)
                             const label = (
                                 <>
-                                    <Icon name="File" color={staged ? c.live : c.sub} />
+                                    {thumbnail ? <PasteThumbnail uri={thumbnail} /> :
+                                        <Icon name="File" color={staged ? c.live : c.sub} />}
                                     <View style={s.fill}>
                                         <T kind="sub" color={staged ? c.live : c.sub} one>
                                             {file.name}
@@ -785,7 +813,7 @@ export default React.memo(function ChatComposer({
                         label={thread.isYours ? 'Message' : 'Message ' + name}
                         {...(thread.isYours && { placeholder: width < layout.phone
                             ? 'Message, or @ a bot' : 'Message, or type @ to bring in a bot' })}
-                        autoFocus={!id}
+                        autoFocus={!id || !!attachment?.focusAfterPaste}
                         multiline
                         {...composerKeys(
                             prefs.shortcut,
@@ -864,7 +892,7 @@ export default React.memo(function ChatComposer({
                             short && { paddingVertical: 5 },
                             inline && { flex: 1 },
                         ]}
-                        editable={draftReady && (!!id || !(sending || fileBusy))}
+                        editable={draftReady && (!!id || !(sending || (fileBusy && !pasting)))}
                         value={draft}
                         onChange={({ nativeEvent }) =>
                             typed(
@@ -918,10 +946,10 @@ export default React.memo(function ChatComposer({
                             <>
                                 <Button
                                     title="Attach file"
-                                    disabled={!ready || sending || fileBusy}
+                                    disabled={!ready || !draftReady || sending || fileBusy}
                                     press={() => void attach()}
                                 >
-                                    {fileBusy ? (
+                                    {fileBusy && !pasting ? (
                                         <ActivityIndicator color={c.live} />
                                     ) : (
                                         <Icon name="Plus" color={c.sub} />

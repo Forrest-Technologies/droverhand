@@ -55,6 +55,7 @@ class ShareFilesTest {
                 ByteArray(20_000).inputStream(), checkCancelled = cancellation,
             )
             assertTrue(stage(19_999).problem != null)
+            assertTrue(root.listFiles().isNullOrEmpty())
             var reads = 0
             assertTrue(stage(20_000) { check(++reads < 2) }.problem != null)
             assertTrue(root.listFiles().isNullOrEmpty())

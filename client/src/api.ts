@@ -49,6 +49,7 @@ import { handleCatalogSettings } from './catalogSettingsHandlers.ts'
 import { handleModelConnections } from './modelConnectionHandlers.ts'
 import { handleDecisionModel } from './decisionModelHandlers.ts'
 import { handleChatsModel } from './chatsModelHandlers.ts'
+import { handleFileStorage } from './fileStorageHandlers.ts'
 import { handleMemoryModels } from './memoryModelsHandlers.ts'
 import { handleBotDefaults } from './botDefaultsHandlers.ts'
 import { handleCrewUsage } from './crewUsageHandlers.ts'
@@ -56,6 +57,7 @@ import { handleExchanges } from './exchangeHandlers.ts'
 import { handleLibrary } from './libraryHandlers.ts'
 import { handlePages } from './pagesHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
+import { handlePrivateInput } from './privateInput.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleWaitingResponse } from './waitingResponseHandlers.ts'
 import { createScreenAccess } from './screenAccessHandlers.ts'
@@ -494,6 +496,15 @@ export function createDroverClient(options: DroverClientOptions) {
         async memoryModels(action: string, args: Record<string, unknown> = {}) {
             return handleMemoryModels(scopedHttp(), action, args)
         },
+        async fileStorage(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleFileStorage(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
         async chatsModel(action: string, args: Record<string, unknown> = {}) {
             return handleChatsModel(scopedHttp(), action, args)
         },
@@ -648,6 +659,10 @@ export function createDroverClient(options: DroverClientOptions) {
             } finally {
                 check()
             }
+        },
+        async privateInput(action: string, args: Record<string, unknown>) {
+            if (!session.origin?.startsWith('https://')) throw new Error('Private input requires HTTPS.')
+            return handlePrivateInput(scopedHttp(), action, args)
         },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)
@@ -1023,21 +1038,22 @@ export function createDroverClient(options: DroverClientOptions) {
             let bound = bindAttachment(args)
             const check = typeof args.start === 'function' ? holdSession() : undefined
             if (action === 'attach') {
-                const picked = await resolveAttachmentHandle(options.files, args)
+                const picked = await resolveAttachmentHandle(options.files, args, bound?.check ?? check)
                 if (picked == null) return null
                 if (isPickProblem(picked)) return picked
-                bound?.check()
                 const next: Params = { ...args, handle: picked }
-                if (typeof args.start === 'function') {
-                    try {
+                delete next.onThumbnail
+                try {
+                    bound?.check()
+                    if (typeof args.start === 'function') {
                         check?.()
                         next.thread = await args.start()
                         check?.()
                         bound = bindAttachment(next)
-                    } catch (error) {
-                        await picked.release()
-                        throw error
                     }
+                } catch (error) {
+                    await picked.release()
+                    throw error
                 }
                 delete next.ticket
                 const uploaded = await attachments.handle('attach', next, onEvent)

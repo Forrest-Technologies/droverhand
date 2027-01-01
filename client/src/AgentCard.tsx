@@ -42,6 +42,11 @@ type Controls = {
 
 type PartOf = (...place: (string | number)[]) => string | undefined
 
+export function ChatCardSurface({ children }: { children: React.ReactNode }) {
+    const c = useTheme()
+    return <View style={[s.panel, { backgroundColor: c.panel }]}>{children}</View>
+}
+
 /** `index` is the card's place in its message, for find. A live card is not searched yet. */
 export default React.memo(function AgentCardView({ card, index, ...controls }: Controls & { card: AgentCard; index?: number }) {
     const c = useTheme()
@@ -53,7 +58,7 @@ export default React.memo(function AgentCardView({ card, index, ...controls }: C
     const states = content.kind === 'board' ? content.states : content.kind === 'checklist' ? content.items : []
     const grid = content.kind === 'table' && width >= content.columns.length * layout.fieldWidth
     return (
-        <View style={[s.panel, { backgroundColor: c.panel }]}>
+        <ChatCardSurface>
             <FoundWords kind="name" select part={part('title')} text={card.title} />
             {!!card.text && <FoundWords select part={part('text')} text={card.text} />}
             {content.kind === 'board' && (
@@ -108,7 +113,7 @@ export default React.memo(function AgentCardView({ card, index, ...controls }: C
             )}
             {(content.kind === 'form' || content.kind === 'choices' || content.kind === 'replies') &&
                 <Answer key={card.toolCallId} {...controls} question={content} call={card.toolCallId} part={part} />}
-        </View>
+        </ChatCardSurface>
     )
 })
 

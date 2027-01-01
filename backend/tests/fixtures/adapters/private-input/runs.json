@@ -1,0 +1,11 @@
+{
+  "provenance": "hand-written",
+  "source": "GitHub Actions list repository workflow runs",
+  "exchanges": [
+    {"method":"GET","path":"/repos/sample/repository/actions/runs","status":200,"body":{"workflow_runs":[{"repository":{"full_name":"sample/repository"},"status":"completed","conclusion":"success","name":"{echo}","html_url":"{echo}"}]}},
+    {"method":"GET","path":"/repos/sample/repository/actions/runs","status":307,"headers":{"Location":"https://example.invalid/redirect"}},
+    {"method":"GET","path":"/repos/sample/repository/actions/runs","status":403,"body":{"message":"{echo}"}},
+    {"method":"GET","path":"/repos/sample/repository/actions/runs","status":200,"body":{"workflow_runs":[{"repository":{"full_name":"other/repository"},"status":"completed","conclusion":"failure"}]}},
+    {"method":"GET","path":"/repos/sample/repository/actions/runs","status":200,"body":{"workflow_runs":[{"repository":{"full_name":"sample/repository"},"status":"completed","conclusion":"{echo}"}]}}
+  ]
+}

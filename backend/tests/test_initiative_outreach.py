@@ -1012,6 +1012,37 @@ async def test_morning_only_keeps_the_brief_and_skips_even_previously_queued_rem
     assert "Review at ten" in said["parts"] and "flights" not in said["parts"]
 
 
+async def test_an_open_loop_goes_only_to_the_private_main_conversation(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    space, bot, user = await _person(database)
+    shared, item = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO threads(id,space_id,bot_id,owner_user_id,audience_user_id,origin)
+           VALUES($1,$2,$3,$4,$5,'chat')""",
+        shared,
+        space,
+        bot,
+        user,
+        UUID(int=0),
+    )
+    await database.execute(
+        """INSERT INTO awareness_items(id,space_id,audience_user_id,kind,title)
+           VALUES($1,$2,$3,'promise','Send Sam the notes')""",
+        item,
+        space,
+        user,
+    )
+    answer = _candidates(("open_loop", "You promised Sam the notes.", "now", str(item)))
+    await _pass(database, app_pool, space, bot, user, answer)
+    (said,) = await _spoken(database)
+    assert said["audience_user_id"] == user
+    assert await database.fetchval(
+        "SELECT is_main AND audience_user_id=$2 FROM threads WHERE id=$1", said["thread_id"], user
+    )
+    assert not await database.fetchval("SELECT count(*) FROM messages WHERE thread_id=$1", shared)
+
+
 @pytest.mark.parametrize("completed", [False, True])
 async def test_a_held_heads_up_rechecks_the_promise_when_the_hour_repeats(
     database: asyncpg.Connection[Any], app_pool: DatabasePool, completed: bool
