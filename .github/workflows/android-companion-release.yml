@@ -1,11 +1,19 @@
-# Builds, signs, verifies, and publishes the native Kotlin companion after a merge
-# to develop, or by hand on develop/main. Pull requests never reach this workflow.
+# Builds, signs, verifies, and publishes the native Kotlin companion. The
+# android-play-internal workflow calls it on every merge to develop, so one run
+# carries every Android build. It has no trigger of its own: the companion version
+# follows the caller's run number, and a second counter could publish a lower one.
+# Pull requests never reach this workflow.
 name: android-companion-release
 
 on:
-  push:
-    branches: [develop]
-  workflow_dispatch:
+  workflow_call:
+    # The signing job reads its keystore and password from its own android-preview
+    # environment. A reusable workflow's job may name an environment, so nothing is
+    # passed in: the caller has no environment of its own and holds no repository secret.
+    outputs:
+      apk_sha256:
+        description: SHA-256 of the signed companion APK, as computed by the job that signed it.
+        value: ${{ jobs.sign.outputs.apk_sha256 }}
 
 permissions: {}
 
@@ -32,6 +40,8 @@ jobs:
     environment: android-preview
     permissions:
       contents: read
+    outputs:
+      apk_sha256: ${{ steps.sign.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +59,7 @@ jobs:
           packages: 'build-tools;36.0.0'
           log-accepted-android-sdk-licenses: false
       - name: Align, sign, verify, and checksum
+        id: sign
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -58,12 +69,15 @@ jobs:
           bash companion/android/tools/sign-release-apk.sh \
             unsigned/app-release-unsigned.apk \
             release/droverhand-companion.apk
+          read -r digest _ < release/droverhand-companion.apk.sha256
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-companion-apk
           path: release/*
           if-no-files-found: error
           retention-days: 30
+          overwrite: true
 
   publish:
     name: Update the companion release

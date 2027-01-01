@@ -236,6 +236,9 @@ class CompanionCoreTests {
         )
         assertNull(CompanionUpdates.select(listOf(fixed), "0.1.45"))
         assertNull(CompanionUpdates.select(listOf(fixed.copy(draft = true)), "0.1.44"))
+        val appPrerelease = newer.copy(tag = "android-play-v0.1.0-internal.178", prerelease = true)
+        assertNull(CompanionUpdates.select(listOf(appPrerelease), "0.1.44"))
+        assertEquals(CompanionUpdates.select(listOf(appPrerelease, fixed), "0.1.44")?.version, "0.1.45")
     }
 
     @Test

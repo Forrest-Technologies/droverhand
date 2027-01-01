@@ -19,6 +19,7 @@ TOOLS = Path(__file__).resolve().parent
 ANDROID = TOOLS.parent
 REPO = ANDROID.parent.parent
 WORKFLOW = REPO / ".github" / "workflows" / "android-play-internal.yml"
+COMPANION_WORKFLOW = WORKFLOW.with_name("android-companion-release.yml")
 SCRIPT = TOOLS / "build-signed-aab.sh"
 
 PUSH_NAMES = [
@@ -156,8 +157,11 @@ class WorkflowRulesTest(unittest.TestCase):
         play, publisher = self.text.split("\n  prerelease:")
         self.assertNotIn("contents: write", play)
         self.assertNotIn("id-token:", publisher)
-        self.assertNotIn("checkout@", publisher)
         self.assertNotIn("environment:", publisher)
+        # The publisher checks out only to run the asset check, and never keeps the token in git.
+        self.assertEqual(publisher.count("checkout@"), 1)
+        self.assertRegex(publisher, r"checkout@\S+ # v\S+\n        with:\n          persist-credentials: false\n")
+        self.assertNotIn("secrets: inherit", self.text)
 
     def test_runs_on_a_github_hosted_runner_in_the_play_environment(self):
         self.assertIn("runs-on: ubuntu-24.04", self.text)
@@ -191,7 +195,10 @@ class WorkflowRulesTest(unittest.TestCase):
         self.assertIn("RUN_NUMBER + OFFSET", self.text)
 
     def test_untrusted_context_never_reaches_a_shell_directly(self):
-        for block in re.findall(r"(?ms)^\s+run: \|?\n?(.*?)(?=^\s+- |\Z)", self.text):
+        # A run block ends at the next step or at the next job, whose keys are not shell.
+        blocks = re.findall(r"(?ms)^\s+run: \|?\n?(.*?)(?=^\s+- |^  \S|\Z)", self.text)
+        self.assertEqual(len(blocks), self.text.count(" run: "))
+        for block in blocks:
             self.assertNotIn("${{", block)
         self.assertNotIn("run: ${{", self.text)
 
@@ -223,12 +230,12 @@ class DistributionGateTest(unittest.TestCase):
         for step in self.steps:
             self.assertNotRegex(step, r"(?m)^\s*(if|continue-on-error|shell):", step.splitlines()[0])
         self.assertNotIn("continue-on-error", "\n".join(self.lines))
-        # Only the first job can upload. Both downstream jobs require its success.
+        # Only the first job can upload to Play. The prerelease requires all three builds.
         jobs = "\n".join(self.lines).split("\njobs:\n", 1)[1]
-        self.assertEqual(re.findall(r"(?m)^  (\S+):$", jobs), ["play-internal", "play-apk", "prerelease"])
+        self.assertEqual(re.findall(r"(?m)^  (\S+):$", jobs), ["play-internal", "play-apk", "prerelease", "companion"])
         self.assertEqual(jobs.count(self.UPLOAD), 1)
         self.assertIn("needs: play-internal\n    if: github.event_name == 'push'", jobs)
-        self.assertIn("needs: [play-internal, play-apk]", jobs)
+        self.assertEqual(re.findall(r"(?m)^    needs: (.+)$", jobs), ["play-internal", "[play-internal, play-apk, companion]"])
         self.assertNotIn("always()", jobs)
 
     def test_the_preflight_result_is_the_step_result(self):
@@ -255,12 +262,84 @@ class DistributionGateTest(unittest.TestCase):
     def test_the_signed_bundle_is_not_published_as_a_build_artifact(self):
         text = "\n".join(self.lines)
         build, downstream = text.split("\n  play-apk:")
-        for publisher in ("upload-artifact", "gh release", "action-gh-release"):
+        for publisher in ("gh release", "action-gh-release"):
             self.assertNotIn(publisher, build)
+        # The build job publishes one artifact: the staged APK and its checksum. Both steps sit
+        # between the preflight and the Play sign-in, so a staging failure never follows a Play commit.
+        artifact = self.steps[self.position("upload-artifact@")]
+        order = [self.position(marker) for marker in
+                 (self.GATE, "tools/stage-direct-apk.sh", "upload-artifact@", self.AUTH, self.UPLOAD)]
+        self.assertEqual(order, list(range(order[0], order[0] + 5)))
+        self.assertEqual(order[-1], len(self.steps) - 1)
+        self.assertIn("name: direct-apk\n", artifact)
+        self.assertIn("path: |\n            direct-apk/*.apk\n            direct-apk/*.apk.sha256\n", artifact)
+        self.assertIn("if-no-files-found: error", artifact)
+        for forbidden in (".aab", "bundle", "outputs", "p12", "properties"):
+            self.assertNotIn(forbidden, artifact)
         self.assertNotIn(".aab", downstream)
         self.assertIn("play-apk/*.apk\n            play-apk/*.apk.sha256", downstream)
         self.assertIn('--target "$GITHUB_SHA" --prerelease --latest=false', downstream)
         self.assertLess(downstream.index("download-play-apk.sh"), downstream.index("upload-artifact"))
+
+    def test_the_prerelease_publishes_all_three_apks_or_nothing(self):
+        text = "\n".join(self.lines)
+        publisher = text.split("\n  prerelease:")[1].split("\n  companion:")[0]
+        for artifact in ("direct-apk", "play-apk", "signed-companion-apk"):
+            self.assertIn(f"name: {artifact}\n          path: release-assets\n", publisher)
+        self.assertEqual(publisher.count("download-artifact@"), 3)
+        check = publisher.index('tools/check-release-assets.sh release-assets "$VERSION_CODE" \\\n'
+                                '            "$DIRECT_SHA256" "$PLAY_SHA256" "$COMPANION_SHA256"\n')
+        # The expected digests come from job outputs, which no other job of the run can change.
+        for wiring in ("DIRECT_SHA256: ${{ needs.play-internal.outputs.direct_sha256 }}",
+                       "PLAY_SHA256: ${{ needs.play-apk.outputs.sha256 }}",
+                       "COMPANION_SHA256: ${{ needs.companion.outputs.apk_sha256 }}"):
+            self.assertIn(wiring, publisher)
+        self.assertIn("      direct_sha256: ${{ steps.direct.outputs.sha256 }}\n", text)
+        self.assertIn("    outputs:\n      sha256: ${{ steps.apk.outputs.sha256 }}\n", text)
+        called = COMPANION_WORKFLOW.read_text()
+        self.assertIn("        value: ${{ jobs.sign.outputs.apk_sha256 }}\n", called)
+        self.assertIn("      apk_sha256: ${{ steps.sign.outputs.sha256 }}\n", called)
+        self.assertEqual(text.count('echo "sha256=$digest" >> "$GITHUB_OUTPUT"'), 2)
+        self.assertEqual(called.count('echo "sha256=$digest" >> "$GITHUB_OUTPUT"'), 1)
+        self.assertLess(publisher.rindex("download-artifact@"), check)
+        self.assertLess(check, publisher.index("GH_TOKEN"))
+        self.assertEqual(publisher.count("gh release create"), 1)
+        self.assertLess(check, publisher.index("gh release create"))
+        # The companion updater skips prereleases whose tag does not start with android-v.
+        self.assertIn('gh release create "android-play-v0.1.0-internal.$VERSION_CODE" \\\n'
+                      '            "$direct" "$direct.sha256" "$play" "$play.sha256" "$companion" "$companion.sha256" \\\n',
+                      publisher)
+        for name in ('direct="droverhand-direct-$VERSION_CODE.apk"', 'play="droverhand-play-$VERSION_CODE.apk"',
+                     "companion=droverhand-companion.apk"):
+            self.assertIn(name, publisher)
+        for step in re.split(r"(?m)^      - ", publisher)[1:]:
+            self.assertNotRegex(step, r"(?m)^\s*(if|continue-on-error):", step.splitlines()[0])
+        self.assertNotRegex(publisher, r"(?m)^    if:")
+
+    def test_the_companion_is_built_by_the_release_workflow_on_each_merge(self):
+        text = "\n".join(self.lines)
+        companion = text.split("\n  companion:")[1]
+        self.assertIn("uses: ./.github/workflows/android-companion-release.yml", companion)
+        self.assertIn("if: github.repository_id == '1453320200' && github.event_name == 'push'", companion)
+        self.assertNotIn("needs:", companion)
+        self.assertRegex(companion, r"permissions:\n      contents: write[^\n]*\n")
+        # Nothing is passed in: the signing job reads its keystore from its own environment.
+        self.assertNotIn("secrets", companion)
+        called = COMPANION_WORKFLOW.read_text()
+        triggers = called.split("\npermissions:", 1)[0]
+        # The Play workflow is the only way in: a second run counter could publish a lower version.
+        self.assertEqual(re.findall(r"(?m)^  (\w+):$", triggers.split("\non:\n", 1)[1]), ["workflow_call"])
+        for forbidden in ("workflow_dispatch", "push:", "pull_request", "schedule:", "workflow_run"):
+            self.assertNotIn(forbidden, triggers.split("\non:\n", 1)[1])
+        self.assertIn("name: signed-companion-apk\n          path: release/*\n"
+                      "          if-no-files-found: error\n          retention-days: 30\n          overwrite: true\n", called)
+        self.assertNotIn("secrets:", triggers)
+        self.assertIn("environment: android-preview", called)
+        for name in ("ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD"):
+            self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", called)
+        self.assertIn("name: signed-companion-apk\n          path: release/*\n", called)
+        self.assertIn("release/droverhand-companion.apk", called)
+        self.assertIn("gh release upload companion release/* --clobber", called)
 
 
 class RepositoryRulesTest(unittest.TestCase):

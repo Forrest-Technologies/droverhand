@@ -1,6 +1,8 @@
 # Builds and verifies the push-enabled, signed ai.droverhand.client packages on every push to
 # develop (each merge), or by hand. The bundle goes to the Google Play internal testing track
 # only if the signed packages pass preflight.
+# Each merge also builds the companion and publishes one public prerelease that holds the
+# direct APK, the Play-signed APK and the companion APK, or nothing if any of them is missing.
 # It never runs on a pull request or a tag.
 # Local builders run the same tools/build-signed-aab.sh and stop before the upload.
 name: android-play-internal
@@ -36,6 +38,7 @@ jobs:
     timeout-minutes: 60
     outputs:
       code: ${{ steps.version.outputs.code }}
+      direct_sha256: ${{ steps.direct.outputs.sha256 }}
     # The environment holds the upload key, the push configuration and the Workload Identity Federation settings.
     # Restrict its deployment branches in repository settings so only reviewed code can read them.
     environment: android-play-internal
@@ -73,6 +76,8 @@ jobs:
           python3 -B client/android/tools/test-distribution.py
           python3 -B client/android/tools/test-play-internal.py
           bash client/android/tools/test-download-play-apk.sh
+          bash client/android/tools/test-stage-direct-apk.sh
+          bash client/android/tools/test-check-release-assets.sh
       - name: Build, sign and verify the push-enabled bundle
         env:
           DROVER_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
@@ -101,6 +106,27 @@ jobs:
             --version-code "$VERSION_CODE" \
             --version-name "$VERSION_NAME" \
             --play-internal
+      # Staged before the Play upload, so a failure here can be re-run without Play refusing
+      # the version code. Only the APK and its checksum leave this job. The bundle, the
+      # keystore and the push configuration are never staged or uploaded.
+      - name: Stage the upload-key-signed APK for the public prerelease
+        id: direct
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
+        run: |
+          bash client/android/tools/stage-direct-apk.sh
+          read -r digest _ < "direct-apk/droverhand-direct-$VERSION_CODE.apk.sha256"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: direct-apk
+          path: |
+            direct-apk/*.apk
+            direct-apk/*.apk.sha256
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         id: play-auth
         with:
@@ -127,6 +153,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: android-play-internal
+    outputs:
+      sha256: ${{ steps.apk.outputs.sha256 }}
     permissions:
       contents: read
       id-token: write # Obtain a fresh Play token to download the generated APK independently of the upload job.
@@ -147,10 +175,14 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
       - name: Download and verify the Play-signed APK
+        id: apk
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
           VERSION_CODE: ${{ needs.play-internal.outputs.code }}
-        run: bash client/android/tools/download-play-apk.sh
+        run: |
+          bash client/android/tools/download-play-apk.sh
+          read -r digest _ < "play-apk/droverhand-play-$VERSION_CODE.apk.sha256"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: play-apk
@@ -163,22 +195,74 @@ jobs:
 
   prerelease:
     name: Publish the public Android prerelease
-    needs: [play-internal, play-apk]
+    needs: [play-internal, play-apk, companion]
     runs-on: ubuntu-24.04
     permissions:
-      contents: write # Create the prerelease tag and attach the verified APK and checksum.
+      contents: write # Create the prerelease tag and attach the three verified APKs and their checksums.
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: client/android/tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: direct-apk
+          path: release-assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: play-apk
-      - name: Attach the APK and checksum to the develop commit
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-companion-apk
+          path: release-assets
+      # Artifacts can be replaced by another job of the run; job outputs cannot. Each APK must
+      # match the digest reported by the job that verified or signed it.
+      - name: Require all three APKs and their checksums
+        env:
+          VERSION_CODE: ${{ needs.play-internal.outputs.code }}
+          DIRECT_SHA256: ${{ needs.play-internal.outputs.direct_sha256 }}
+          PLAY_SHA256: ${{ needs.play-apk.outputs.sha256 }}
+          COMPANION_SHA256: ${{ needs.companion.outputs.apk_sha256 }}
+        run: |
+          bash client/android/tools/check-release-assets.sh release-assets "$VERSION_CODE" \
+            "$DIRECT_SHA256" "$PLAY_SHA256" "$COMPANION_SHA256"
+      - name: Attach the APKs and checksums to the develop commit
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_CODE: ${{ needs.play-internal.outputs.code }}
         run: |
-          apk="droverhand-play-$VERSION_CODE.apk"
-          sha256sum --check "$apk.sha256"
-          gh release create "android-play-v0.1.0-internal.$VERSION_CODE" "$apk" "$apk.sha256" \
+          direct="droverhand-direct-$VERSION_CODE.apk"
+          play="droverhand-play-$VERSION_CODE.apk"
+          companion=droverhand-companion.apk
+          notes=$(cat <<EOF
+          Public preview of DroverHand for Android, build $VERSION_CODE. Each APK has a SHA-256 checksum file beside it.
+
+          - $direct: ai.droverhand.client built by this workflow and signed with the DroverHand upload key.
+          - $play: the universal APK that Google Play generated from the same bundle and signed with the Play app signing key.
+          - $companion: the companion app, ai.droverhand.client.companion, signed with the DroverHand Android release key. It installs beside DroverHand.
+
+          The direct APK and the Play APK are signed with different keys, so Android will not install one over the other. Stay with the one you installed, or uninstall it before switching. Installing the Play APK from here does not enroll you in the Play test.
+
+          [Native component notices](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/client/android/README.md#native-component-notices)
+          EOF
+          )
+          cd release-assets
+          gh release create "android-play-v0.1.0-internal.$VERSION_CODE" \
+            "$direct" "$direct.sha256" "$play" "$play.sha256" "$companion" "$companion.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "DroverHand for Android 0.1.0-internal.$VERSION_CODE" \
-            --notes "Public preview of ai.droverhand.client signed by Google Play. Download the universal APK to install directly. [Native component notices](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/client/android/README.md#native-component-notices)"
+            --notes "$notes"
+
+  # No needs: the companion builds beside the Play jobs. A manual run publishes no
+  # prerelease, so it skips the companion too. If this job fails, re-run the failed jobs
+  # of the same run; the companion has no other release path.
+  companion:
+    name: Build, sign and publish the companion
+    if: github.repository_id == '1453320200' && github.event_name == 'push'
+    permissions:
+      contents: write # The called workflow refreshes the fixed companion release.
+    # No secrets are passed. The keystore and password live only in the android-preview
+    # environment, which the callee's signing job names itself. This caller cannot name an
+    # environment, and there is no repository-level copy to pass.
+    uses: ./.github/workflows/android-companion-release.yml # zizmor: ignore[self-repository] the callee stays on the same commit

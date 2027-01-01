@@ -92,7 +92,7 @@ If Maven Central returns HTTP 429 while Gradle downloads a dependency, the scrip
 
 ### Run it in CI
 
-The `android-play-internal` workflow runs automatically on every push to `develop`. It builds, signs and verifies the packages before authenticating to Google and uploading the bundle under the [Play internal policy](../../docs/architecture/05-dependencies.md#android-play-internal). The bundle is kept out of this public repository's workflow artifacts. Start a manual run with `gh workflow run android-play-internal.yml --ref develop`. The GitHub-hosted job uses the `android-play-internal` environment and needs:
+The `android-play-internal` workflow runs automatically on every push to `develop`. It builds, signs and verifies the packages before authenticating to Google and uploading the bundle under the [Play internal policy](../../docs/architecture/05-dependencies.md#android-play-internal). The bundle is kept out of this public repository's workflow artifacts. The upload-key-signed APK and its checksum are the only build outputs that the job stores as an artifact (`direct-apk`, kept for 7 days). It is stored once the preflight passes, on manual runs too, even if the Play upload then fails. Start a manual run with `gh workflow run android-play-internal.yml --ref develop`. The GitHub-hosted job uses the `android-play-internal` environment and needs:
 
 | Kind | Name | Used for |
 | --- | --- | --- |
@@ -105,9 +105,19 @@ The version code is the workflow run number plus the `version_code_offset` input
 
 ### Public Android prerelease
 
-After a successful push to `develop` reaches Play Internal, anyone can download `droverhand-play-<code>.apk` and its SHA-256 checksum from [GitHub Releases](https://github.com/Forrest-Technologies/droverhand/releases). Choose the matching `android-play-v0.1.0-internal.<code>` tag. This universal APK is signed by Google Play. Installing it directly does not enroll you in the Play test. Manual workflow runs do not create public prereleases.
+After a successful push to `develop` reaches Play Internal, anyone can download every Android build of that merge from [GitHub Releases](https://github.com/Forrest-Technologies/droverhand/releases). Choose the matching `android-play-v0.1.0-internal.<code>` tag. Each release holds three APKs, each with a SHA-256 checksum file:
 
-The workflow verifies the APK signature, package name and version code. It compares the full set of app signing fingerprints with the deployment and both hybrid certificates from Play Console. When rotating keys, download the app signing certificates from Play Console and review their SHA-256 fingerprints in `tools/download-play-apk.sh` and its test fixture. If Play is still generating the APK or GitHub publishing fails, use **Re-run failed jobs** on that run to keep the same version code. The original bundle and locally signed APK stay out of GitHub Releases.
+| Asset | What it is | Signed with |
+| --- | --- | --- |
+| `droverhand-direct-<code>.apk` | `ai.droverhand.client`, the release APK that the workflow built beside the bundle | The upload key |
+| `droverhand-play-<code>.apk` | `ai.droverhand.client`, the universal APK that Google Play generated from that bundle | The Play app signing key |
+| `droverhand-companion.apk` | The [companion](../../companion/android/README.md), `ai.droverhand.client.companion` | The DroverHand Android release key |
+
+The direct APK and the Play APK are signed with different keys, so Android will not install one over the other. Stay with the one you installed, or uninstall it before switching. Installing the Play APK directly does not enroll you in the Play test. The companion installs beside either one. Manual workflow runs (`workflow_dispatch`) do not create public prereleases and do not build the companion. They still leave the direct APK as a 7-day workflow artifact.
+
+The release is published only when all six files are present, every checksum matches, and each APK has the SHA-256 that its own build job reported (`tools/check-release-assets.sh`). If any of the three builds fails, no release is created for that merge. The companion job does not wait for the others: the same push refreshes the fixed [`companion` release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion) even when the per-merge prerelease is withheld. The companion has no separate release workflow to start by hand, and its version code is 3000 plus this workflow's run number. [ADR 0076](../../docs/adr/0076-the-direct-android-apk-is-signed-with-the-play-upload-key.md) records the signing choice and what it costs.
+
+The workflow verifies the Play APK signature, package name and version code. It compares the full set of app signing fingerprints with the deployment and both hybrid certificates from Play Console. `tools/stage-direct-apk.sh` verifies that the direct APK's signing certificate equals `ANDROID_PLAY_UPLOAD_CERT_SHA256` before it is named and checksummed. When rotating keys, download the app signing certificates from Play Console and review their SHA-256 fingerprints in `tools/download-play-apk.sh` and its test fixture. If Play is still generating the APK, the companion build fails or GitHub publishing fails, use **Re-run failed jobs** on that run. It reruns only the failed jobs under the same run number, so the Play version code and the companion version stay the same. The direct APK is staged before the Play upload, so the build job can also be re-run if it failed before Play accepted the bundle. Once Play holds that version code, a second upload of it is refused; do not re-run the build job or all jobs then. The bundle, the keystores and the push configuration are never published.
 
 ### Build it locally
 
@@ -123,7 +133,7 @@ DROVER_ANDROID_VERSION_CODE=42 tools/build-signed-aab.sh
 
 Environment variables win over the files. The signing names are `ANDROID_PLAY_UPLOAD_KEYSTORE_FILE` (a path; CI passes `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64` instead), `ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS` (default `droverhand-play-upload`) and `ANDROID_PLAY_UPLOAD_CERT_SHA256`. `DROVER_ANDROID_VERSION_CODE` is required; `DROVER_ANDROID_VERSION_NAME` is optional. The result is `app/build/outputs/bundle/release/app-release.aab`. Never commit `push.properties`, `play-signing.properties` or a keystore. Only the `.example` files are tracked, and the build rejects their placeholders.
 
-The same Gradle run also writes `app/build/outputs/apk/release/app-release.apk` for comparison with the bundle during preflight. Tester distribution uses the reviewed `develop` workflow and the Play internal track.
+The same Gradle run also writes `app/build/outputs/apk/release/app-release.apk` for comparison with the bundle during preflight. In CI that file becomes the direct APK of the public prerelease. Tester distribution uses the reviewed `develop` workflow and the Play internal track.
 
 ## Private Google Play internal testing
 

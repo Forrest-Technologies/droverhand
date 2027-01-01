@@ -89,3 +89,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0073](0073-optional-project-boards.md) | A project can have one shared board | Accepted |
 | [0074](0074-board-run-ownership.md) | Board work uses ordinary runs | Accepted |
 | [0075](0075-repository-events.md) | Compiled forge adapters supply repository events | Accepted |
+| [0076](0076-the-direct-android-apk-is-signed-with-the-play-upload-key.md) | The direct Android APK is signed with the Play upload key | Accepted; supplements 0045 |
