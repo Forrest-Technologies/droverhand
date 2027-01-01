@@ -1016,6 +1016,51 @@
     "topAsk": false
   },
   {
+    "name": "conversation.request_input",
+    "title": "Request private input",
+    "description": "Ask the person privately for a non-sensitive answer, a one-use GitHub token to read the latest Actions run, or both. Give a short reason. For githubToken supply repository as owner/repo. Only answer is shared with you. Never ask for secrets in chat or in answer. Never supply values or URLs. If delivery fails ask again only with the person’s permission.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "answer",
+              "githubToken"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "repository": {
+          "type": "string",
+          "description": "Required only for githubToken. GitHub owner/repo."
+        }
+      },
+      "required": [
+        "reason",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "definitionHash": "257B6A775D9DBEDCA67DDF72F96BCA568DA0D75FB5584C95138F6C10D363DCF0",
+    "alwaysAsks": true,
+    "isIdempotent": false,
+    "holdsForAPerson": true,
+    "risk": "Risky",
+    "sensitivity": "Read",
+    "defaultAllow": false,
+    "topAsk": true
+  },
+  {
     "name": "conversation.show",
     "title": "Show a card",
     "description": "Renders an inline UI card in the conversation at the end of your reply. Use this tool whenever the person\nasks for a UI, quote, live or refreshing widget, figures, or structured display. Never build a sandbox\nHTML page or take screenshots to show a UI unless the person explicitly asks for a file or a web page.\nKinds: board (snapshot of current figures, stock quotes, metrics, and status; for live or refreshing asks,\nshow current figures as a board now and say it is a snapshot that can be refreshed on request), table\n(structured comparisons), checklist (step progress), form (short structured input), choices (pick from\noptions), and replies (quick reply buttons). DroverHand adds \"Something else\" to choices so the person can\nanswer in their own words. Their answer becomes their next message. Do not use a card to ask for a\npassword or key.",

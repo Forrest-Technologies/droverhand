@@ -391,6 +391,15 @@ async def test_unknown_user_signal_is_never_published(app_pool: DatabasePool) ->
         )
 
 
+async def _promote_other_member(database: asyncpg.Connection[Any], seed: Seed) -> None:
+    promoted = await database.execute(
+        "UPDATE memberships SET role='owner' WHERE space_id=$1 AND user_id=$2",
+        seed.space_id,
+        seed.other_user_id,
+    )
+    assert promoted == "UPDATE 1"
+
+
 async def test_signal_stream_checks_access_after_waiting(
     database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -398,6 +407,8 @@ async def test_signal_stream_checks_access_after_waiting(
     monkeypatch.setattr(feed, "CHECK_SECONDS", 0.0)
     seed = await _seed(database)
     identity = Identity(seed.user_id, uuid4(), "stamp")
+
+    await _promote_other_member(database, seed)
 
     class Queue(asyncio.Queue[UserSignal]):
         async def get(self) -> UserSignal:

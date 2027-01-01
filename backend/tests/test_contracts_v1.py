@@ -23,6 +23,7 @@ from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
 from drover.ids import uuid7
+from drover.schedules.contracts import InitiativeSpendBody
 from drover.vault import Vault
 from drover.voice.video import MAX_FRAMES_IN_FLIGHT, Picture
 
@@ -49,7 +50,7 @@ def _app_no_db() -> FastAPI:
 def test_every_v1_openapi_operation_is_registered_on_the_python_server() -> None:
     spec = json.loads(OPENAPI_V1.read_bytes())
     assert spec["openapi"] == "3.2.0"
-    assert spec["info"]["version"] == "1.9.0"
+    assert spec["info"]["version"] == "1.10.0"
 
     contract_ops = {
         (method.upper(), _shape(path))
@@ -68,6 +69,33 @@ def test_every_v1_openapi_operation_is_registered_on_the_python_server() -> None
     }
     missing = sorted(contract_ops - python_ops)
     assert not missing, f"Operations in contracts/openapi/v1.json missing from Python: {missing}"
+
+
+def test_v1_initiative_currency_fields_are_additive() -> None:
+    schemas = json.loads(OPENAPI_V1.read_bytes())["components"]["schemas"]
+    spend_schema = schemas["InitiativeSpendBody"]
+    assert "costByCurrency" not in spend_schema["required"]
+    assert spend_schema["properties"]["costByCurrency"]["additionalProperties"]["type"] == [
+        "number",
+        "string",
+    ]
+    for response in ("BotInitiativeResponse", "PersonInitiativeResponse"):
+        assert "budgetStopReason" not in schemas[response]["required"]
+        assert "currency_mismatch" in schemas[response]["properties"]["budgetStopReason"]["enum"]
+
+    payload = {
+        "cost": "2.25",
+        "currency": "USD",
+        "inputTokens": 100,
+        "outputTokens": 20,
+        "hasUnpricedCalls": False,
+    }
+    legacy = InitiativeSpendBody.model_validate(payload)
+    assert "costByCurrency" not in legacy.model_dump(mode="json")
+    mixed = InitiativeSpendBody.model_validate(
+        payload | {"costByCurrency": {"EUR": "3.125", "USD": 2.25}}
+    )
+    assert mixed.model_dump(mode="json")["costByCurrency"] == {"EUR": 3.125, "USD": 2.25}
 
 
 _NOTHING: dict[str, Any] = {}

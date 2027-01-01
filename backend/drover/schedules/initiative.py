@@ -83,7 +83,9 @@ def introduction(level: str, brief: time | None, cost: Decimal | None, tokens: i
     if tokens is not None:
         said.append(f"This background work stops for the day at {tokens:,} tokens.")
     elif cost is not None:
-        said.append(f"This background work can cost up to USD {cost:.2f} a day.")
+        said.append(
+            f"The daily limit for this background work is {cost:.2f} in the price list's currency."
+        )
     return "\n\n".join(said)
 
 
@@ -164,7 +166,26 @@ def quiet_end(quiet: Mapping[str, object], zone: ZoneInfo, moment: datetime) -> 
     if not inside:
         return None
     date = local.date() + timedelta(days=1 if wraps and now >= start else 0)
-    return _local(datetime.combine(date, end), zone)
+    return _quiet_boundary(datetime.combine(date, end), zone, after=moment)
+
+
+def _quiet_boundary(wall: datetime, zone: ZoneInfo, *, after: datetime | None = None) -> datetime:
+    """Use the first valid instant at or after a local boundary, keeping one start per night."""
+    # In the repeated hour the first occurrence of the end may already have passed.
+    boundary = wall.replace(tzinfo=zone, fold=0).astimezone(UTC)
+    if after is not None and boundary <= after:
+        return wall.replace(tzinfo=zone, fold=1).astimezone(UTC)
+    if boundary.astimezone(zone).replace(tzinfo=None) == wall:
+        return boundary
+    # The two offsets for a nonexistent time bracket that jump.
+    before = wall.replace(tzinfo=zone, fold=1).astimezone(UTC)
+    while boundary - before > timedelta.resolution:
+        middle = before + (boundary - before) // 2
+        if middle.astimezone(zone).replace(tzinfo=None) < wall:
+            before = middle
+        else:
+            boundary = middle
+    return boundary
 
 
 def night_start(quiet: Mapping[str, object], zone: ZoneInfo, moment: datetime) -> datetime | None:
@@ -174,7 +195,9 @@ def night_start(quiet: Mapping[str, object], zone: ZoneInfo, moment: datetime) -
     start = time.fromisoformat(str(quiet.get("start", "21:00")))
     local = moment.astimezone(zone)
     before = local.time().replace(tzinfo=None) < start
-    return _local(datetime.combine(local.date() - timedelta(days=int(before)), start), zone)
+    return _quiet_boundary(
+        datetime.combine(local.date() - timedelta(days=int(before)), start), zone
+    )
 
 
 def days_before(now: datetime, days: int) -> datetime:

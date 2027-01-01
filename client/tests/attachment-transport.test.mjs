@@ -390,3 +390,37 @@ test('the first file starts a personal chat only after a successful pick', async
         await server.close()
     }
 })
+
+test('a space switch during paste staging releases the file before preview or upload', async () => {
+    const server = await fileServer()
+    const previews = []
+    let releases = 0
+    const client = createDroverClient({
+        mode: 'device',
+        store: memoryStore(),
+        files: {
+            async pick({ onThumbnail }) {
+                client.useSpace(user.email, otherSpace)
+                onThumbnail?.('sample preview')
+                return {
+                    ...bytesHandle({ name: 'sample.png', bytes: new Uint8Array([1]) }),
+                    release() { releases++ },
+                }
+            },
+        },
+    })
+    try {
+        client.bind(server.origin)
+        await client.signIn(user.email, password)
+        client.useSpace(user.email, space)
+        await assert.rejects(client.chatAttachment('attach', {
+            account: user.email, space, thread, count: 0, ticket: 1,
+            onThumbnail: uri => previews.push(uri),
+        }), /session changed/)
+        assert.equal(releases, 1)
+        assert.deepEqual(previews, [])
+        assert.equal(server.seen.some(call => call.path.includes('/files')), false)
+    } finally {
+        await server.close()
+    }
+})

@@ -31,6 +31,7 @@ import { exchangeActions } from './exchangeHandlers.ts'
 import { libraryActions } from './libraryHandlers.ts'
 import { pageActions } from './pagesHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
+import { privateInputActions } from './privateInput.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { waitingResponseActions, waitingResponseWrites } from './waitingResponseHandlers.ts'
 import { screenAccessActions } from './screenAccessHandlers.ts'
@@ -55,6 +56,7 @@ import { extensionActions } from './extensionHandlers.ts'
 import { chatCardActions } from './chatCardHandlers.ts'
 import { chatsModelActions, chatsModelWrites } from './chatsModelHandlers.ts'
 import { memoryModelActions, memoryModelWrites } from './memoryModelsHandlers.ts'
+import { fileStorageActions } from './fileStorageHandlers.ts'
 import { systemStatusActions, systemStatusSpaceBound } from './systemStatusHandlers.ts'
 import { pictureActions } from './pictureHandlers.ts'
 import { botPictureOptionsActions } from './botPictureOptionsHandlers.ts'
@@ -96,12 +98,14 @@ export const implementedActions = [
     ...decisionModelActions,
     ...memoryModelActions,
     ...chatsModelActions,
+    ...fileStorageActions,
     ...botDefaultsActions,
     ...crewUsageActions,
     ...exchangeActions,
     ...libraryActions,
     ...pageActions,
     ...runDetailActions,
+    ...privateInputActions,
     ...waitingResponseActions,
     ...screenAccessActions,
     ...computerScreenActions,
@@ -260,10 +264,12 @@ async function dispatch(
         ...decisionModelWrites,
         ...memoryModelWrites,
         ...chatsModelWrites,
+        ...fileStorageActions,
         ...gitConnectionSpaceBound,
         ...botDefaultsAdminActions,
         ...botTransferActions,
         ...spaceRuleWrites,
+        ...privateInputActions,
         ...waitingResponseWrites,
         ...screenAccessActions,
         ...computerScreenActions,
@@ -339,6 +345,7 @@ async function dispatch(
     if (modelConnectionActions.some((name) => name === action)) return client.modelConnections(action, args)
     if (decisionModelActions.some((name) => name === action)) return client.decisionModel(action, args)
     if (memoryModelActions.some((name) => name === action)) return client.memoryModels(action, args)
+    if (fileStorageActions.some((name) => name === action)) return client.fileStorage(action, args)
     if (chatsModelActions.some((name) => name === action)) return client.chatsModel(action, args)
     if (botDefaultsActions.some((name) => name === action)) return client.botDefaults(action, args)
     if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
@@ -359,6 +366,7 @@ async function dispatch(
     if (dreamActions.some((name) => name === action)) return client.dreams(action, args)
     if (extensionActions.some((name) => name === action)) return client.extensions(action, args)
     if (chatCardActions.some((name) => name === action)) return client.chatCards(action, args)
+    if (privateInputActions.some(name => name === action)) return client.privateInput(action, args)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
     if (waitingResponseActions.some((name) => name === action)) return client.waitingResponse(action, args)
     if (screenAccessActions.some((name) => name === action)) return client.screenAccess(action, args)

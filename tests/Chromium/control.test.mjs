@@ -108,6 +108,10 @@ function fakeChrome(options = {}) {
                     };
                     return { documents: [{ nodes }], strings: options.strings ?? [] };
                 }
+                if (method === "Page.getNavigationHistory") return options.history ?? {
+                    currentIndex: 1,
+                    entries: [{ id: 41, url: "https://example.test/" }, { id: 42, url: "https://example.test/next" }],
+                };
                 if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
                 if (method === "Page.captureScreenshot") return { data: options.screenshot ?? "cG5n" };
                 if (method === "DOM.getBoxModel") return { model: { content: [10, 10, 30, 10, 30, 30, 10, 30] } };
@@ -559,6 +563,31 @@ test("a page that stops answering ends a plan, and letting go of it does not wai
     }
 });
 
+test("empty screenshot data never reports a successful capture", async t => {
+    const page = await openingPage("empty-shot", "", { screenshot: "" });
+    t.after(page.close);
+    await assert.rejects(page.run({ action: "screenshot" }), /empty picture/u);
+});
+
+for (const action of ["back", "forward"]) {
+    test(`${action} refuses missing history without requesting navigation`, async t => {
+        const history = { currentIndex: 0, entries: [{ id: 1, url: "https://example.test/" }] };
+        const page = await openingPage("missing-history", "", { history });
+        t.after(page.close);
+        await assert.rejects(page.run({ action }), /no history entry/u);
+        assert(!page.chrome.calls.some(([method]) => [action, "Page.navigateToHistoryEntry"].includes(method)));
+    });
+
+    test(`${action} navigates to the exact history entry inspected`, async t => {
+        const entries = [11, 12, 13].map(id => ({ id, url: `https://example.test/${id}` }));
+        const page = await openingPage("chosen-history", "", { history: { currentIndex: 1, entries } });
+        t.after(page.close);
+        assert.equal((await page.run({ action })).done, true);
+        const moves = page.chrome.calls.filter(([method]) => method === "Page.navigateToHistoryEntry");
+        assert.deepEqual(moves.map(([, , params]) => params.entryId), [action === "back" ? 11 : 13]);
+    });
+}
+
 for (const request of [{ action: "back" }, { action: "navigate", url: "https://example.test/next" },
     { action: "open", tab: undefined, url: "https://example.test/next" }]) {
     test(`${request.action} is not called a failure when the person stops the reading after it`, async () => {
@@ -566,6 +595,9 @@ for (const request of [{ action: "back" }, { action: "navigate", url: "https://e
         const stop = new AbortController();
         const send = page.chrome.debugger.sendCommand;
         page.chrome.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Page.navigateToHistoryEntry") {
+                page.chrome.emitUpdated(1, { url: "https://example.test/" });
+            }
             if (args[1] === "Accessibility.getFullAXTree") {
                 stop.abort(new DOMException("Paused.", "AbortError"));
                 return await new Promise(() => {});
@@ -577,11 +609,6 @@ for (const request of [{ action: "back" }, { action: "navigate", url: "https://e
             const tab = await changed(id, details);
             if (details.url) page.chrome.emitUpdated(id, details);
             return tab;
-        };
-        const goBack = page.chrome.tabs.goBack;
-        page.chrome.tabs.goBack = async id => {
-            await goBack(id);
-            page.chrome.emitUpdated(id, { url: "https://example.test/" });
         };
         const result = await page.run({ ...request, read: true }, stop.signal);
         assert.deepEqual([result.done, result.reason, result.page], [true, "paused", undefined]);
@@ -1199,18 +1226,37 @@ test("mobile Chromium keeps strict ownership without a tab-groups API", async ()
 });
 
 test("release detaches every controlled tab and clears pending shares", async () => {
+    await control.forgetAll();
+    await control.share(1, identity.origin);
     await control.release();
-    assert(chrome.calls.some(call => call[0] === "detach"));
+    await assert.rejects(control.execute({ ...identity, action: "read", tab: 1 }), /Share it/);
+
+    await control.share(1, identity.origin);
+    await control.execute({ ...identity, action: "read", tab: 1 });
+    const start = chrome.calls.length;
+    await control.release();
+    const detached = chrome.calls.slice(start).filter(([method]) => method === "detach");
+    assert.deepEqual(detached.map(([, source]) => source.tabId), [1]);
 });
 
 test("trusted Stop binding notifies the coordinator and releases control", async () => {
     await control.execute({ ...identity, action: "read", tab: 1 });
     let stopped = 0;
-    control.setStopHandler(async () => { stopped += 1; await control.release(); });
-    chrome.emitStop(1);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(stopped, 1);
-    assert(chrome.calls.some(call => call[0] === "detach"));
+    const start = chrome.calls.length;
+    let release;
+    control.setStopHandler(() => {
+        stopped += 1;
+        release = control.release();
+        return release;
+    });
+    try {
+        chrome.emitStop(1);
+        await release;
+        assert.equal(stopped, 1);
+        assert(chrome.calls.slice(start).some(call => call[0] === "detach"));
+    } finally {
+        control.setStopHandler(undefined);
+    }
 });
 
 test("a debugger attach finishing after release is detached before it can inspect the page", async () => {

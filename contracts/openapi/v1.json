@@ -1207,6 +1207,18 @@
           "budgetSpent": {
             "type": "boolean"
           },
+          "budgetStopReason": {
+            "description": "Reason initiative paused for today's budget. currency_mismatch means the effective cost limit could not be compared with spend in multiple currencies.",
+            "enum": [
+              "currency_mismatch",
+              "limit",
+              null
+            ],
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "changeFeeds": {
             "items": {
               "$ref": "#/components/schemas/FeedChoiceBody"
@@ -6152,6 +6164,21 @@
               "string"
             ]
           },
+          "costByCurrency": {
+            "additionalProperties": {
+              "format": "double",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "description": "Subtotals for currencies with positive charges, present when at least two currencies were charged. The legacy cost and currency show one of these subtotals.",
+            "type": [
+              "null",
+              "object"
+            ]
+          },
           "currency": {
             "type": "string"
           },
@@ -9028,6 +9055,18 @@
           "budgetSpent": {
             "type": "boolean"
           },
+          "budgetStopReason": {
+            "description": "Reason initiative paused for today's budget. currency_mismatch means the effective cost limit could not be compared with spend in multiple currencies.",
+            "enum": [
+              "currency_mismatch",
+              "limit",
+              null
+            ],
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "changeFeeds": {
             "items": {
               "$ref": "#/components/schemas/FeedChoiceBody"
@@ -9380,6 +9419,186 @@
         "required": [
           "preset",
           "rules"
+        ],
+        "type": "object"
+      },
+      "PrivateInputCard": {
+        "additionalProperties": false,
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "confirmation": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "fields": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sharedWithAgent": {
+                  "type": "boolean"
+                },
+                "type": {
+                  "enum": [
+                    "text",
+                    "secret"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "label",
+                "type",
+                "sharedWithAgent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "submitted",
+              "consuming",
+              "used",
+              "declined",
+              "revoked",
+              "expired",
+              "unavailable",
+              "cancelled",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "ttlMinutes": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "expiresAt",
+          "requestId",
+          "runId",
+          "botId",
+          "reason",
+          "operation",
+          "destination",
+          "confirmation",
+          "fields",
+          "ttlMinutes"
+        ],
+        "type": "object"
+      },
+      "PrivateInputReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "submitted",
+              "consuming",
+              "used",
+              "declined",
+              "revoked",
+              "expired",
+              "unavailable",
+              "cancelled",
+              "closed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "PrivateInputRequests": {
+        "items": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "PrivateInputSubmission": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "confirmation": {
+            "type": "string"
+          },
+          "githubToken": {
+            "format": "password",
+            "type": [
+              "null",
+              "string"
+            ],
+            "writeOnly": true
+          },
+          "shareAnswer": {
+            "default": false,
+            "type": "boolean"
+          },
+          "ttlMinutes": {
+            "enum": [
+              1,
+              5,
+              15
+            ],
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirmation",
+          "ttlMinutes"
         ],
         "type": "object"
       },
@@ -16206,7 +16425,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.9.0"
+    "version": "1.10.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -16981,6 +17200,7 @@
     },
     "/api/push/device/focus": {
       "post": {
+        "description": "Active reports that omit threadId pause the entire subscription. With threadId, only notifications for a conversation the signed-in person can access are paused. The lease expires after 30 seconds. An inactive report releases the lease only for its owning tab and, if supplied, the matching conversation.",
         "operationId": "SetPushDeviceFocus",
         "parameters": [
           {
@@ -16999,6 +17219,14 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "threadId",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -17014,6 +17242,12 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid focus report"
+          },
+          "404": {
+            "description": "An active report named a conversation unavailable to the signed-in person"
           }
         },
         "summary": "Pause delivery to this browser while a tab has focus.",
@@ -29368,6 +29602,357 @@
         "tags": [
           "ThreadEndpoints"
         ]
+      }
+    },
+    "/api/spaces/{spaceId}/threads/{threadId}/private-inputs": {
+      "get": {
+        "operationId": "ListPrivateInputs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateInputRequests"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "413": {
+            "description": "Content Too Large"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/spaces/{spaceId}/threads/{threadId}/private-inputs/{requestId}": {
+      "get": {
+        "operationId": "GetPrivateInput",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateInputCard"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "413": {
+            "description": "Content Too Large"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/spaces/{spaceId}/threads/{threadId}/private-inputs/{requestId}/decline": {
+      "post": {
+        "operationId": "DeclinePrivateInput",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateInputReceipt"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "413": {
+            "description": "Content Too Large"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/spaces/{spaceId}/threads/{threadId}/private-inputs/{requestId}/revoke": {
+      "post": {
+        "operationId": "RevokePrivateInput",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateInputReceipt"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "413": {
+            "description": "Content Too Large"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/spaces/{spaceId}/threads/{threadId}/private-inputs/{requestId}/submit": {
+      "post": {
+        "operationId": "SubmitPrivateInput",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivateInputSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateInputReceipt"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "413": {
+            "description": "Content Too Large"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
       }
     },
     "/api/spaces/{spaceId}/threads/{threadId}/project": {

@@ -7,7 +7,7 @@ and the person, and nothing else. An adapter joins by giving a rig for each answ
 Differences from the .NET protocol, so a reader can map one to the other:
 
 - ``Channel.send`` answers with a status, not a ``PushOutcome``: 204 is ``Delivered``, 410 is
-  ``SubscriptionGone`` (the caller removes the device) and 503 is ``RetryLater``.
+  ``SubscriptionGone`` (the caller removes the device) and 503 is ``RetryLater``. A refusal preserves its status and is terminal for the wake.
 - ``Channel`` has no ``Kind``, so ``The_channel_has_a_kind`` has nothing to assert and is not here.
 - A cancellation token is asyncio cancellation of the task that sends.
 """
@@ -34,6 +34,7 @@ class PushServiceAnswer(StrEnum):
     TOO_MANY_REQUESTS = "too_many_requests"
     UNAVAILABLE = "unavailable"
     REFUSED = "refused"
+    BAD_REQUEST = "bad_request"
     UNREACHABLE = "unreachable"
     BLOCKED = "blocked"
     """This server's outbound policy refuses the address before any request leaves."""
@@ -177,6 +178,15 @@ def a_service_that_is_busy_down_or_unreachable_is_tried_again_later(
     return check
 
 
+def a_refused_request_is_terminal_without_expiring_the_device(
+    answer: PushServiceAnswer, status: int
+) -> Callable[[Rig], Awaitable[None]]:
+    async def check(rig: Rig) -> None:
+        assert await _outcome_of(rig, answer) == status
+
+    return check
+
+
 async def a_device_whose_key_is_not_a_point_on_the_curve_is_gone_and_nothing_is_sent(
     rig: Rig,
 ) -> None:
@@ -228,7 +238,6 @@ CHECKS: dict[str, Callable[[Rig], Awaitable[None]]] = {
         for answer in (
             PushServiceAnswer.GONE,
             PushServiceAnswer.NOT_FOUND,
-            PushServiceAnswer.REFUSED,
             PushServiceAnswer.BLOCKED,
         )
     },
@@ -242,6 +251,12 @@ CHECKS: dict[str, Callable[[Rig], Awaitable[None]]] = {
             PushServiceAnswer.UNREACHABLE,
         )
     },
+    "A_bad_request_does_not_expire_the_device": a_refused_request_is_terminal_without_expiring_the_device(
+        PushServiceAnswer.BAD_REQUEST, 400
+    ),
+    "A_credential_refusal_does_not_retry": a_refused_request_is_terminal_without_expiring_the_device(
+        PushServiceAnswer.REFUSED, 403
+    ),
     "A_device_whose_key_is_not_a_point_on_the_curve_is_gone_and_nothing_is_sent": (
         a_device_whose_key_is_not_a_point_on_the_curve_is_gone_and_nothing_is_sent
     ),

@@ -1,3 +1,4 @@
+import { privateInputActions } from '../src/privateInput.ts'
 import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
 import { sandboxManagementActions } from '../src/sandboxManagementHandlers.ts'
 import { screenAccessActions } from '../src/screenAccessHandlers.ts'
@@ -515,6 +516,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...chatsModelActions,
         ...botDefaultsActions,
         ...botTransferActions,
+        ...privateInputActions,
         ...waitingResponseActions,
         ...screenAccessActions,
         ...computerScreenActions,
@@ -544,6 +546,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...systemStatusActions,
         'startChat', 'yourChats', 'providerLimits',
         'spaceThemes', 'deviceTheme', 'keepBotPrivate',
+        'fileStorage', 'testFileStorage', 'saveFileStorage',
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {

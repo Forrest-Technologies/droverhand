@@ -8,8 +8,9 @@ from drover.agents.events import UsageRecorded
 from drover.agents.fitting import RunBudget
 from drover.data import DatabasePool
 from drover.limits import Limits, RunLimit, Selection
-from drover.policy import Policy
+from drover.policy import UNLIMITED, Policy
 from drover.schedules import InitiativeDispatcher
+from drover.worker.delegation import MIXED_TREE_COST
 from drover.worker.ledger import Claim
 
 
@@ -83,8 +84,11 @@ class Meter:
                 """SELECT b.run_limits,s.settings,b.status='active' AS bot_active,
                   m.user_id IS NOT NULL AND t.id IS NOT NULL AS visible,
                   mc.id IS NOT DISTINCT FROM $4 AND coalesce(t.model,b.model)=$5 AS model_kept,
-                  (SELECT coalesce(sum((r.usage->>'cost')::numeric),0) FROM runs r
-                    WHERE r.space_id=b.space_id AND r.root_run_id=$6) AS tree_cost,
+                  CASE WHEN (SELECT count(DISTINCT upper(u.currency))>1
+                    FROM usage_records u
+                    WHERE u.space_id=b.space_id AND u.root_run_id=$6 AND u.cost>0)
+                  THEN NULL ELSE (SELECT coalesce(sum((r.usage->>'cost')::numeric),0) FROM runs r
+                    WHERE r.space_id=b.space_id AND r.root_run_id=$6) END AS tree_cost,
                   EXISTS(SELECT FROM messages p WHERE p.space_id=b.space_id AND p.thread_id=$3
                     AND p.position IS NULL AND p.shelved_at IS NULL AND p.steers
                     AND p.author_user_id=$2 AND NOT p.withheld) AS steering,
@@ -154,21 +158,21 @@ class Meter:
                     used=unmetered,
                     cap=limits.unmetered,
                 )
-            # Stricter than the reference, on purpose: there a spent tree budget only refuses the
-            # next delegate or message_bot call (worker/delegation.py), so a tree already over it
-            # could keep calling models. This read sums each run's recorded cost once, so nothing
-            # is counted twice. It rides on the read above and uses ix_runs_space_id_root_run_id:
-            # 0.11 ms for a 20-run tree, 0.15 ms for 500, among 2M runs (EXPLAIN ANALYZE).
-            tree_cost = Decimal(row["tree_cost"])
-            if tree_cost * 100 >= limits.cents:
-                raise Refused(
-                    "budget_exceeded",
-                    f"This chain of tasks has spent its budget: it cost {tree_cost:.2f}, and "
-                    f"MaxDelegationTreeCostCents is {limits.cents}. " + _LIMITS_HINT,
-                    kind="cost",
-                    used=int(tree_cost * 100),
-                    cap=limits.cents,
-                )
+            # Run totals have no currency. Check the tree's charges before summing those
+            # totals, including when a single run has used more than one currency.
+            tree_cost = row["tree_cost"]
+            if limits.cents != UNLIMITED:
+                if tree_cost is None:
+                    raise Refused("budget_exceeded", MIXED_TREE_COST, is_reason=True)
+                if tree_cost * 100 >= limits.cents:
+                    raise Refused(
+                        "budget_exceeded",
+                        f"This chain of tasks has spent its budget: it cost {tree_cost:.2f}, and "
+                        f"MaxDelegationTreeCostCents is {limits.cents}. " + _LIMITS_HINT,
+                        kind="cost",
+                        used=int(tree_cost * 100),
+                        cap=limits.cents,
+                    )
             # Whether the person sent a message to steer the run, picked up before this call
             # (PostgresChatHistoryProvider.ListSteering). It rides on the read above through
             # ix_messages_space_id_thread_id_position, where waiting messages have no position.
@@ -191,6 +195,13 @@ class Meter:
             raise Refused(
                 "initiative_off",
                 "Initiative is off or paused for this person, so the planning pass did not run.",
+            )
+        if stop == "currency_mismatch":
+            raise Refused(
+                "initiative_currency_mismatch",
+                "Background work paused because today's paid usage spans multiple currencies. "
+                "The daily cost limit resets at local midnight.",
+                is_reason=True,
             )
         if stop == "limit":
             raise Refused(

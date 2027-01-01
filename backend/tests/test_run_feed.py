@@ -20,7 +20,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fixed_authentication import FixedAuthentication
 from test_database_pool import test_dsn
-from test_runs_postgres import Seed, _problem_handler, _seed
+from test_runs_postgres import Seed, _problem_handler, _promote_other_member, _seed
 
 from drover.accounts.credentials import Identity, Tickets
 from drover.accounts.routes import Authentication
@@ -349,6 +349,7 @@ async def test_removed_membership_ends_the_stream_by_the_next_check(
     monkeypatch.setattr(feed, "HEARTBEAT_SECONDS", 0.3)
     monkeypatch.setattr(feed, "CHECK_SECONDS", 0.3)
     seed = await _seed(database, status="running")
+    await _promote_other_member(database, seed)
     identity = await _signed_in(database, seed)
     app, headers = await _open_stream(app_pool, seed, identity)
     url = f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events"
@@ -910,6 +911,7 @@ async def test_nothing_is_written_to_someone_removed_while_access_cannot_be_chec
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     seed = await _seed(database, status="running")
+    await _promote_other_member(database, seed)
     identity = await _signed_in(database, seed)
     monkeypatch.setattr(feed, "CHECK_SECONDS", 0.0)
     monkeypatch.setattr(feed, "UNDECIDED_CHECKS", 1000, raising=False)

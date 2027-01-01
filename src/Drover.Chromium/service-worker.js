@@ -661,6 +661,7 @@ async function handlePopup(message) {
         await extensionStorage.clearAttemptedJobs();
         await forgetAll();
         await extensionStorage.clearSettings();
+        notice = null;
         settings = defaultSettings();
         status = "Not connected";
         await updateAction();

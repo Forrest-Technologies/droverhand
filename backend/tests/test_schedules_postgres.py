@@ -513,6 +513,7 @@ async def test_call_policy_authority_hmac_and_filter_precede_limits(
         accepted,
         {"x-signature": hmac.digest(key, accepted, "sha256").hex()},
     )
+    await _add_person(database, access.space_id, "owner")
     await database.execute(
         "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2",
         access.space_id,

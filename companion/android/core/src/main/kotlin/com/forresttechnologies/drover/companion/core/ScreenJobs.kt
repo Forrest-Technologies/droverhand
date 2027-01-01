@@ -1,7 +1,9 @@
 package com.forresttechnologies.drover.companion.core
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -41,6 +43,7 @@ interface ScreenDriver {
     val displayHeight: Int
     val isLocked: Boolean
     val isPaused: Boolean
+    val setupProblem: String? get() = null
     val phoneName: String
 
     fun conversationDecision(conversationId: String): Boolean? = null
@@ -198,6 +201,8 @@ class CompanionJobRouter(
             if (driver.isLocked) {
                 return refusal(PhoneGuide.LOCKED_GUIDE_SENTENCE, ConnectorRefusalCodes.NEEDS_PERSON)
             }
+            currentCoroutineContext().ensureActive()
+            driver.setupProblem?.let { return refusal(it, ConnectorRefusalCodes.NEEDS_PERSON) }
             if (kind != "screen_notifications") onControl()
         }
 
@@ -398,6 +403,8 @@ class CompanionJobRouter(
                     ConnectorRefusalCodes.NEEDS_PERSON,
                 )
             }
+            currentCoroutineContext().ensureActive()
+            driver.setupProblem?.let { return actionOutcome(false, it, ConnectorRefusalCodes.NEEDS_PERSON) }
             if (press == 0) onControl()
             summary = try {
                 driver.key(window, normalized, choices)
@@ -721,24 +728,12 @@ class CompanionJobRouter(
                 }
                 var remaining = milliseconds.toLong()
                 while (remaining > 0) {
-                    if (driver.isPaused) {
-                        return QueueEnd(
-                            ScreenQueueStops.REFUSED,
-                            PhoneGuide.PAUSED_SENTENCE,
-                            ConnectorRefusalCodes.PAUSED,
-                        )
-                    }
+                    interruption(driver)?.let { return it }
                     val chunk = minOf(remaining, 80L)
                     sleep(chunk)
                     remaining -= chunk
                 }
-                if (driver.isPaused) {
-                    return QueueEnd(
-                        ScreenQueueStops.REFUSED,
-                        PhoneGuide.PAUSED_SENTENCE,
-                        ConnectorRefusalCodes.PAUSED,
-                    )
-                }
+                interruption(driver)?.let { return it }
             }
             else -> return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.INCOMPLETE_SENTENCE)
         }
@@ -759,7 +754,7 @@ class CompanionJobRouter(
         ) {
             return queueOutcome(ran, end.stop, end.note, end.reason)
         }
-        fun interruptedResult(): LocalJobOutcome? = interruption(driver)?.let {
+        suspend fun interruptedResult(): LocalJobOutcome? = interruption(driver)?.let {
             queueOutcome(ran, it.stop, it.note, it.reason)
         }
         interruptedResult()?.let { return it }
@@ -847,6 +842,7 @@ class CompanionJobRouter(
         val until = nowMs() + BETWEEN_WINDOWS_MS
         while (true) {
             try {
+                currentCoroutineContext().ensureActive()
                 return read()
             } catch (refused: ConnectorRefusedException) {
                 if (!refused.passing || nowMs() >= until) throw refused
@@ -882,6 +878,7 @@ class CompanionJobRouter(
                 continue
             }
             sleep(minOf(left, LOOK_AGAIN_MS))
+            if (interruption(driver) != null) return null
             val tree = try {
                 driver.readTree(window, null, choices)
             } catch (cancelled: CancellationException) {
@@ -908,11 +905,12 @@ class CompanionJobRouter(
             isError = true,
         )
 
-    private fun interruption(driver: ScreenDriver): QueueEnd? = try {
+    private suspend fun interruption(driver: ScreenDriver): QueueEnd? = try {
+        currentCoroutineContext().ensureActive()
         when {
             driver.isPaused -> QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
             driver.isLocked -> QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.LOCKED_QUEUE_SENTENCE, ConnectorRefusalCodes.NEEDS_PERSON)
-            else -> null
+            else -> driver.setupProblem?.let { QueueEnd(ScreenQueueStops.REFUSED, it, ConnectorRefusalCodes.NEEDS_PERSON) }
         }
     } catch (cancelled: CancellationException) {
         throw cancelled

@@ -392,7 +392,7 @@ Built: `ScreenChoices` in `ScreenLimits.cs` (four flags, all true in `ScreenChoi
 
 ## Python desktop host
 
-The Python connector offers screen access only for an interactive invocation with `--allow-screen`. For a paired computer run `uv run drover-connector --allow-screen` from the backend folder. Starting the connector without the flag leaves screen access off.
+The Python connector offers screen access only for an interactive invocation with `--allow-screen`. For a paired computer run `uv run python -m drover.connector_cli --allow-screen` from the backend folder. Starting the connector without the flag leaves screen access off.
 
 The terminal shows the bot and app requesting access. Enter `y` to allow once, `a` to remember the app for this session, or `n` to deny. Enter `p` to pause, `r` to resume, or `d` to stop the connector. Closing the terminal ends the session. The separate `--disconnect` option removes the pairing. Input stays in the background unless the person enters `foreground on`. Enter `foreground off` to withdraw that permission.
 

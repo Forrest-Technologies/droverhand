@@ -2,15 +2,16 @@
 
 import json
 from collections.abc import Sequence
-from decimal import Decimal
 from uuid import UUID
+
+import asyncpg
 
 from drover.agents import ToolCallRequest, ToolOutcome
 from drover.agents.governance import JsonValue
 from drover.data import TenantWork
 from drover.ids import uuid7
 from drover.limits import Limits, _lower
-from drover.policy import Policy
+from drover.policy import UNLIMITED, Policy
 from drover.redaction import redact
 from drover.runs.signals import USER_CHANNEL
 from drover.threads.handoff import WAKE_CHATS
@@ -19,6 +20,10 @@ from drover.worker.ledger import Claim, append
 
 NAMES = {"delegate", "message_bot", bot_lookup.NAME}
 _TITLE_LENGTH = 500
+MIXED_TREE_COST = (
+    "This chain of tasks used models priced in more than one currency, "
+    "so its cost cannot be checked against the limit."
+)
 
 
 def _over(detail: str, rest: str) -> dict[str, JsonValue]:
@@ -27,6 +32,23 @@ def _over(detail: str, rest: str) -> dict[str, JsonValue]:
         "reason": "budget_exceeded",
         "detail": detail,
     }
+
+
+async def tree_stats(work: TenantWork, parent: Claim, root: UUID) -> asyncpg.Record | None:
+    # A run total has no currency. Check positive charges across all calls, even within
+    # one run. Filtering out every run leaves a null sum for a mixed tree.
+    return await work.connection.fetchrow(
+        """SELECT count(*) AS total,count(*) FILTER(WHERE parent_run_id=$2) AS children,
+                  sum(coalesce((usage->>'cost')::numeric,0)) FILTER(WHERE NOT mixed) AS cost
+           FROM runs CROSS JOIN (
+               SELECT count(DISTINCT upper(currency))>1 AS mixed FROM usage_records
+               WHERE space_id=$3 AND root_run_id=$1 AND cost>0
+           ) charges
+           WHERE space_id=$3 AND root_run_id=$1""",
+        root,
+        parent.run,
+        parent.space,
+    )
 
 
 async def begin(
@@ -90,12 +112,7 @@ async def begin(
             },
             True,
         )
-    stats = await db.fetchrow(
-        """SELECT count(*) AS total,count(*) FILTER(WHERE parent_run_id=$2) AS children,
-        coalesce(sum((usage->>'cost')::numeric),0) AS cost FROM runs WHERE root_run_id=$1""",
-        root,
-        parent.run,
-    )
+    stats = await tree_stats(work, parent, root)
     settings = json.loads(target["settings"])
     limits = Limits.resolve(policy, target["settings"], target["caller_limits"])
     if not stats:
@@ -106,7 +123,7 @@ async def begin(
     runs = _lower(
         policy.values["MaxRunsPerDelegationTree"], settings.get("max_runs_per_delegation_tree")
     )
-    handoffs, cost = int(stats["children"]), Decimal(stats["cost"])
+    handoffs, cost = int(stats["children"]), stats["cost"]
     over: dict[str, JsonValue] | None = None
     if run["depth"] >= depth:
         over = _over("depth", f"is as deep as it may go: MaxDelegationDepth is {depth}.")
@@ -129,7 +146,9 @@ async def begin(
             "used": handoffs,
             "cap": limits.delegations,
         }
-    elif cost * 100 >= limits.cents:
+    elif limits.cents != UNLIMITED and cost is None:
+        over = {"error": MIXED_TREE_COST, "reason": "budget_exceeded", "detail": "cost"}
+    elif limits.cents != UNLIMITED and cost is not None and cost * 100 >= limits.cents:
         over = _over(
             "cost",
             f"has spent its budget: it cost {cost:.2f}, "

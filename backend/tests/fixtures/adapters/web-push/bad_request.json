@@ -1,0 +1,12 @@
+{
+  "provenance": "hand-written",
+  "note": "Synthetic request validation failure unrelated to the subscription.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "*",
+      "status": 400,
+      "body": {"error": "Bad Request", "message": "Invalid request headers"}
+    }
+  ]
+}

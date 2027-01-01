@@ -2435,6 +2435,9 @@ async function screenshot(tabId, options, hide = "__droverCapture", signal) {
         signal?.removeEventListener("abort", stopped);
         if (!signal?.aborted) await restore();
     }
+    if (!captured?.data) {
+        throw new Error("The browser returned an empty picture. Try taking the screenshot again.");
+    }
     const padding = captured.data.endsWith("==") ? 2 : captured.data.endsWith("=") ? 1 : 0;
     const bytes = Math.floor(captured.data.length * 3 / 4) - padding;
     if (bytes > 4 * 1024 * 1024) {
@@ -2469,16 +2472,15 @@ async function history(tabId, action, owner, generation) {
     }
     const history = await command(tabId, "Page.getNavigationHistory");
     const next = history.entries?.[history.currentIndex + (action === "back" ? -1 : 1)];
-    if (next && !safeUrl(next.url, owner.origin)) {
+    if (!Number.isInteger(next?.id)) {
+        throw new Error("There is no history entry in that direction.");
+    }
+    if (!safeUrl(next.url, owner.origin)) {
         throw new Error("That history entry is a protected page or the DroverHand server.");
     }
     await ensureAccess(tabId, owner, generation);
     checkAbort(activeSignal);
-    if (action === "back") {
-        await chromeApi().tabs.goBack(tabId);
-    } else {
-        await chromeApi().tabs.goForward(tabId);
-    }
+    await command(tabId, "Page.navigateToHistoryEntry", { entryId: next.id });
     return { done: true };
 }
 

@@ -9,6 +9,7 @@ import asyncpg
 from drover.decisions.service import Decisions
 from drover.ids import uuid7
 from drover.limits import Limits
+from drover.policy import UNLIMITED
 from drover.rules.runtime import JudgmentRequest
 from drover.worker.ledger import append
 
@@ -48,12 +49,17 @@ async def reserve(
             or usage.get("input_tokens", 0) + usage.get("output_tokens", 0) >= limit.tokens
         ):
             return None
-        cost = await work.connection.fetchval(
-            "SELECT coalesce(sum((usage->>'cost')::numeric),0) FROM runs WHERE root_run_id=$1",
-            run["root_run_id"],
-        )
-        if Decimal(cost) * 100 >= limit.cents:
-            return None
+        if limit.cents != UNLIMITED:
+            cost = await work.connection.fetchval(
+                """SELECT CASE WHEN (SELECT count(DISTINCT upper(currency))>1
+                       FROM usage_records WHERE space_id=$2 AND root_run_id=$1 AND cost>0)
+                   THEN NULL ELSE (SELECT coalesce(sum((usage->>'cost')::numeric),0)
+                       FROM runs WHERE space_id=$2 AND root_run_id=$1) END""",
+                run["root_run_id"],
+                claim.space,
+            )
+            if cost is None or Decimal(cost) * 100 >= limit.cents:
+                return None
         # Each in-flight decision remains unmetered until the provider reports usage.
         await work.connection.execute(
             """UPDATE runs SET usage=usage||jsonb_build_object(

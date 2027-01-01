@@ -1,4 +1,4 @@
-"""The worker's push queue: devices do not wait for each other, and a stop drops nothing."""
+"""The worker's bounded best-effort push queue against PostgreSQL and synthetic providers."""
 
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ async def _until(condition: Callable[[], bool]) -> None:
 class _Record:
     sent: list[tuple[str, str]] = field(default_factory=list)
     held: dict[str, asyncio.Event] = field(default_factory=dict)
+    response_held: dict[str, asyncio.Event] = field(default_factory=dict)
     answers: dict[str, list[int]] = field(default_factory=dict)
     active: list[str] = field(default_factory=list)
     peaks: list[int] = field(default_factory=lambda: [0])
@@ -75,6 +76,8 @@ class _Sends(Channel):
             if gate := self.record.held.get(device):
                 await gate.wait()
             self.record.sent.append((device, kind))
+            if response := self.record.response_held.get(device):
+                await response.wait()
             answers = self.record.answers.get(device)
             return answers.pop(0) if answers else 201
         finally:
@@ -371,7 +374,7 @@ async def test_one_person_cannot_take_every_send(
     assert max(channel.record.peaks) == 4
 
 
-@pytest.mark.parametrize("change", ["muted the bot", "left the space"])
+@pytest.mark.parametrize("change", ["muted the bot", "left the space", "logged out"])
 @pytest.mark.parametrize("waiting", ["for a retry", "behind another push"])
 async def test_a_push_that_waited_is_not_sent_to_a_person_it_is_no_longer_for(
     person: _Person,
@@ -398,12 +401,121 @@ async def test_a_push_that_waited_is_not_sent_to_a_person_it_is_no_longer_for(
     await _until(lambda: len(channel.of("other")) == (1 if waiting == "for a retry" else 2))
     if change == "muted the bot":
         await person.mute()
-    else:
+    elif change == "left the space":
         await person.leave()
+    else:
+        await Devices(person.pool, person.user).remove("https://notify.example.test/device")
     gate.set()
-    await _until(lambda: not channel.record.active)
-    await asyncio.sleep(1)
+    await _until(lambda: not queue._lines)
     assert channel.of("device") == ["run.finished"]
+
+
+@pytest.mark.parametrize(
+    ("answers", "attempts", "retained"),
+    [
+        ([503, 204], 2, True),
+        ([503] * 4, 3, True),
+        ([400], 1, True),
+        ([403], 1, True),
+        ([410], 1, False),
+    ],
+    ids=["transient-recovery", "retry-ceiling", "bad-request", "refused", "expired"],
+)
+async def test_provider_outcome_bounds_attempts_and_controls_device_retention(
+    person: _Person,
+    running: Callable[[PushQueue], asyncio.Task[None]],
+    monkeypatch: pytest.MonkeyPatch,
+    answers: list[int],
+    attempts: int,
+    retained: bool,
+) -> None:
+    assert jobs._DELAYS == (0.0, 1.0, 5.0)
+    monkeypatch.setattr(jobs, "_DELAYS", (0.0, 0.0, 0.0))
+    await person.devices("subject", "unrelated")
+    channel = _Sends()
+    channel.record.answers["subject"] = answers.copy()
+    queue = PushQueue(person.pool, channel)
+    running(queue)
+    queue.submit(person.claim(), "completed")
+    await _until(lambda: bool(channel.of("subject")) and not queue._lines)
+    assert channel.of("subject") == ["run.finished"] * attempts
+    assert channel.of("unrelated") == ["run.finished"]
+    devices = Devices(person.pool, person.user)
+    assert bool(await devices.find("https://notify.example.test/subject")) is retained
+    assert await devices.find("https://notify.example.test/unrelated") is not None
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [("completed", "run.finished"), ("waiting", "approval.waiting")],
+    ids=["routine", "interactive"],
+)
+async def test_a_fresh_worker_does_not_replay_pending_wakes(
+    person: _Person,
+    running: Callable[[PushQueue], asyncio.Task[None]],
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    kind: str,
+) -> None:
+    monkeypatch.setattr(jobs, "_DRAIN_SECONDS", 0.1)
+    claim = person.claim()
+    await person.database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+                            depth,status,tainted,attempt,last_event_seq)
+           VALUES($1,$2,$3,$4,$5,$6,$1,0,$7,false,0,0)""",
+        claim.run,
+        claim.space,
+        claim.thread,
+        claim.bot,
+        claim.user,
+        "schedule" if status == "completed" else "message",
+        status,
+    )
+    if status == "waiting":
+        assert (
+            await person.database.execute(
+                """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,
+                                      tool_name,arguments,status,is_error,started_at)
+               SELECT $1,$2,$3,$4,$5,t.id,t.name,'{}','pending_approval',false,now()
+               FROM tools t WHERE t.space_id=$2 AND t.name='time.now'
+               AND t.source_kind='builtin'""",
+                uuid7(),
+                claim.space,
+                claim.user,
+                claim.run,
+                claim.thread,
+            )
+            == "INSERT 0 1"
+        )
+
+    await person.devices("unaccepted", "accepted")
+    channel = _Sends()
+    unaccepted = channel.hold("unaccepted")
+    acknowledged = asyncio.Event()
+    channel.record.response_held["accepted"] = acknowledged
+    old = PushQueue(person.pool, channel)
+    worker = running(old)
+    old.submit(claim, status)
+    await _until(
+        lambda: (
+            set(channel.record.active) == {"unaccepted", "accepted"}
+            and channel.of("accepted") == [kind]
+        )
+    )
+    worker.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        async with asyncio.timeout(_WAIT):
+            await worker
+    assert not channel.record.active
+
+    unaccepted.set()
+    acknowledged.set()
+    new = PushQueue(person.pool, channel)
+    running(new)
+    new.submit(person.claim(), "failed")
+    await _until(lambda: len(channel.of("unaccepted")) >= 1 and not new._lines)
+    assert channel.of("unaccepted") == ["run.failed"]
+    assert channel.of("accepted") == [kind, "run.failed"]
 
 
 class _Expo:
@@ -417,6 +529,8 @@ class _Expo:
         if token.endswith("[stuck]"):
             await self.gate.wait()
         self.sent.append(token)
+        if token.endswith("[refused]"):
+            return ExpoPushSendResult(PushOutcome.REFUSED)
         return ExpoPushSendResult(PushOutcome.DELIVERED, f"ticket-{len(self.sent)}")
 
     async def read_receipts(self, ticket_ids: object) -> list[ExpoPushReceipt]:
@@ -427,7 +541,8 @@ async def test_an_expo_installation_that_does_not_answer_delays_no_other(
     person: _Person, running: Callable[[PushQueue], asyncio.Task[None]]
 ) -> None:
     stuck, quick = "ExponentPushToken[stuck]", "ExponentPushToken[quick]"
-    for token in (stuck, quick):
+    refused = "ExponentPushToken[refused]"
+    for token in (stuck, quick, refused):
         await person.database.execute(
             """INSERT INTO expo_push_registrations
                  (id,user_id,installation_id,token,created_at,updated_at)
@@ -443,6 +558,15 @@ async def test_an_expo_installation_that_does_not_answer_delays_no_other(
     running(queue)
     queue.submit(person.claim(), "completed")
     queue.submit(person.claim(), "failed")
-    await _until(lambda: expo.sent == [quick, quick])
+    await _until(lambda: expo.sent.count(quick) == 2 and expo.sent.count(refused) == 2)
+    assert stuck not in expo.sent
     expo.gate.set()
-    await _until(lambda: expo.sent == [quick, quick, stuck, stuck])
+    await _until(lambda: not queue._lines)
+    assert expo.sent.count(stuck) == 2
+    assert expo.sent.count(refused) == 2
+    registration = await person.database.fetchrow(
+        "SELECT pending_ticket_id FROM expo_push_registrations WHERE user_id=$1 AND token=$2",
+        person.user,
+        refused,
+    )
+    assert registration is not None and registration["pending_ticket_id"] is None

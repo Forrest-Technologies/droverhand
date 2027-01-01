@@ -81,7 +81,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Choose and test a destination for new space files](../capabilities.md#spacefile-storage) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Choose and test a destination for new space files](../capabilities.md#spacefile-storage) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

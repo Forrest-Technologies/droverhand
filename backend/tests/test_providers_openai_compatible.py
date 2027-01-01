@@ -366,13 +366,17 @@ def test_browser_and_desktop_tools_have_compatible_function_parameters(
     functions = [item["function"] for item in cast(list[dict[str, Any]], body["tools"])]
     responses = _responses_body("test", [], {"tools": build_tools(definitions)}, stream=stream)
     assert responses["tools"] == [{"type": "function", **function} for function in functions]
-    assert functions[10]["name"] == "conversation_show"
-    assert functions[11]["name"] == "local_browser"
+    parameters = {f["name"]: f["parameters"] for f in functions}
+    assert len(parameters) == len(functions)
+    assert (
+        parameters["conversation_request_input"]["properties"]
+        == catalog["conversation.request_input"].inputSchema["properties"]
+    )
     for function in functions:
         schema = function["parameters"]
         assert schema["type"] == "object"
         assert not {"oneOf", "allOf", "anyOf", "not"} & schema.keys(), function["name"]
-    assert functions[11]["parameters"] == browser
+    assert parameters["local_browser"] == browser
     card = catalog["conversation.show"].inputSchema
     assert "oneOf" in card
-    assert functions[10]["parameters"]["properties"] == card["properties"]
+    assert parameters["conversation_show"]["properties"] == card["properties"]

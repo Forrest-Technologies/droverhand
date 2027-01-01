@@ -594,6 +594,12 @@
       "source": "client/browser/knowledge.mjs",
       "date": "2026-12-24"
     },
+    "react-file-storage": {
+      "level": "sample",
+      "shows": "Chromium sample covers choosing, testing and saving file storage, refusals, discarding a draft and a member without access, at 360 and 1280 px in light and dark. No running server, real provider or physical device.",
+      "source": "client/browser/fileStorage.mjs",
+      "date": "2026-12-31"
+    },
     "react-memory-models": {
       "level": "sample",
       "shows": "Chromium sample covers choosing, confirming, refusing and turning off the memory models, a person who does not own the server, and memory in Usage, at 360 and 1280 px in light and dark. No running server or physical device.",
@@ -1887,12 +1893,24 @@
       },
       "tested": "offline",
       "operations": [
-        "DecideToolCall"
+        "DecideToolCall",
+        "ListPrivateInputs",
+        "GetPrivateInput",
+        "SubmitPrivateInput",
+        "DeclinePrivateInput",
+        "RevokePrivateInput"
       ],
       "actions": [
+        "privateInputs",
+        "privateInput",
+        "submitPrivateInput",
+        "declinePrivateInput",
+        "revokePrivateInput",
         "answer"
       ],
       "sources": [
+        "client/src/PrivateInputCard.tsx",
+        "client/src/privateInput.ts",
         "client/src/Runs.tsx",
         "client/src/Chat.tsx",
         "client/src/ApprovalDetails.tsx",
@@ -1901,6 +1919,8 @@
         "client/src/timestamp.ts"
       ],
       "tests": [
+        "client/tests/private-input.test.mjs",
+        "client/browser/privateInput.mjs",
         "client/tests/approval-fields.test.mjs",
         "client/tests/timestamp.test.mjs",
         "client/tests/approvals.test.mjs",
@@ -4805,23 +4825,36 @@
       "scope": "shared",
       "states": {
         "dotnet": "missing",
-        "develop": "missing",
+        "develop": "implemented",
         "wave4": "missing"
       },
-      "tested": "offline",
+      "tested": "sample",
+      "evidence": [
+        "react-file-storage"
+      ],
       "operations": [
         "GetFileStorage",
         "SetFileStorage",
         "TestFileStorage"
       ],
+      "actions": [
+        "fileStorage",
+        "testFileStorage",
+        "saveFileStorage"
+      ],
       "sources": [
+        "client/src/FileStorageSetting.tsx",
+        "client/src/fileStorage.ts",
+        "client/src/fileStorageHandlers.ts",
         "backend/drover/files/storage_routes.py"
       ],
       "tests": [
+        "client/browser/fileStorage.mjs",
+        "client/tests/file-storage.test.mjs",
         "backend/tests/test_file_storage_routes_postgres.py",
         "backend/tests/test_file_destinations_postgres.py"
       ],
-      "gap": "The server supports local, S3, Azure Blob and WebDAV storage. DROVER-107 tracks the space settings screen and connection test.",
+      "gap": "Verify Storage against a running server with each provider, and check the native apps on devices.",
       "package": "space-automation"
     },
     {

@@ -33,6 +33,7 @@ const settings: Record<Setting, [string, string?]> = {
     rules: ['Rules for all bots'],
     instructions: ['Shared instructions'],
     Status: ['Status', 'health server policy'],
+    storage: ['Storage', 'files s3 azure blob webdav'],
     usage: ['Usage'],
     voiceOptions: ['Voice', 'dictation read aloud calls avatars'],
 }
@@ -52,7 +53,7 @@ export function destinations(bots: Bot[] | undefined, threads: Thread[], manage:
             place: { kind: 'chat', thread } })
     }
     for (const panel of Object.keys(settings) as Setting[]) {
-        if (!manage && (panel === 'rules' || panel === 'Status')) continue
+        if (!manage && (panel === 'rules' || panel === 'Status' || panel === 'storage')) continue
         // Only the server owner has this one, and nothing here says who that is. Settings asks the server.
         if (panel === 'memoryModels') continue
         rows.push({ key: 'setting:' + panel, title: settings[panel][0], place: { kind: 'setting', panel } })

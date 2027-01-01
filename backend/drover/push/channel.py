@@ -234,8 +234,11 @@ class Channel:
                 ) as client,
                 client.post(url, headers=headers, data=body, allow_redirects=False) as result,
             ):
-                if result.status in {400, 404, 410}:
+                if result.status in {404, 410}:
                     return 410
+                if result.status in {400, 401, 403}:
+                    # Request or sender rejection does not establish that the subscription expired.
+                    return result.status
                 return 204 if 200 <= result.status < 300 else 503
         except ValueError:
             return 410

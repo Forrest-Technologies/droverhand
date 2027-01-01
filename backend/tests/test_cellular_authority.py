@@ -167,13 +167,13 @@ class Phone:
             await self._changed.wait_for(wanted)
 
     def serve(
-        self, app: FastAPI, headers: tuple[tuple[bytes, bytes], ...] = ()
+        self, app: FastAPI, headers: tuple[tuple[bytes, bytes], ...] = (), *, path: str = _PATH
     ) -> asyncio.Task[None]:
         scope: Scope = {
             "type": "websocket",
             "asgi": {"version": "3.0"},
-            "path": _PATH,
-            "raw_path": _PATH.encode(),
+            "path": path,
+            "raw_path": path.encode(),
             "query_string": b"",
             "scheme": "wss",
             "headers": [
@@ -428,8 +428,9 @@ async def test_a_live_bot_call_ends_at_the_next_watch_tick_after_its_authority_e
 @pytest.mark.parametrize(
     "cause", ["run cancel requested", "phone grant revoked", "phone unpaired", "offer expired"]
 )
+@pytest.mark.parametrize("path", [_PATH, "/api/connector/cellular/v1/media"], ids=["call", "media"])
 async def test_a_call_that_lost_its_authority_while_the_offer_waited_never_dials(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool, cause: str
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, cause: str, path: str
 ) -> None:
     world = await _world(database, app_pool)
     offer = await world.place()
@@ -437,7 +438,7 @@ async def test_a_call_that_lost_its_authority_while_the_offer_waited_never_dials
     world.phone.offer(offer)
 
     async with asyncio.timeout(5):
-        await world.phone.serve(world.app)
+        await world.phone.serve(world.app, path=path)
 
     assert world.phone.received == []
     assert world.phone.sent[-1]["type"] == "websocket.close"

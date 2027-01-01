@@ -280,9 +280,8 @@ async def test_closing_a_scope_without_committing_rolls_back(
 
 async def test_a_new_row_gets_only_the_space_of_the_tenant(harness: Harness) -> None:
     world = await harness.new_world()
-    newcomer = uuid7()
-    async with harness.session(world.space_b, newcomer) as session:
-        await harness.insert_user(session, newcomer)
+    newcomer = await harness.create_user()
+    async with harness.session(world.space_b, world.user_b1) as session:
         await session.execute(
             "INSERT INTO memberships (id, space_id, user_id, role) "
             "VALUES ($1, sys.current_space(), $2, 'member')",

@@ -283,7 +283,7 @@ class InitiativeDispatcher:
 
     async def stop_before_inference(
         self, space_id: UUID, bot_id: UUID | None, user_id: UUID
-    ) -> Literal["off", "limit"] | None:
+    ) -> Literal["off"] | budget.BudgetStop | None:
         """Why a run the person did not ask for may not call a model now, or None when it may.
 
         ``bot_id`` is the bot that thinks ahead, and None for a bot it gave work to: that one needs
@@ -301,7 +301,7 @@ class InitiativeDispatcher:
                 bot_id is not None and not await self._allowed(db, settings, bot_id, user_id, now)
             ):
                 return "off"
-            return None if await self._within_limit(db, settings, user_id, now) else "limit"
+            return await self._budget_stop(db, settings, user_id, now)
 
     async def _allowed(
         self,
@@ -329,18 +329,18 @@ class InitiativeDispatcher:
             )
         )
 
-    async def _within_limit(
+    async def _budget_stop(
         self,
         db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
         settings: asyncpg.Record,
         user_id: UUID,
         now: datetime,
-    ) -> bool:
-        """Whether the person's bots may still spend today on what they do on their own."""
+    ) -> budget.BudgetStop | None:
+        """Why the person's bots may no longer spend on initiative today."""
         quiet = words.json_value(settings["quiet_hours"], {})
         zone = words.zone_of(quiet.get("time_zone", "UTC") if isinstance(quiet, dict) else "UTC")
         day = await budget.today(db, self.policy, user_id, settings["daily_budget"], zone, now)
-        return not day.spent
+        return day.stop_reason
 
     async def _eligible(
         self,
@@ -351,8 +351,9 @@ class InitiativeDispatcher:
         now: datetime,
     ) -> bool:
         """Whether this bot may think ahead for this person now, and today's limit is not reached."""
-        return await self._allowed(db, settings, bot_id, user_id, now) and await self._within_limit(
-            db, settings, user_id, now
+        return (
+            await self._allowed(db, settings, bot_id, user_id, now)
+            and await self._budget_stop(db, settings, user_id, now) is None
         )
 
     async def _still_leads(
@@ -719,7 +720,7 @@ class InitiativeDispatcher:
                 "SELECT * FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", user_id
             )
             now = self.clock()
-            if settings is None or not await self._within_limit(db, settings, user_id, now):
+            if settings is None or await self._budget_stop(db, settings, user_id, now):
                 return
             bots = await db.fetch(
                 """SELECT b.id FROM bots b WHERE b.status='active' AND b.initiative_allowed

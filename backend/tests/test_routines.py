@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 import asyncpg
-from test_schedules_postgres import _seed
+from test_schedules_postgres import _add_person, _seed
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import DEFAULT
@@ -40,7 +40,12 @@ async def test_routine_tool_inherits_call_rollback_and_refuses_members(
             )
         ).is_error
     assert not await database.fetchval("SELECT true FROM bot_schedules")
-    await database.execute("UPDATE memberships SET role='member'")
+    await _add_person(database, space, "owner")
+    await database.execute(
+        "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2",
+        space,
+        user,
+    )
     async with scope.begin() as work:
         assert (
             await routine(work, app_pool, DEFAULT, space, user, bot, "routine.manage_own", create)

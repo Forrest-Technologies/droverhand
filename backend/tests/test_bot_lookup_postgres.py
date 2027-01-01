@@ -848,6 +848,7 @@ def test_a_lookup_may_use_exactly_these_built_in_tools() -> None:
     assert reads.keys() - bot_lookup.READS == {
         "board.read",
         ASK,
+        "conversation.request_input",
         "conversation.show",
         "conversation.reply_to",
         "tools.suggest_connection",
