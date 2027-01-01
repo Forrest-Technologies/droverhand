@@ -21,33 +21,21 @@ import java.util.concurrent.Executors
 
 /** Only a fresh launch or a new intent can populate this single-use inbox. */
 object ShareInbox {
-    private var pending: Intent? = null
-    // Keep the cold launch for session restoration. Between two workspaces retain no payload.
-    private var listening = true
+    private val pending = PendingShare<Intent>()
 
-    @Synchronized
     fun offer(intent: Intent?): Boolean {
         if (intent == null || (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE)) {
             return false
         }
         if (BuildConfig.LIVE_TRANSPORT && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            if (listening) pending = intent
-            DroverModule.current()?.emitShare()
+            pending.offer(intent) { DroverModule.current()?.emitShare() }
         }
         return true
     }
 
-    @Synchronized
-    fun take(): Intent? {
-        listening = true
-        return pending.also { pending = null }
-    }
+    fun take(): Intent? = pending.take()
 
-    @Synchronized
-    fun reset() {
-        listening = false
-        pending = null
-    }
+    fun reset() = pending.reset()
 }
 
 class AndroidShares(private val context: ReactApplicationContext, private val held: AndroidHeldFiles) {
