@@ -567,7 +567,7 @@ class DockerSandboxProvider:
             raise _not_supported("This server has no desktop sandbox image.")
         name = _name(spec.idempotency_key)
         async with self._create_lock:
-            network = await self._prepare_network(name, spec.idempotency_key, spec.network)
+            network, _ = await self._prepare_network(name, spec.idempotency_key, spec.network)
             existing = await self._inspect(name)
             if existing is not None:
                 token = self._recent.get(name)
@@ -630,7 +630,7 @@ class DockerSandboxProvider:
         except DockerSandboxGoneError:
             found = await self._restore_stopped(handle)
         else:
-            # A stopped container can outlive its isolated network during cleanup.
+            # A stopped container can outlive its isolated network.
             spec = handle.recovery_spec
             if not _running(found) and spec is not None and spec.network != "off":
                 await self.set_network_policy(handle, spec.network, spec.allowed_hosts)
@@ -673,8 +673,7 @@ class DockerSandboxProvider:
         await self._expect(await self._engine.request("POST", f"{container}/start"), {204, 304})
         return handle
 
-    async def _restore_stopped(self, handle: Handle) -> dict[str, Any]:
-        """Recover a sandbox without ever rolling back its existing home."""
+    async def _recovery_settings(self, handle: Handle) -> tuple[Spec, dict[str, str]]:
         spec = handle.recovery_spec
         if spec is None:
             raise DockerSandboxGoneError("The sandbox container is missing.")
@@ -697,7 +696,12 @@ class DockerSandboxProvider:
             raise _handle_mismatch()
         if spec.network not in self.capabilities.networks:
             raise _not_supported("This Docker adapter cannot provide that network setting.")
-        network = await self._prepare_network(
+        return spec, labels
+
+    async def _restore_stopped(self, handle: Handle) -> dict[str, Any]:
+        """Recover a sandbox without ever rolling back its existing home."""
+        spec, labels = await self._recovery_settings(handle)
+        network, _ = await self._prepare_network(
             handle.provider_id, spec.idempotency_key, spec.network
         )
         # Initial provisioning may delete its new volume on failure. This one holds user data.
@@ -757,17 +761,26 @@ class DockerSandboxProvider:
         if network not in self.capabilities.networks:
             raise _not_supported("This Docker adapter cannot provide that network setting.")
         current = _network_mode(found)
-        desired = await self._prepare_network(handle.provider_id, _container_key(found), network)
+        key = _container_key(found)
+        desired, network_id = await self._prepare_network(handle.provider_id, key, network)
         if current == (desired or "none"):
-            return handle
-        await self._recreate_for_network(handle, found, desired)
+            # Reusing the name does not rebind a stopped container to a new bridge.
+            if not desired or _running(found) or _endpoint_id(found, desired) in (None, network_id):
+                return handle
+            spec, labels = await self._recovery_settings(handle)
+            body = self._profile(spec, handle.provider_id, labels, desired)
+        else:
+            body = self._rebuild_profile(found, key, desired)
+        await self._recreate_for_network(handle, found, body)
         if desired is None:
             await self._networks.remove(handle.provider_id)
         return handle
 
-    async def _prepare_network(self, name: str, key: UUID, network: str) -> str | None:
+    async def _prepare_network(
+        self, name: str, key: UUID, network: str
+    ) -> tuple[str | None, str | None]:
         if network == "off":
-            return None
+            return None, None
         if self._issue_egress is None:
             raise DockerAdapterError("The sandbox egress broker is unavailable.")
         try:
@@ -781,12 +794,11 @@ class DockerSandboxProvider:
         self,
         handle: Handle,
         old: Mapping[str, Any],
-        network: str | None,
+        body: Mapping[str, object],
     ) -> None:
         name = handle.provider_id
         parked = f"drover-{secrets.token_hex(16)}"
         running = _running(old)
-        body = self._rebuild_profile(old, _container_key(old), network)
         if running:
             await self._expect(
                 await self._engine.request("POST", f"{_API}/containers/{_segment(name)}/stop?t=10"),
@@ -1604,6 +1616,14 @@ def _network_mode(container: Mapping[str, Any]) -> str | None:
     host = container.get("HostConfig")
     value = host.get("NetworkMode") if isinstance(host, dict) else None
     return value if isinstance(value, str) else None
+
+
+def _endpoint_id(container: Mapping[str, Any], network: str) -> str | None:
+    settings = container.get("NetworkSettings")
+    endpoints = settings.get("Networks") if isinstance(settings, dict) else None
+    endpoint = endpoints.get(network) if isinstance(endpoints, dict) else None
+    value = endpoint.get("NetworkID") if isinstance(endpoint, dict) else None
+    return value if isinstance(value, str) and value else None
 
 
 def _container_key(container: Mapping[str, Any]) -> UUID:

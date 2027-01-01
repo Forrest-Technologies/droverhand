@@ -148,6 +148,7 @@ class NetworkGate(FakeEngineGate):
             name = cast(str, body["Name"])
             self.networks[name] = {
                 "Name": name,
+                "Id": uuid4().hex + uuid4().hex,
                 "Driver": body["Driver"],
                 "Internal": body["Internal"],
                 "Labels": body["Labels"],
@@ -217,6 +218,15 @@ class TransitionGate(NetworkGate):
             found = self.containers.get(name)
             if found is None:
                 return EngineReply(404, b"{}")
+            mode = found["HostConfig"]["NetworkMode"]
+            if path.endswith("/start") and mode != "none":
+                network = self.networks[mode]
+                # A stopped container keeps its endpoint ID even after Docker drops it
+                # from the network's list of active members.
+                endpoints = found.setdefault("NetworkSettings", {}).setdefault("Networks", {})
+                endpoint = endpoints.setdefault(mode, {"NetworkID": network["Id"]})
+                if endpoint["NetworkID"] != network["Id"]:
+                    return EngineReply(404, b'{"message":"network not found"}')
             found["State"] = {"Running": path.endswith("/start")}
             return EngineReply(204, b"")
         if method == "DELETE" and "/containers/" in path:
@@ -370,6 +380,94 @@ async def test_network_settler_keeps_another_process_recent_creation() -> None:
     )
     assert await provider.settle()
     assert name in gate.networks
+
+
+async def test_settle_preserves_a_paused_containers_network_until_the_container_is_gone() -> None:
+    gate = TransitionGate()
+    provider = DockerSandboxProvider(gate, DockerSettings(egress_port=8080), lambda _: uuid4().hex)
+    assert await provider.settle()
+    spec = Spec(uuid4(), uuid4(), uuid4(), "open", (), None, True, 2, 512, 300)
+    handle = replace(await provider.create(spec), recovery_spec=spec)
+    await provider.pause(handle)
+    name = f"drover-net-{spec.idempotency_key.hex}"
+    network = gate.networks[name]
+    network["Labels"].pop("drover.created")
+    container = gate.containers[handle.provider_id]
+    assert await provider.settle()
+    assert gate.networks[name] is network
+    assert gate.server_id in network["Containers"]
+    assert (await provider.resume(handle, 300)).was_paused
+    assert gate.containers[handle.provider_id] is container
+    await provider.pause(handle)
+    gate.containers.clear()
+    assert await provider.settle()
+    assert name not in gate.networks
+
+
+@pytest.mark.parametrize("already_recreated", [False, True])
+async def test_resume_replaces_a_stale_network_endpoint_and_keeps_home(
+    already_recreated: bool,
+) -> None:
+    gate = TransitionGate()
+    provider = DockerSandboxProvider(gate, DockerSettings(egress_port=8080), lambda _: uuid4().hex)
+    assert await provider.settle()
+    spec = Spec(uuid4(), uuid4(), uuid4(), "allowlist", ("example.test",), None, True, 2, 512, 300)
+    handle = replace(await provider.create(spec), recovery_spec=spec)
+    await provider.pause(handle)
+    name = handle.provider_id
+    network = f"drover-net-{spec.idempotency_key.hex}"
+    original = gate.containers[name]
+    home = gate.volume
+    assert home is not None
+    if already_recreated:
+        gate.networks[network]["Id"] = uuid4().hex + uuid4().hex
+    else:
+        gate.networks.clear()
+    resumed = await provider.resume(handle, 300)
+    assert resumed.was_paused and await provider.describe(resumed) == SandboxInfo("running")
+    assert gate.volume is home and list(gate.containers) == [name]
+    current = gate.containers[name]
+    assert current is not original
+    assert current["HostConfig"]["Mounts"] == original["HostConfig"]["Mounts"]
+    endpoint = current["NetworkSettings"]["Networks"][network]
+    assert endpoint["NetworkID"] == gate.networks[network]["Id"]
+    assert gate.server_id in gate.networks[network]["Containers"]
+
+
+async def test_stale_endpoint_recovery_refuses_a_foreign_home_and_rolls_back_on_failure() -> None:
+    class RefuseReplacement(TransitionGate):
+        refuse = False
+
+        async def request(
+            self, method: str, path: str, body: Mapping[str, object] | None = None
+        ) -> EngineReply:
+            if self.refuse and method == "POST" and "/containers/create?" in path:
+                return EngineReply(500, b"refused")
+            return await super().request(method, path, body)
+
+    gate = RefuseReplacement()
+    provider = DockerSandboxProvider(gate, DockerSettings(egress_port=8080), lambda _: uuid4().hex)
+    assert await provider.settle()
+    spec = Spec(uuid4(), uuid4(), uuid4(), "open", (), None, False, 2, 512, 300)
+    handle = replace(await provider.create(spec), recovery_spec=spec)
+    await provider.pause(handle)
+    original = gate.containers[handle.provider_id]
+    home = gate.volume
+    assert home is not None
+    gate.networks.clear()
+    home["Labels"]["drover.space"] = str(uuid4())
+    with pytest.raises(DockerAdapterError, match="volume identity"):
+        await provider.resume(handle, 300)
+    assert gate.containers[handle.provider_id] is original
+    home["Labels"]["drover.space"] = str(spec.space_id)
+    gate.refuse = True
+    with pytest.raises(DockerAdapterError, match="prior container was restored"):
+        await provider.resume(handle, 300)
+    assert gate.containers[handle.provider_id] is original
+    assert gate.volume is home
+    gate.refuse = False
+    assert (await provider.restart(handle, 300)).was_paused
+    assert gate.volume is home
 
 
 async def test_live_network_changes_recreate_container_and_keep_home_volume() -> None:
