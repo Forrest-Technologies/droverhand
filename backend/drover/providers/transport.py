@@ -9,7 +9,7 @@ from collections import OrderedDict
 from copy import copy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 from urllib.parse import SplitResult, urlsplit
 from uuid import UUID
 from weakref import WeakSet
@@ -18,7 +18,9 @@ import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 from yarl import URL
 
-from drover.providers.quotas import Quotas
+if TYPE_CHECKING:
+    # The desktop connector shares this transport without the server's quota collector.
+    from drover.providers.quotas import Quotas
 
 _BLOCKED = "This server does not allow requests to private addresses."
 _LOCAL_NAT64 = ipaddress.IPv6Network("64:ff9b:1::/48")
@@ -246,7 +248,7 @@ class SecureTransport:
         model_stream_seconds: float = 30 * 60,
         connections: ConversationConnections | None = None,
         reuse: bool = True,
-        quotas: Quotas | None = None,
+        quotas: "Quotas | None" = None,
     ) -> None:
         if max_json_bytes < 1024 or max_json_bytes > 8 * 1024 * 1024:
             raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")

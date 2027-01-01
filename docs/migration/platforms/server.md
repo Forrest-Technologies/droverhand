@@ -102,7 +102,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Implemented |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | 2 | Implemented |
 | [Themes added by an extension](../capabilities.md#accountextension-themes) | 1 | Partial |
-| [Usage by bot and the costliest runs](../capabilities.md#systemusage) | 3 | Implemented |
+| [Usage by bot and the costliest runs](../capabilities.md#systemusage) | 4 | Implemented |
 | [Server status and health checks](../capabilities.md#systemstatus) | 2 | Implemented |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | 2 | Partial |
 | [Phone calls through the person's own SIM](../capabilities.md#callscellular) | 4 | Partial |
