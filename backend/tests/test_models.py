@@ -1,3 +1,4 @@
+import json
 import secrets
 from uuid import uuid4
 
@@ -6,10 +7,12 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
+from drover import audit
 from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.http import Problem
 from drover.policy import Policy
 from drover.vault import Vault
 
@@ -34,7 +37,12 @@ def test_rotation_and_substitution() -> None:
         current.open(space, secret, audience, "model_key", blob[:-1])
 
 
-async def test_model_keys(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
+async def test_model_keys(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unavailable(*args: object, **kwargs: object) -> bool:
+        raise Problem(503)
+
     tickets = Tickets([Fernet.generate_key()])
     vault = Vault([secrets.token_bytes(32)])
     account = await Accounts(app_pool).create_first(
@@ -64,7 +72,13 @@ async def test_model_keys(database: asyncpg.Connection, app_pool: DatabasePool) 
             "https://example.org:99999",
         ]:
             assert (await client.post(path, json={**body, "baseUrl": url})).status_code == 400
-        created = await client.post(path, json={**body, "baseUrl": "https://example.org/v1"})
+        valid = {**body, "baseUrl": "https://example.org/v1"}
+        with monkeypatch.context() as patch:
+            patch.setattr(audit, "record", unavailable)
+            assert (await client.post(path, json=valid)).status_code == 503
+        assert await database.fetchval("SELECT count(*) FROM model_connections") == 0
+        assert await database.fetchval("SELECT count(*) FROM secrets") == 0
+        created = await client.post(path, json=valid)
         assert created.status_code == 201 and key not in created.text
         assert (await client.get(path)).json() == [created.json()]
         item = path + "/" + created.json()["id"]
@@ -77,10 +91,31 @@ async def test_model_keys(database: asyncpg.Connection, app_pool: DatabasePool) 
             assert await vault.reveal(work, space, first["id"], "model_key") == key
             with pytest.raises(ValueError):
                 await vault.reveal(work, space, first["id"], "model_key", audience=account.user_id)
-        replaced = await client.put(item + "/key", json={"apiKey": secrets.token_urlsafe(24)})
+        assert (await client.put(item + "/key", json={"apiKey": " "})).status_code == 400
+        replacement = {"apiKey": secrets.token_urlsafe(24)}
+        with monkeypatch.context() as patch:
+            patch.setattr(audit, "record", unavailable)
+            assert (await client.put(item + "/key", json=replacement)).status_code == 503
+        assert await database.fetchval("SELECT secret_id FROM model_connections") == first["id"]
+        assert await database.fetchval("SELECT count(*) FROM secrets") == 1
+        replaced = await client.put(item + "/key", json=replacement)
         assert replaced.status_code == 200
         assert await database.fetchval("SELECT id FROM secrets") != first["id"]
         assert await database.fetchval("SELECT count(*) FROM secrets") == 1
+        events = await database.fetch(
+            """SELECT space_id,actor_kind,actor_id,action,target_kind,target_id,data::text AS data
+               FROM audit_log WHERE action LIKE 'model.connection%' ORDER BY action"""
+        )
+        assert [event["action"] for event in events] == [
+            "model.connection_created",
+            "model.connection_key_set",
+        ]
+        for event in events:
+            assert event["space_id"] == space
+            assert event["actor_kind"] == "user" and event["actor_id"] == account.user_id
+            assert event["target_kind"] == "model_connection"
+            assert str(event["target_id"]) == created.json()["id"]
+            assert json.loads(event["data"]) == {"kind": "openai_compatible", "changes": {}}
         settings = item + "/model-settings"
         assert (
             await client.put(
