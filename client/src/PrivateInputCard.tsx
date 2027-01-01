@@ -5,7 +5,7 @@ import { label, type Request, type Thread } from './client'
 import { protectPrivatePreview } from './privatePreview'
 import { ApiError } from './http'
 import {
-    inputProblem, openInput, outcomes, type PrivateCard, type PrivateValues, type Receipt,
+    currentPrivateInput, inputProblem, openInput, outcomes, type PrivateCard, type PrivateValues, type Receipt,
 } from './privateInput'
 import { cardLayout, useTheme } from './theme'
 import { Button, Input, s, T, Toggle } from './ui'
@@ -19,14 +19,15 @@ type Props = {
     waiting: boolean
     suspended: boolean
     change: object
-    onVisibility: (visible: boolean) => void
+    onWaiting: (waiting: boolean) => void
 }
 type Write = 'submitPrivateInput' | 'revokePrivateInput' | 'declinePrivateInput'
 type Submission = PrivateValues & { ttlMinutes: number; shareAnswer?: true }
 const wrap = [s.row, { flexWrap: 'wrap' as const }]
 const checkAgain = 'Couldn’t confirm the request. Check its status before continuing.'
 
-export default function PrivateInputCard({ request, thread, name, run, call, waiting, suspended, change, onVisibility }: Props) {
+export default function PrivateInputCard({ request, thread, name, run, call, waiting, suspended, change, onWaiting }: Props) {
+    const c = useTheme()
     const [card, show] = useState<PrivateCard>()
     const [problem, report] = useState('')
     const [busy, setBusy] = useState(false)
@@ -35,9 +36,10 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
     const [hidden, hide] = useState(AppState.currentState !== 'active')
     const [refresh, retry] = useState(0)
     const [notice, inform] = useState('')
+    const [failedRevoke, setFailedRevoke] = useState<string>()
     const writing = useRef(false)
     const revision = useRef(0)
-    const target = useRef<{ run: string; call: string } | undefined>(undefined)
+    const target = useRef<{ run: string; call: string; hint?: string } | undefined>(undefined)
     const active = !suspended && !hidden
     const threadId = thread.id
     const botId = thread.botId
@@ -64,8 +66,9 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
     useLayoutEffect(() => {
         const current = ++revision.current
         setChecking(false)
+        // Keep a recovered request while the event stream still points at its predecessor.
         const previous = target.current
-        if (run && (previous?.run !== run || (call && previous.call !== call))) {
+        if (run && (previous?.run !== run || (call && previous.call !== call && previous.hint !== call))) {
             target.current = undefined
             show(undefined)
             dismiss(false)
@@ -78,27 +81,21 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
         }
         // A signal can race the POST. Its completion always schedules a fresh status read.
         if (writing.current) return
-        const known = call && run ? { run, call } : target.current
-        if (!known && (!run || !waiting)) return
+        const known = target.current?.call ?? call
+        const runId = run ?? target.current?.run
+        if (!runId || (!known && !waiting)) return
         if (known) setChecking(true)
-        async function read() {
-            const ids = known ? [known.call] : await request<string[]>('privateInputs', { thread: threadId })
-            for (const id of ids) {
-                if (current !== revision.current) return
-                const next = await request<PrivateCard>('privateInput', { thread: threadId, call: id })
-                if (current !== revision.current) return
-                if (next.botId !== botId || next.runId !== (known?.run ?? run)) continue
-                target.current = { run: next.runId, call: id }
-                report('')
-                show(next)
-                return
+        const isCurrent = () => current === revision.current
+        void currentPrivateInput(request, threadId, botId, runId, known, waiting, isCurrent).then(next => {
+            if (!isCurrent()) return
+            if (next?.requestId !== known) {
+                dismiss(false)
+                inform('')
             }
-            if (current === revision.current) {
-                show(undefined)
-                report('')
-            }
-        }
-        void read().catch(error => {
+            target.current = next && { run: next.runId, call: next.requestId, hint: call }
+            report('')
+            show(next)
+        }).catch(error => {
             if (current !== revision.current) return
             show(undefined)
             if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
@@ -137,6 +134,7 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
         setBusy(true)
         show(undefined)
         inform('')
+        setFailedRevoke(undefined)
         Keyboard.dismiss()
         request<Receipt>(action, {
             thread: threadId, call: card.requestId,
@@ -144,6 +142,10 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
         }).then(result => {
             if (current === revision.current) show({ ...card, ...result, answer: false, token: false })
         }, error => {
+            if (action === 'revokePrivateInput') {
+                setFailedRevoke(card.requestId)
+                return
+            }
             if (current !== revision.current) return
             inform(error instanceof ApiError && [400, 413].includes(error.status)
                 ? 'Input refused. Check the fields and enter fresh values.'
@@ -156,10 +158,11 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
     }
 
     const visible = active && (!card || !run || card.runId === run) && !!(card || problem || busy || checking)
+    const awaitingInput = visible && (card ? openInput(card.status) : waiting || busy || checking)
     useLayoutEffect(() => {
-        onVisibility(visible)
-        return () => onVisibility(false)
-    }, [visible, onVisibility])
+        onWaiting(awaitingInput)
+        return () => onWaiting(false)
+    }, [awaitingInput, onWaiting])
     if (!visible) return null
     const pending = card?.status === 'pending'
     const expired = !!expires && Date.parse(expires) <= Date.now()
@@ -182,7 +185,12 @@ export default function PrivateInputCard({ request, thread, name, run, call, wai
                             <PrivateForm key={card.confirmation} card={card} notice={notice} respond={respond}
                                 close={() => dismiss(true)} />
                         ) : card.status === 'submitted' ? (
-                            <Button title="Revoke" press={() => respond('revokePrivateInput')} />
+                            <>
+                                {failedRevoke === card.requestId && <View accessibilityRole="alert">
+                                    <T color={c.error}>Couldn’t revoke this input. Try again before the action starts.</T>
+                                </View>}
+                                <Button title="Revoke" press={() => respond('revokePrivateInput')} />
+                            </>
                         ) : null}
                     </>
                 )}

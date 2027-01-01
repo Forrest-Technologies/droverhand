@@ -4,7 +4,9 @@ import { inspect } from 'node:util'
 import test from 'node:test'
 import fixture from '../../contracts/openapi/private-input.json' with { type: 'json' }
 import { createApiTransport } from '../src/actions.ts'
-import { inputProblem, openInput, readPrivateCard, requestsInput } from '../src/privateInput.ts'
+import {
+    currentPrivateInput, inputProblem, latestInputCall, openInput, readPrivateCard, requestsInput,
+} from '../src/privateInput.ts'
 import { runStatusName } from '../src/runActivity.ts'
 import { memoryStore } from '../src/session.ts'
 
@@ -151,4 +153,39 @@ test('receipts and unknown states cannot resurrect a field', () => {
         assert.ok(!result.token && !result.answer)
         assert.equal(openInput(result.status), status === 'submitted' || status === 'consuming')
     }
+})
+
+test('a second approved request wins over prior approvals, excluding helper and undecided calls', () => {
+    const first = { toolCallId: call, toolName: fixture.tool, state: 'approved' }
+    const second = { ...first, toolCallId: other, toolName: 'conversation.request_input' }
+    const tools = [first, second, { ...first, helperId: randomUUID() }, { ...first, state: 'awaiting_approval' }]
+    assert.equal(latestInputCall(tools), other)
+    assert.equal(latestInputCall([first, { ...second, state: 'running' }]), other)
+    assert.equal(latestInputCall([{ ...first, state: 'completed' }]), undefined)
+})
+
+test('a terminal approval resolves the active request for the same run and host, or keeps its receipt', async () => {
+    const { botId, runId } = card
+    const closed = { ...card, status: 'used', expiresAt: null }
+    const next = { ...card, requestId: other }
+    const wrongRun = randomUUID(), wrongBot = randomUUID()
+    const cards = new Map([[call, closed], [other, next], [wrongRun, { ...card, runId: randomUUID() }],
+        [wrongBot, { ...card, botId: randomUUID() }]])
+    const reads = []
+    let ids = [call, wrongRun, wrongBot, other]
+    const request = async (action, args) => {
+        assert.equal(args.thread, thread)
+        reads.push(args.call ?? action)
+        return action === 'privateInputs' ? ids : cards.get(args.call)
+    }
+    const resolve = (id, waiting = true) =>
+        currentPrivateInput(request, thread, botId, runId, id, waiting, () => true)
+    assert.equal(await resolve(call), next)
+    assert.deepEqual(reads.splice(0), [call, 'privateInputs', wrongRun, wrongBot, other])
+    assert.equal(await resolve(other), next)
+    assert.equal(await resolve(call, false), closed)
+    assert.deepEqual(reads.splice(0), [other, call])
+    ids = [wrongRun, wrongBot]
+    assert.equal(await resolve(call), closed)
+    assert.equal(await resolve(undefined), undefined)
 })

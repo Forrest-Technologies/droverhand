@@ -1,5 +1,6 @@
 import { record, validId } from './agentCards.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
+import type { Activity, Request } from './client.ts'
 import { ApiError } from './http.ts'
 import { callIdOf, threadIdOf } from './runDetail.ts'
 
@@ -9,6 +10,14 @@ export const privateInputActions = [
 
 export function requestsInput(name?: string) {
     return name === 'conversation_request_input' || name === 'conversation.request_input'
+}
+
+export function latestInputCall(tools: Activity['tools']) {
+    for (let i = tools.length - 1; i >= 0; i--) {
+        const tool = tools[i]
+        if (!tool.helperId && requestsInput(tool.toolName) && (tool.state === 'approved' || tool.state === 'running'))
+            return tool.toolCallId
+    }
 }
 
 export const outcomes = {
@@ -41,6 +50,25 @@ export type PrivateCard = Receipt & {
 
 export function openInput(status: Status) {
     return status === 'pending' || status === 'submitted' || status === 'consuming'
+}
+
+// An approval can remain in the event history after another request takes over the wait.
+export async function currentPrivateInput(request: Request, thread: string, bot: string, run: string,
+    call: string | undefined, waiting: boolean, current: () => boolean) {
+    async function read(id: string) {
+        const card = await request<PrivateCard>('privateInput', { thread, call: id })
+        if (card.botId === bot && card.runId === run) return card
+    }
+    const known = call ? await read(call) : undefined
+    if (!waiting || !current() || (known && openInput(known.status))) return known
+    const ids = await request<string[]>('privateInputs', { thread })
+    for (const id of ids) {
+        if (!current()) return
+        if (id === call) continue
+        const card = await read(id)
+        if (card && openInput(card.status)) return card
+    }
+    return known
 }
 
 function check(ok: unknown): asserts ok {

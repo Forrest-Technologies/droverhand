@@ -19,7 +19,7 @@ import type { MatchPlace } from './findPlatform'
 import LiveScreen from './LiveScreen'
 import LookupCard, { type LookupLinks } from './LookupCard'
 import PrivateInputCard from './PrivateInputCard'
-import { requestsInput } from './privateInput'
+import { latestInputCall, requestsInput } from './privateInput'
 import type { Pose } from './poses'
 import ProposeCard from './ProposeCard'
 import { readProposal } from './proposal'
@@ -135,9 +135,7 @@ export default React.memo(function ChatLiveFooter({
 }: Props) {
     const c = useTheme()
     const groupY = useRef(0)
-    const [privateVisible, setPrivateVisible] = useState(false)
-    const input = activity?.tools.find(tool =>
-        !tool.helperId && requestsInput(tool.toolName) && (tool.state === 'approved' || tool.state === 'running'))
+    const [privateWaiting, setPrivateWaiting] = useState(false)
     const requester = (id?: string) => id ? bots.find(bot => bot.id === id)?.name ?? 'Another bot' : name
     const delegation = { request, bots, thread: thread.id, open: openWork }
     const cards = liveCards(activity?.tools, messages, deferredCards)
@@ -179,7 +177,7 @@ export default React.memo(function ChatLiveFooter({
                         groupY.current = event.nativeEvent.layout.y
                     }}
                 >
-                    {(!privateVisible || approval || reconnecting) && <View style={s.row}>
+                    {(!privateWaiting || approval || reconnecting) && <View style={s.row}>
                         {bot && <Face
                             bot={bot}
                             size={layout.identity}
@@ -360,10 +358,11 @@ export default React.memo(function ChatLiveFooter({
                     {liveCardViews}
                 </>
             )}
-            {!thread.isShared && !older && !!thread.id && !!bot && (
-                <PrivateInputCard key={thread.id} request={request} thread={thread} name={name} run={run}
-                    onVisibility={setPrivateVisible}
-                    call={input?.toolCallId} change={change} waiting={activity?.status === 'waiting' && !approval}
+            {!thread.isShared && !older && !!thread.id && (thread.isYours || !!bot) && (
+                <PrivateInputCard key={thread.id} request={request} thread={thread} run={run}
+                    name={thread.isYours ? 'Your chats' : name} onWaiting={setPrivateWaiting}
+                    call={latestInputCall(activity?.tools ?? [])} change={change}
+                    waiting={activity?.status === 'waiting' && !approval}
                     suspended={!!paused || reconnecting || workOpen || expandedCall || obscured} />
             )}
             {suggestions.map(({ source, rule }) => {
