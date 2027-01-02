@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project desk mockup</title>
+  <style>
+    :root {
+      --fo-bg: var(--background, #0D0D0E);
+      --fo-panel: var(--secondary, #121213);
+      --fo-surface: var(--card, #1B1B1C);
+      --fo-line: var(--border, #242426);
+      --fo-text: var(--foreground, #F5F5F6);
+      --fo-text-2: var(--muted-foreground, #AAAAB0);
+      --fo-ember: var(--primary, #98BAFF);
+      --fo-on-ember: var(--primary-foreground, #111112);
+      --fo-info: var(--info, #6BD8DE);
+      --fo-warn: var(--warning, #EDC16C);
+      --fo-danger: var(--destructive, #FF948D);
+      --fo-ok: var(--success, #6AD18A);
+      --bg: var(--fo-bg);
+      --panel: var(--fo-panel);
+      --surface: var(--fo-surface);
+      --line: var(--fo-line);
+      --fg: var(--fo-text);
+      --muted: var(--fo-text-2);
+      --accent: var(--fo-ember);
+      --accent-fg: var(--fo-on-ember);
+      --info: var(--fo-info);
+      --warn: var(--fo-warn);
+      --danger: var(--fo-danger);
+      --ok: var(--fo-ok);
+      --radius: 12px;
+      --font: var(--font-sans, Inter, system-ui, sans-serif);
+      --mono: var(--font-mono, ui-monospace, monospace);
+    }
+    html[data-mode="light"] {
+      --fo-bg: #FFFFFF;
+      --fo-panel: #F8F8F9;
+      --fo-surface: #F6F6F7;
+      --fo-line: #E7E7E9;
+      --fo-text: #141416;
+      --fo-text-2: #515156;
+      --fo-ember: #2858CD;
+      --fo-on-ember: #FFFFFF;
+      --fo-info: #006A70;
+      --fo-warn: #815107;
+      --fo-danger: #A83636;
+      --fo-ok: #006D38;
+    }
+    html[data-mode="dark"] {
+      --fo-bg: #0D0D0E;
+      --fo-panel: #121213;
+      --fo-surface: #1B1B1C;
+      --fo-line: #242426;
+      --fo-text: #F5F5F6;
+      --fo-text-2: #AAAAB0;
+      --fo-ember: #98BAFF;
+      --fo-on-ember: #111112;
+      --fo-info: #6BD8DE;
+      --fo-warn: #EDC16C;
+      --fo-danger: #FF948D;
+      --fo-ok: #6AD18A;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: transparent; color: var(--fg); }
+    body { font-family: var(--font); font-size: 15px; line-height: 1.45; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .review {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      margin: 0 0 16px; padding: 12px; border: 1px solid var(--line);
+      border-radius: var(--radius); background: var(--panel);
+    }
+    .review p { margin: 0; flex: 1 1 100%; color: var(--muted); font-size: 13px; }
+    .frame { min-width: 0; }
+    .frame.phone { max-width: 360px; }
+    .app { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .bar h1 { margin: 0; font-size: 20px; font-weight: 600; flex: 1; min-width: 8rem; }
+    .btn {
+      min-height: 44px; padding: 0 12px; border: 1px solid var(--line);
+      border-radius: 8px; background: var(--surface);
+    }
+    .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 500; }
+    .btn.danger { color: var(--danger); }
+    .btn:focus-visible, .row:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .tab:focus-visible {
+      outline: 2px solid var(--fg); outline-offset: 2px;
+    }
+    h2 { margin: 8px 0; font-size: 16px; font-weight: 600; }
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .row {
+      display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+      width: 100%; min-height: 44px; padding: 12px; text-align: left;
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    }
+    .name { font-weight: 500; }
+    .detail, .empty { color: var(--muted); font-size: 13px; margin: 0; }
+    .status { font-size: 13px; font-weight: 500; }
+    .needs { color: var(--warn); }
+    .blocked { color: var(--danger); }
+    .working, .live { color: var(--info); }
+    .ok { color: var(--ok); }
+    .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+    .phone .board, .narrow .board { grid-template-columns: 1fr; }
+    .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .col h2 { margin: 0; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tab { min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; }
+    .tab[aria-current="page"] { border-bottom-color: var(--fg); font-weight: 500; }
+    .sheet {
+      padding: 16px; background: var(--surface); border: 1px solid var(--line);
+      border-radius: var(--radius); display: flex; flex-direction: column; gap: 12px;
+    }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 500; }
+    input, select, textarea {
+      min-height: 44px; padding: 8px 12px; border: 1px solid var(--fg);
+      border-radius: 8px; background: var(--bg);
+    }
+    textarea { min-height: 88px; resize: vertical; }
+    .error { color: var(--danger); margin: 0; }
+    .machine { font-family: var(--mono); font-size: 13px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="review">
+    <p>Sample mockup. Names, counts and work below are sample data for this review, not live DroverHand data. Controls in this strip are for review only.</p>
+    <button class="btn" type="button" id="modeBtn">Use light</button>
+    <button class="btn" type="button" id="widthBtn">Use 360 px layout</button>
+    <button class="btn" type="button" id="emptyBtn">Show empty desk</button>
+    <button class="btn" type="button" id="memberBtn">Show member view</button>
+    <button class="btn" type="button" id="policyBtn">Show boards off</button>
+    <button class="btn" type="button" id="errorBtn">Show load failure</button>
+    <button class="btn" type="button" id="chatBtn">Open sample chat</button>
+  </div>
+  <div class="frame" id="frame">
+    <div class="app" id="app"></div>
+  </div>
+  <script>
+    const columns = [
+      { id: 'planned', name: 'Planned' },
+      { id: 'working', name: 'Working' },
+      { id: 'blocked', name: 'Blocked' },
+      { id: 'complete', name: 'Complete' },
+    ];
+    const people = ['You', 'Sample member'];
+    const bots = ['Sample bot'];
+    const state = {
+      mode: window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
+      phone: false, empty: false, member: false, boardsOff: false, failed: false,
+      view: 'desk', projectId: null, section: 'board', column: 'planned',
+      origin: 'desk', sheet: null, showClosed: false, showDropped: false,
+      captures: [{ id: 'c1', body: 'Sample: client asked for a revised sitemap', source: 'Chat' }],
+      chat: { title: 'Sample: north quay call', projectId: 'p1', note: 'Sample: client asked for a revised sitemap' },
+      projects: [
+        {
+          id: 'p1', name: 'Sample: North quay site', closed: false, lastMovedDays: 0,
+          chats: [{ title: 'Sample: north quay call', tag: 'Approval' }],
+          files: ['Sample: brief.txt'],
+          work: [
+            { n: 1, title: 'Sample: agree sitemap', body: 'Sample: confirm the page list.', col: 'complete', who: 'You', summary: 'Sample: sitemap accepted.', review: false, reviewer: '', blocked: '', resume: null, parents: [], comments: ['Sample: accepted on the call.'] },
+            { n: 2, title: 'Sample: home page draft', body: 'Sample: draft the home page from the sitemap.', col: 'working', who: 'Sample bot', summary: '', review: true, reviewer: 'You', blocked: '', resume: null, live: true, parents: [1], comments: [], publication: { action: 'Ask for review', text: 'Sample: home page draft is ready for your review.' } },
+            { n: 3, title: 'Sample: photo permissions', body: 'Sample: get rights for the quay photos.', col: 'blocked', who: 'You', summary: '', review: false, reviewer: '', blocked: 'Waiting on the client for photo rights', resume: 'working', parents: [], comments: [] },
+            { n: 4, title: 'Sample: contact form', body: 'Sample: add the contact form after the home page.', col: 'planned', who: 'Sample bot', summary: '', review: false, reviewer: '', blocked: '', resume: null, parents: [2], comments: [] },
+          ],
+          dropped: [{ n: 5, title: 'Sample: old gallery idea', summary: '' }],
+        },
+        {
+          id: 'p2', name: 'Sample: Ledger import', closed: false, lastMovedDays: 1,
+          chats: [], files: [],
+          work: [
+            { n: 1, title: 'Sample: map account codes', body: 'Sample: map the old codes.', col: 'working', who: 'You', summary: '', review: false, reviewer: '', blocked: '', resume: null, parents: [], comments: [] },
+            { n: 2, title: 'Sample: dry run on last quarter', body: 'Sample: run the import on last quarter.', col: 'planned', who: 'Sample bot', summary: '', review: false, reviewer: '', blocked: '', resume: null, parents: [1], comments: [] },
+          ],
+          dropped: [],
+        },
+        {
+          id: 'p3', name: 'Sample: Tax pack', closed: false, lastMovedDays: 9,
+          chats: [], files: [],
+          work: [{ n: 1, title: 'Sample: collect receipts', body: 'Sample: gather the receipts.', col: 'working', who: 'You', summary: '', review: false, reviewer: '', blocked: '', resume: null, parents: [], comments: [] }],
+          dropped: [],
+        },
+        {
+          id: 'p4', name: 'Sample: Old brochure', closed: true, lastMovedDays: 40,
+          chats: [], files: [],
+          work: [{ n: 1, title: 'Sample: print proof', body: '', col: 'complete', who: 'You', summary: 'Sample: delivered.', review: false, reviewer: '', blocked: '', resume: null, parents: [], comments: [] }],
+          dropped: [],
+        },
+      ],
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const projectById = (id) => state.projects.find((p) => p.id === id);
+    const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    const workKey = (n) => 'P-' + n;
+    const canManage = () => !state.member;
+    const openProjects = () => state.projects.filter((p) => !p.closed);
+
+    function count(p, col) { return p.work.filter((w) => w.col === col).length; }
+    function unfinished(p, w) { return (w.parents || []).filter((n) => p.work.find((x) => x.n === n && x.col !== 'complete')); }
+    function quiet(p) { return !p.closed && p.lastMovedDays >= 7; }
+    function statusOf(p) {
+      if (p.closed) return { id: 'closed', text: 'Closed' };
+      if (needsYou().some((row) => row.projectId === p.id)) return { id: 'needs', text: 'Needs you' };
+      if (p.work.some((w) => w.col === 'blocked')) return { id: 'blocked', text: 'Blocked' };
+      if (!p.work.length) return { id: 'planned', text: 'No work yet' };
+      if (p.work.every((w) => w.col === 'complete')) return { id: 'ok', text: 'All complete' };
+      if (p.work.some((w) => w.col === 'working' || w.live)) return { id: 'working', text: 'Working' };
+      return { id: 'planned', text: 'Planned' };
+    }
+    function detailOf(p) {
+      const bits = [];
+      const working = count(p, 'working');
+      const blocked = count(p, 'blocked');
+      if (working) bits.push(working + ' working');
+      if (blocked) bits.push(blocked + ' blocked');
+      if (p.lastMovedDays === 0) bits.push('Moved today');
+      else if (p.lastMovedDays === 1) bits.push('Moved 1 day ago');
+      else bits.push('Moved ' + p.lastMovedDays + ' days ago');
+      if (quiet(p)) bits.push('Quiet');
+      return bits.join(', ');
+    }
+    function needsYou() {
+      const rows = [];
+      for (const c of state.captures) rows.push({ kind: 'capture', capture: c, reason: 'Unfiled capture', action: 'File capture' });
+      for (const p of state.projects.filter((x) => !x.closed)) {
+        for (const chat of p.chats) if (chat.tag === 'Approval') rows.push({ kind: 'chat', projectId: p.id, project: p, chat, reason: 'Approval in a project chat', action: 'Open chat' });
+        for (const w of p.work) {
+          if (w.publication) rows.push({ kind: 'work', projectId: p.id, project: p, work: w, reason: 'Bot report waiting for you', action: 'Review report' });
+          else if (w.review && w.reviewer === 'You') rows.push({ kind: 'work', projectId: p.id, project: p, work: w, reason: 'Needs your review', action: 'Review work' });
+          else if (w.col === 'blocked' && (w.who === 'You' || w.who === 'Sample bot' || !w.who)) rows.push({ kind: 'work', projectId: p.id, project: p, work: w, reason: w.blocked, action: 'Open blocked work' });
+        }
+      }
+      return rows;
+    }
+    function myWork() {
+      const rows = [];
+      for (const p of openProjects()) for (const w of p.work) if (w.who === 'You' && w.col !== 'complete') rows.push({ project: p, work: w });
+      return rows;
+    }
+
+    function renderChrome() {
+      document.documentElement.dataset.mode = state.mode;
+      $('frame').classList.toggle('phone', state.phone);
+      $('modeBtn').textContent = state.mode === 'dark' ? 'Use light' : 'Use dark';
+      $('widthBtn').textContent = state.phone ? 'Use wide layout' : 'Use 360 px layout';
+      $('emptyBtn').textContent = state.empty ? 'Show sample desk' : 'Show empty desk';
+      $('memberBtn').textContent = state.member ? 'Show admin view' : 'Show member view';
+      $('policyBtn').textContent = state.boardsOff ? 'Show boards on' : 'Show boards off';
+      $('errorBtn').textContent = state.failed ? 'Show loaded desk' : 'Show load failure';
+    }
+
+    function render() {
+      renderChrome();
+      const app = $('app');
+      if (state.failed) {
+        app.innerHTML = '<h1>Projects</h1><p class="error">DroverHand could not load projects. Try again.</p><button class="btn" type="button" id="retry">Try again</button>';
+        $('retry').onclick = () => { state.failed = false; render(); };
+        return;
+      }
+      if (state.boardsOff) return renderBoardsOff(app);
+      if (state.sheet) return renderSheet(app);
+      if (state.view === 'chat') return renderChat(app);
+      if (state.view === 'project') return renderProject(app);
+      renderDesk(app);
+    }
+
+    function renderBoardsOff(app) {
+      app.innerHTML = `<div class="bar"><h1>Projects</h1></div><p>Boards are off in this space. Projects still group chats, files and instructions.</p><div class="list" id="plain"></div>`;
+      for (const p of state.projects) {
+        const btn = document.createElement('button');
+        btn.className = 'row'; btn.type = 'button';
+        btn.innerHTML = `<span class="name">${escapeHtml(p.name)}</span><span class="detail">Open chats</span>`;
+        btn.onclick = () => { state.projectId = p.id; renderProjectBoardsOff(); };
+        $('plain').appendChild(btn);
+      }
+    }
+    function renderProjectBoardsOff() {
+      const p = projectById(state.projectId);
+      $('app').innerHTML = `<div class="bar"><button class="btn" type="button" id="back">All projects</button><h1>${escapeHtml(p.name)}</h1></div><div class="tabs"><button class="tab" type="button" aria-current="page">Chats</button><button class="tab" type="button">Files</button><button class="tab" type="button">Details</button></div><p class="empty">No chats in this project.</p>`;
+      $('back').onclick = () => { state.view = 'desk'; render(); };
+    }
+    function readHash() {
+      const hash = location.hash.replace('#', '');
+      if (hash.startsWith('project-')) openProject(hash.slice(8));
+    }
+
+    function renderDesk(app) {
+      if (state.empty) {
+        app.innerHTML = `<div class="bar"><h1>Projects</h1></div>
+          <div class="bar"><button class="btn primary" type="button" id="addCapture">Add capture</button>${canManage() ? '<button class="btn" type="button" id="newProject">New project</button>' : ''}</div>
+          <h2>Needs you</h2><div class="list" id="needs"></div>
+          <p>${canManage() ? 'No project yet.' : 'Ask an admin to create a project.'}</p>`;
+        $('addCapture').onclick = () => openCapture();
+        if ($('newProject')) $('newProject').onclick = createProject;
+        fillNeeds($('needs'));
+        return;
+      }
+      app.innerHTML = `<div class="bar"><h1>Projects</h1></div>
+        <div class="bar"><button class="btn primary" type="button" id="addCapture">Add capture</button>${canManage() ? '<button class="btn" type="button" id="newProject">New project</button>' : ''}</div>
+        <h2>Needs you</h2><div class="list" id="needs"></div>
+        <h2>My work</h2><div class="list" id="mine"></div>
+        <h2>In flight</h2><div class="list" id="flight"></div>
+        <button class="btn" type="button" id="closedToggle">${state.showClosed ? 'Hide closed projects' : 'Show closed projects'}</button>
+        <div class="list ${state.showClosed ? '' : 'hidden'}" id="closed"></div>`;
+      $('addCapture').onclick = () => openCapture();
+      if ($('newProject')) $('newProject').onclick = createProject;
+      fillNeeds($('needs'));
+      fillMine($('mine'));
+      fillProjects($('flight'), openProjects(), 'No project is in flight. Create a project to plan work.');
+      $('closedToggle').onclick = () => { state.showClosed = !state.showClosed; render(); };
+      fillProjects($('closed'), state.projects.filter((p) => p.closed), 'No closed project.');
+    }
+
+    function fillNeeds(el) {
+      const rows = needsYou();
+      if (!rows.length) { el.innerHTML = '<p class="empty">Nothing needs you. Add a capture or open a project.</p>'; return; }
+      el.innerHTML = '';
+      for (const item of rows) {
+        const btn = document.createElement('button');
+        btn.className = 'row'; btn.type = 'button';
+        if (item.kind === 'capture') {
+          btn.innerHTML = `<span class="name">${escapeHtml(item.capture.body)}</span><span class="status needs">${item.reason}</span><span class="detail">${item.action}</span>`;
+          btn.onclick = () => openCapture(item.capture);
+        } else if (item.kind === 'chat') {
+          btn.innerHTML = `<span class="name">${escapeHtml(item.chat.title)}</span><span class="status needs">${item.reason}</span><span class="detail">${escapeHtml(item.project.name)}. ${item.action}</span>`;
+          btn.onclick = () => { state.view = 'chat'; state.origin = 'desk'; render(); };
+        } else {
+          btn.innerHTML = `<span class="name">${workKey(item.work.n)} ${escapeHtml(item.work.title)}</span><span class="status needs">${escapeHtml(item.reason)}</span><span class="detail">${escapeHtml(item.project.name)}. ${item.action}</span>`;
+          btn.onclick = () => openWork(item.project.id, item.work.n, 'desk');
+        }
+        el.appendChild(btn);
+      }
+    }
+    function fillMine(el) {
+      const rows = myWork();
+      if (!rows.length) { el.innerHTML = '<p class="empty">No open work is assigned to you.</p>'; return; }
+      el.innerHTML = '';
+      for (const item of rows) {
+        const btn = document.createElement('button');
+        btn.className = 'row'; btn.type = 'button';
+        btn.innerHTML = `<span class="name">${workKey(item.work.n)} ${escapeHtml(item.work.title)}</span><span class="detail">${escapeHtml(item.project.name)}, ${columns.find((c) => c.id === item.work.col).name}</span>`;
+        btn.onclick = () => openWork(item.project.id, item.work.n, 'desk');
+        el.appendChild(btn);
+      }
+    }
+    function fillProjects(el, rows, empty) {
+      if (!rows.length) { el.innerHTML = `<p class="empty">${empty}</p>`; return; }
+      el.innerHTML = '';
+      for (const p of rows) {
+        const st = statusOf(p);
+        const btn = document.createElement('button');
+        btn.className = 'row'; btn.type = 'button';
+        btn.innerHTML = `<span class="name">${escapeHtml(p.name)}</span><span class="status ${st.id}">${st.text}</span><span class="detail">${escapeHtml(detailOf(p))}</span>`;
+        btn.onclick = () => openProject(p.id);
+        el.appendChild(btn);
+      }
+    }
+    function createProject() {
+      state.empty = false;
+      const p = { id: 'p' + Date.now(), name: 'Sample: New engagement', closed: false, lastMovedDays: 0, chats: [], files: [], work: [], dropped: [] };
+      state.projects.unshift(p);
+      openProject(p.id);
+    }
+    function openProject(id) {
+      const p = projectById(id);
+      state.view = 'project'; state.projectId = id; state.showDropped = false;
+      state.section = p.work.length ? 'board' : (p.chats.length ? 'chats' : 'board');
+      render();
+    }
+    function openWork(projectId, n, origin) { state.sheet = { kind: 'work', projectId, n }; state.origin = origin; render(); }
+    function openCapture(capture) { state.sheet = { kind: 'capture', capture: capture || null, fromChat: false }; state.origin = state.view; render(); }
+
+    function renderProject(app) {
+      const p = projectById(state.projectId);
+      const wide = !state.phone;
+      const shown = wide ? columns : columns.filter((c) => c.id === state.column);
+      app.innerHTML = `<div class="bar"><button class="btn" type="button" id="backDesk">All projects</button><h1>${escapeHtml(p.name)}</h1></div>
+        <div class="tabs" id="tabs"></div>
+        <div id="section"></div>`;
+      $('backDesk').onclick = () => { state.view = 'desk'; render(); };
+      for (const tab of [['board', 'Board'], ['chats', 'Chats'], ['files', 'Files'], ['details', 'Details']]) {
+        const btn = document.createElement('button');
+        btn.className = 'tab'; btn.type = 'button'; btn.textContent = tab[1];
+        if (state.section === tab[0]) btn.setAttribute('aria-current', 'page');
+        btn.onclick = () => { state.section = tab[0]; render(); };
+        $('tabs').appendChild(btn);
+      }
+      const section = $('section');
+      if (state.section === 'chats') {
+        section.innerHTML = `<button class="btn primary" type="button" id="newChat">New chat</button><div class="list" id="chatList"></div>`;
+        $('newChat').onclick = () => { state.view = 'chat'; render(); };
+        if (!p.chats.length) $('chatList').innerHTML = '<p class="empty">No chats in this project. Start a chat to talk with a bot.</p>';
+        for (const chat of p.chats) {
+          const btn = document.createElement('button');
+          btn.className = 'row'; btn.type = 'button';
+          btn.innerHTML = `<span class="name">${escapeHtml(chat.title)}</span>${chat.tag ? `<span class="status needs">${chat.tag}</span>` : ''}`;
+          btn.onclick = () => { state.view = 'chat'; render(); };
+          $('chatList').appendChild(btn);
+        }
+        return;
+      }
+      if (state.section === 'files') {
+        section.innerHTML = p.files.length ? p.files.map((f) => `<div class="row"><span class="name">${escapeHtml(f)}</span></div>`).join('') : '<p class="empty">No file in this project. Upload a file to share it here.</p>';
+        return;
+      }
+      if (state.section === 'details') {
+        section.innerHTML = `<p>Shared instructions and files stay on this project. Repository setup lives here, not on the board.</p>
+          ${p.closed ? '<p>This project is closed. The board is read-only.</p>' : ''}
+          ${canManage() && !p.closed ? '<button class="btn danger" type="button" id="closeProject">Close project</button>' : ''}
+          ${canManage() && p.closed ? '<button class="btn primary" type="button" id="reopenProject">Reopen project</button>' : ''}`;
+        if ($('closeProject')) $('closeProject').onclick = () => { state.sheet = { kind: 'close', projectId: p.id }; render(); };
+        if ($('reopenProject')) $('reopenProject').onclick = () => { p.closed = false; render(); };
+        return;
+      }
+      section.innerHTML = `${p.closed ? '<p>This project is closed. Reopen it from Details to change work.</p>' : '<button class="btn primary" type="button" id="addWork">Add work</button>'}
+        ${!p.work.length ? '<p>Add work to plan this project.</p>' : ''}
+        ${wide ? '' : `<label>Column<select id="colPick">${columns.map((c) => `<option value="${c.id}" ${c.id === state.column ? 'selected' : ''}>${c.name} (${count(p, c.id)})</option>`).join('')}</select></label>`}
+        <div class="board" id="board"></div>
+        <button class="btn" type="button" id="dropToggle">${state.showDropped ? 'Show board' : 'Show dropped work'}</button>
+        <div class="list ${state.showDropped ? '' : 'hidden'}" id="dropped"></div>`;
+      if ($('addWork')) $('addWork').onclick = () => openWork(p.id, 0, 'project');
+      if ($('colPick')) $('colPick').onchange = (e) => { state.column = e.target.value; render(); };
+      $('dropToggle').onclick = () => { state.showDropped = !state.showDropped; render(); };
+      if (state.showDropped) {
+        if (!p.dropped.length) $('dropped').innerHTML = '<p class="empty">No dropped work.</p>';
+        for (const w of p.dropped) $('dropped').innerHTML += `<div class="row"><span class="name">${workKey(w.n)} ${escapeHtml(w.title)}</span><span class="detail">Dropped</span></div>`;
+      }
+      for (const col of shown) {
+        const wrap = document.createElement('div');
+        wrap.className = 'col';
+        wrap.innerHTML = `<h2>${col.name}</h2>`;
+        const items = p.work.filter((w) => w.col === col.id);
+        if (!items.length) wrap.innerHTML += '<p class="empty">No work here.</p>';
+        for (const w of items) {
+          const btn = document.createElement('button');
+          btn.className = 'row'; btn.type = 'button';
+          const wait = unfinished(p, w).length ? `<span class="detail">Waiting on ${unfinished(p, w).map(workKey).join(', ')}</span>` : '';
+          btn.innerHTML = `<span class="name">${workKey(w.n)} ${escapeHtml(w.title)}</span>
+            ${w.live ? '<span class="live">Working now</span>' : ''}
+            ${w.review ? '<span class="status needs">Needs review</span>' : ''}
+            ${w.col === 'blocked' ? `<span class="status blocked">${escapeHtml(w.blocked)}</span>` : ''}
+            ${wait}
+            <span class="detail">${w.who ? escapeHtml(w.who) : 'Unassigned'}</span>`;
+          btn.onclick = () => openWork(p.id, w.n, 'project');
+          wrap.appendChild(btn);
+        }
+        $('board').appendChild(wrap);
+      }
+    }
+
+    function renderChat(app) {
+      app.innerHTML = `<div class="bar"><button class="btn" type="button" id="backChat">Back</button><h1>${escapeHtml(state.chat.title)}</h1></div>
+        <p>${escapeHtml(state.chat.note)}</p>
+        <p class="status needs">Approval</p>
+        <div class="bar">
+          <button class="btn primary" type="button" id="captureChat">Capture</button>
+          <button class="btn" type="button" id="fileChat">Add to project</button>
+        </div>`;
+      $('backChat').onclick = () => { state.view = state.origin === 'project' ? 'project' : 'desk'; render(); };
+      $('captureChat').onclick = () => { state.sheet = { kind: 'capture', capture: null, fromChat: true }; render(); };
+      $('fileChat').onclick = () => { state.sheet = { kind: 'capture', capture: { id: 'chat', body: state.chat.note, source: 'Chat' }, fromChat: true }; render(); };
+    }
+
+    function renderSheet(app) {
+      if (state.sheet.kind === 'capture') return renderCaptureSheet(app);
+      if (state.sheet.kind === 'close') return renderCloseSheet(app);
+      const p = projectById(state.sheet.projectId);
+      const creating = state.sheet.n === 0;
+      const w = creating ? { n: 0, title: '', body: '', col: 'planned', who: '', blocked: '', review: false, reviewer: '', summary: '', parents: [], comments: [] } : p.work.find((x) => x.n === state.sheet.n);
+      const terminal = !creating && (w.col === 'complete' || p.closed);
+      const waiting = creating ? [] : unfinished(p, w);
+      app.innerHTML = `<div class="bar"><h1>${creating ? 'Add work' : workKey(w.n)}</h1></div>
+        <div class="sheet">
+          <p class="detail">${escapeHtml(p.name)}</p>
+          ${terminal ? `<p class="name">${escapeHtml(w.title)}</p><p>${escapeHtml(w.body)}</p><p>${w.summary ? escapeHtml(w.summary) : 'Complete'}</p>` : `
+            <label>Title<input id="wTitle" value="${escapeHtml(w.title)}"></label>
+            <label>Description<textarea id="wBody">${escapeHtml(w.body)}</textarea></label>
+            ${creating ? '' : `
+              <label>Assignee<select id="wWho"><option value="">Unassigned</option>${people.concat(bots).map((n) => `<option ${n === w.who ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+              <p class="detail">Prerequisites: ${w.parents.length ? w.parents.map(workKey).join(', ') : 'None'}</p>
+              ${waiting.length ? `<p class="status needs">Waiting on ${waiting.map(workKey).join(', ')}. Start is unavailable.</p>` : ''}
+              ${w.live ? '<p class="live">Working now. Changing this item can stop the bot.</p><button class="btn" type="button" id="openRun">Open run</button>' : ''}
+              ${w.publication ? `<p class="status needs">Bot report waiting for you</p><p>${escapeHtml(w.publication.text)}</p><button class="btn primary" type="button" id="approvePub">Approve report</button><button class="btn" type="button" id="refusePub">Refuse report</button>` : ''}
+              ${w.review && w.reviewer === 'You' && !w.publication ? '<button class="btn" type="button" id="acceptReview">Accept review</button><button class="btn" type="button" id="changesReview">Request changes</button>' : ''}
+              ${w.col !== 'blocked' && w.col !== 'complete' ? '<label>Blocked reason<input id="wBlocked" value=""></label><button class="btn" type="button" id="blockWork">Block work</button>' : ''}
+              ${w.col === 'blocked' ? `<p class="status blocked">${escapeHtml(w.blocked)}</p><button class="btn" type="button" id="unblock">Unblock work</button>` : ''}
+              ${w.col !== 'complete' ? '<label>Completion summary<textarea id="wSummary"></textarea></label><button class="btn" type="button" id="completeWork">Complete work</button>' : ''}
+              ${w.col === 'planned' && w.who === 'Sample bot' && !waiting.length && !p.closed ? '<button class="btn" type="button" id="startBot">Start bot</button>' : ''}
+              ${!p.closed ? '<button class="btn danger" type="button" id="dropWork">Drop work</button>' : ''}
+              <label>Comment<textarea id="wComment"></textarea></label>
+              <button class="btn" type="button" id="addComment">Post comment</button>
+              ${w.comments.map((c) => `<p>${escapeHtml(c)}</p>`).join('')}
+            `}
+          `}
+          <p class="error hidden" id="sheetError"></p>
+          <div class="bar">
+            <button class="btn" type="button" id="closeSheet">Close</button>
+            ${terminal || p.closed ? '' : `<button class="btn primary" type="button" id="saveWork">${creating ? 'Create work' : 'Save work'}</button>`}
+          </div>
+        </div>`;
+      $('closeSheet').onclick = closeSheet;
+      if ($('saveWork')) $('saveWork').onclick = () => saveWork(p, w, creating);
+      if ($('startBot')) $('startBot').onclick = () => { w.col = 'working'; w.live = true; p.lastMovedDays = 0; state.column = 'working'; closeSheet(); };
+      if ($('unblock')) $('unblock').onclick = () => { w.col = w.resume || 'working'; w.blocked = ''; p.lastMovedDays = 0; state.column = w.col; closeSheet(); };
+      if ($('blockWork')) $('blockWork').onclick = () => {
+        const reason = $('wBlocked').value.trim();
+        if (!reason) return showError('Add a blocked reason.');
+        w.resume = w.col === 'planned' ? 'planned' : 'working'; w.col = 'blocked'; w.blocked = reason; w.live = false; p.lastMovedDays = 0; state.column = 'blocked'; closeSheet();
+      };
+      if ($('completeWork')) $('completeWork').onclick = () => {
+        const summary = $('wSummary').value.trim();
+        if (!summary) return showError('Add a completion summary.');
+        w.col = 'complete'; w.summary = summary; w.review = false; w.live = false; w.publication = null; p.lastMovedDays = 0; state.column = 'complete'; closeSheet();
+      };
+      if ($('dropWork')) $('dropWork').onclick = () => { p.work = p.work.filter((x) => x.n !== w.n); p.dropped.push({ n: w.n, title: w.title }); p.lastMovedDays = 0; closeSheet(); };
+      if ($('acceptReview')) $('acceptReview').onclick = () => { w.review = false; closeSheet(); };
+      if ($('changesReview')) $('changesReview').onclick = () => { w.review = false; w.comments.push('Sample: requested changes.'); closeSheet(); };
+      if ($('approvePub')) $('approvePub').onclick = () => { w.review = true; w.reviewer = 'You'; w.publication = null; w.live = false; closeSheet(); };
+      if ($('refusePub')) $('refusePub').onclick = () => { w.publication = null; w.live = false; w.col = 'blocked'; w.resume = 'working'; w.blocked = 'Sample: report refused. Check the run before requesting work again.'; closeSheet(); };
+      if ($('addComment')) $('addComment').onclick = () => { const t = $('wComment').value.trim(); if (t) { w.comments.push(t); render(); } };
+      if ($('openRun')) $('openRun').onclick = () => { state.sheet = null; state.view = 'chat'; render(); };
+    }
+
+    function saveWork(p, w, creating) {
+      const title = $('wTitle').value.trim();
+      if (!title) return showError('Add a title.');
+      p.lastMovedDays = 0;
+      if (creating) {
+        const n = Math.max(0, ...p.work.map((x) => x.n), ...p.dropped.map((x) => x.n)) + 1;
+        p.work.push({ n, title, body: $('wBody').value.trim(), col: 'planned', who: '', summary: '', review: false, reviewer: '', blocked: '', resume: null, parents: [], comments: [] });
+        state.column = 'planned';
+      } else {
+        if (w.live && !confirm('Save and stop the bot on this item?')) return;
+        w.title = title; w.body = $('wBody').value.trim(); w.who = $('wWho').value; w.live = false;
+      }
+      closeSheet();
+    }
+    function showError(text) { $('sheetError').textContent = text; $('sheetError').classList.remove('hidden'); }
+    function closeSheet() {
+      state.sheet = null;
+      if (state.origin === 'project') state.view = 'project';
+      else if (state.view !== 'chat') state.view = 'desk';
+      render();
+    }
+
+    function renderCaptureSheet(app) {
+      const c = state.sheet.capture;
+      const open = openProjects();
+      app.innerHTML = `<div class="sheet">
+        <h1>${c ? 'File capture' : 'Add capture'}</h1>
+        <label>Capture<textarea id="cBody">${c ? escapeHtml(c.body) : (state.sheet.fromChat ? escapeHtml(state.chat.note) : '')}</textarea></label>
+        ${c ? `<p>Filing shares the title and body with every member of this space.</p>
+          <label>Shared title<input id="cTitle" value="${escapeHtml((c.body || '').slice(0, 80))}"></label>
+          <label>File on project<select id="cProject"><option value="">Choose a project</option>${open.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('')}</select></label>` : ''}
+        <p class="error hidden" id="sheetError"></p>
+        <div class="bar">
+          <button class="btn" type="button" id="closeSheet">Close</button>
+          ${c && c.id !== 'chat' ? '<button class="btn" type="button" id="discardCapture">Discard capture</button>' : ''}
+          <button class="btn primary" type="button" id="saveCapture">${c ? 'File on project' : 'Save capture'}</button>
+        </div>
+      </div>`;
+      $('closeSheet').onclick = closeSheet;
+      if ($('discardCapture')) $('discardCapture').onclick = () => {
+        if (!confirm('Discard this capture?')) return;
+        state.captures = state.captures.filter((x) => x.id !== c.id);
+        closeSheet();
+      };
+      $('saveCapture').onclick = () => {
+        const body = $('cBody').value.trim();
+        if (!body) return showError('Add a capture.');
+        if (!c) {
+          state.captures.push({ id: 'c' + Date.now(), body, source: state.sheet.fromChat ? 'Chat' : 'Desk' });
+          closeSheet();
+          return;
+        }
+        if (!open.length) return showError(canManage() ? 'Create or reopen a project before filing.' : 'Ask an admin to create a project before filing.');
+        const projectId = $('cProject').value;
+        const title = $('cTitle').value.trim();
+        if (!projectId) return showError('Choose a project.');
+        if (!title) return showError('Add a shared title.');
+        const p = projectById(projectId);
+        const n = Math.max(0, ...p.work.map((x) => x.n), ...p.dropped.map((x) => x.n)) + 1;
+        p.work.push({ n, title, body, col: 'planned', who: '', summary: '', review: false, reviewer: '', blocked: '', resume: null, parents: [], comments: [] });
+        p.lastMovedDays = 0;
+        if (c.id !== 'chat') state.captures = state.captures.filter((x) => x.id !== c.id);
+        state.view = 'project'; state.projectId = p.id; state.section = 'board'; state.column = 'planned'; state.origin = 'project';
+        state.sheet = null; render();
+      };
+    }
+
+    function renderCloseSheet(app) {
+      const p = projectById(state.sheet.projectId);
+      const open = p.work.filter((w) => w.col !== 'complete').length;
+      const live = p.work.filter((w) => w.live).length;
+      app.innerHTML = `<div class="sheet">
+        <h1>Close ${escapeHtml(p.name)}?</h1>
+        <p>${open} open item${open === 1 ? '' : 's'}. ${live} live bot run${live === 1 ? '' : 's'} will stop. The board stays readable and leaves the daily scan.</p>
+        <div class="bar">
+          <button class="btn" type="button" id="keepOpen">Keep open</button>
+          <button class="btn danger" type="button" id="confirmClose">Close project</button>
+        </div>
+      </div>`;
+      $('keepOpen').onclick = closeSheet;
+      $('confirmClose').onclick = () => {
+        p.closed = true;
+        p.work.forEach((w) => { w.live = false; w.publication = null; });
+        state.sheet = null; state.view = 'desk'; render();
+      };
+    }
+
+    $('modeBtn').onclick = () => { state.mode = state.mode === 'dark' ? 'light' : 'dark'; render(); };
+    $('widthBtn').onclick = () => { state.phone = !state.phone; render(); };
+    $('emptyBtn').onclick = () => { state.empty = !state.empty; state.view = 'desk'; state.sheet = null; render(); };
+    $('memberBtn').onclick = () => { state.member = !state.member; render(); };
+    $('policyBtn').onclick = () => { state.boardsOff = !state.boardsOff; state.view = 'desk'; state.sheet = null; render(); };
+    $('errorBtn').onclick = () => { state.failed = !state.failed; render(); };
+    $('chatBtn').onclick = () => { state.view = 'chat'; state.origin = 'desk'; state.sheet = null; render(); };
+    render();
+    readHash();
+  </script>
+</body>
+</html>
