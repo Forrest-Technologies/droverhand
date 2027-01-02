@@ -3011,7 +3011,7 @@
                 const selected = p.list.find((m) => m.id === milestone);
                 const rows = groups[filter] || (selected ? selected.items : items(p));
                 const outline = filter
-                    ? `<section class="stack"><div class="bar"><h3>${filter}</h3>${link('Clear filter', 'clear')}</div><div>${join(rows, (w, i) => `<small class="${filter === 'Longest chain' && !i ? 'warn' : ''}">${filter === 'Longest chain' ? (i ? i + 1 + '. ' : 'First unresolved prerequisite / ') : ''}${esc(parent(p, w)?.title || 'Unplaced')}</small>${workRow(w)}`) || '<p>No matching open items.</p>'}</div></section>`
+                    ? `<section class="stack"><div class="bar"><h3>${esc(filter)}</h3>${link('Clear filter', 'clear')}</div><div>${join(rows, (w, i) => `<small class="${filter === 'Longest chain' && !i ? 'warn' : ''}">${filter === 'Longest chain' ? (i ? i + 1 + '. ' : 'First unresolved prerequisite / ') : ''}${esc(parent(p, w)?.title || 'Unplaced')}</small>${workRow(w)}`) || '<p>No matching open items.</p>'}</div></section>`
                     : `<div class="track">${join(selected ? [selected] : p.list, (m) => `<section class="event stack"><div class="bar"><h3 class="large">${esc(m.title)}</h3><span class="cluster">${m === current(p) ? badge('Current') : ''}${m === launch(p) ? badge('Launch') : ''}${m.date || 'No target'}</span></div><p>${esc(m.outcome)}</p>${meter(p, m)}<details ${selected || m === current(p) ? 'open' : ''}><summary>Readiness criteria</summary>${checks(m)}</details><div>${join(m.items, workRow)}</div></section>`)}${!selected && p.unplaced.length ? `<section><h3>Unplaced</h3>${join(p.unplaced, workRow)}</section>` : ''}</div>`;
                 return `<div class="stack"><div class="bar"><h2 class="title">Plan</h2><nav aria-label="Plan view">${join(['Outline', 'Board'], (v) => tab(v, 'go:' + v, v === view))}</nav>
  <label>Milestone<select id="milestone"><option value="0">All milestones</option>${join(p.list, (m) => `<option value="${m.id}" ${selected === m ? 'selected' : ''}>${esc(m.title)}</option>`)}</select></label></div>
@@ -3057,7 +3057,7 @@
                           ? join(p.decisions, (_, i) => decisionLink(i)) ||
                             '<p>Record an answer as a decision to keep it here.</p>'
                           : `${p.doc ? `<section>${`<h3>Recovery policy</h3><p>${esc(p.doc)}</p><small>Version ${p.docVersion}</small>${pinned().pin === p.docVersion ? badge('Criterion confirmed', 'ok') : link('Updated since confirmed — View diff', 'diff')}${link('Edit page', 'native')}`}</section>` : ''}${p.path ? `<section><h3>Repository docs</h3>${docLink()}</section>` : ''}${!p.doc && !p.path ? '<p>No documents linked yet.</p>' : ''}`;
-                return `<div class="group doc"><div class="bar"><h2 class="title">Book</h2><nav aria-label="Book pages">${join(['Brief', 'Decisions', 'Docs'], (v) => tab(v, 'go:' + v, v === view))}</nav></div><article class="stack"><h2>${view}</h2><small>Shared in ${esc(p.space)}</small>${body}</article></div>`;
+                return `<div class="group doc"><div class="bar"><h2 class="title">Book</h2><nav aria-label="Book pages">${join(['Brief', 'Decisions', 'Docs'], (v) => tab(v, 'go:' + v, v === view))}</nav></div><article class="stack"><h2>${esc(view)}</h2><small>Shared in ${esc(p.space)}</small>${body}</article></div>`;
             }
             const chats = (includePackets = true) =>
                 join(p.chats, ([title, _, shared], i) =>
@@ -3282,6 +3282,8 @@
                     <small>Teammates see “Working · External build active” only. Session links, transcripts and unpublished results stay private.</small>`;
             }
             function compose(mode) {
+                const safeMode = ['steer', 'follow_up', 'block', 'cancel'].find((m) => m === mode);
+                if (!safeMode) return;
                 const build = session(selected);
                 const [title, label, hint, action] = {
                     steer: [
@@ -3308,12 +3310,12 @@
                         'Stop this turn and move the card to Blocked. The branch is kept.',
                         'Interrupt build',
                     ],
-                }[mode];
+                }[safeMode];
                 sheet(
                     title,
                     `<h3>${esc(selected.title)}</h3><div class="buildNote tight">${bench(build)}${workspace(build)}</div>
                     <p>${esc(hint)}</p>${field('message', label, '', true)}
-                    ${button(action, 'deliver:' + mode, 'primary')}${button('Back to work', 'inspectBuild')}`,
+                    ${button(action, 'deliver:' + safeMode, 'primary')}${button('Back to work', 'inspectBuild')}`,
                 );
             }
             function deliver(mode) {
@@ -3923,7 +3925,7 @@
                     Chats: () => '<h2>Chats</h2>' + chats(),
                     Files: () => '<h2>Files</h2>' + files(),
                 };
-                return `<div class="shell"><aside class="side stack"><div>${link(icon('back') + lastHome, 'back')}</div><div class="identity tight"><h1>${esc(p.name)}</h1><small>${esc(p.space)}</small></div>
+                return `<div class="shell"><aside class="side stack"><div>${link(icon('back') + esc(lastHome), 'back')}</div><div class="identity tight"><h1>${esc(p.name)}</h1><small>${esc(p.space)}</small></div>
  ${p.phase === 'Closed' ? '' : `<nav aria-label="Project">${join(tabs, (t) => tab(t, 'go:' + ({ Plan: 'Outline', Book: 'Brief' }[t] || t), t === section, icon(t)))}</nav>`}</aside><section>${render[view]()}</section></div>`;
             }
             function paint(move = true) {
@@ -3935,10 +3937,35 @@
                     window.scrollTo(0, 0);
                 }
             }
+            const allowedViews = [
+                'Portfolio',
+                'Horizon',
+                'Overview',
+                'Outline',
+                'Board',
+                'Brief',
+                'Decisions',
+                'Docs',
+                'Packet',
+                'History',
+                'Chats',
+                'Files',
+            ];
+            const allowedFilters = [
+                ...sizes,
+                'Open questions',
+                'Longest chain',
+                'Unassigned',
+                'Blocked',
+            ];
+            const allowedExpands = ['needs', 'attention', 'assigned', 'ideas', 'horizon', 'flight'];
+            const allowedSkips = ['projects', 'ideas', 'needs'];
             function go(to) {
+                const safeView = allowedViews.find((v) => v === to);
+                if (!safeView) return;
                 dialog.close();
-                view = to;
-                if (to === 'Packet') packet.jumped = false;
+                view = safeView;
+                if (safeView === 'Packet') packet.jumped = false;
                 paint();
             }
             function refresh(key) {
@@ -3994,12 +4021,15 @@
                     case 'close':
                         dialog.close();
                         break;
-                    case 'filter':
-                        filter = filter === arg ? '' : arg;
+                    case 'filter': {
+                        const safeFilter = allowedFilters.find((f) => f === arg);
+                        if (!safeFilter) break;
+                        filter = filter === safeFilter ? '' : safeFilter;
                         milestone = 0;
                         view = 'Outline';
-                        refresh(key);
+                        refresh('filter:' + safeFilter);
                         break;
+                    }
                     case 'clear':
                         filter = '';
                         paint();
@@ -4018,15 +4048,21 @@
                         $('screen').value = 'Portfolio';
                         paint();
                         break;
-                    case 'expand':
-                        if (expanded.has(arg)) expanded.delete(arg);
-                        else expanded.add(arg);
-                        refresh(key);
+                    case 'expand': {
+                        const safeExpand = allowedExpands.find((k) => k === arg);
+                        if (!safeExpand) break;
+                        if (expanded.has(safeExpand)) expanded.delete(safeExpand);
+                        else expanded.add(safeExpand);
+                        refresh('expand:' + safeExpand);
                         break;
-                    case 'skip':
-                        $(arg).focus({ preventScroll: true });
-                        $(arg).scrollIntoView();
+                    }
+                    case 'skip': {
+                        const safeSkip = allowedSkips.find((id) => id === arg);
+                        if (!safeSkip) break;
+                        $(safeSkip).focus({ preventScroll: true });
+                        $(safeSkip).scrollIntoView();
                         break;
+                    }
                     case 'project':
                         p = q;
                         if (p.capture && !p.brief && !p.packets[0].closed) openPacket(p, p.packets[0]);
