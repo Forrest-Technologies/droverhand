@@ -1,6 +1,6 @@
 # 0073. A project can have one shared board
 
-- Status: Accepted
+- Status: Superseded by [0077](0077-project-board-is-the-four-column-plan.md)
 - Date: 2026-12-26
 - Source: [Issue 2174](https://github.com/Forrest-Technologies/droverhand/issues/2174)
 
