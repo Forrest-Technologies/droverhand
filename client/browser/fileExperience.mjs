@@ -226,6 +226,11 @@ async function check(page, origin, width, mode) {
     assert.equal(frames, configured ? 1 : 0)
     const field = page.getByTestId('chat-composer')
     await field.fill('Keep this draft')
+    await act('Open ' + html.name)
+    await button('Close file').waitFor()
+    await act('Close file')
+    await field.waitFor()
+    assert.equal(await field.inputValue(), 'Keep this draft')
     async function transfer(type, names) {
         return field.evaluate((node, { type, names }) => {
             const data = new DataTransfer()

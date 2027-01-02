@@ -1924,16 +1924,6 @@ export default function Chat({
         ],
     )
 
-    if (preview)
-        return (
-            <FilePreview
-                file={preview}
-                request={request}
-                close={() => setPreview(undefined)}
-                actions={<ShareFile key={preview.id} file={preview} />}
-            />
-        )
-
     const header = (dial?: React.ReactNode) => (
         <View
             style={[
@@ -2038,7 +2028,14 @@ export default function Chat({
                 setMetrics((previous) => (sameViewportMetrics(previous, next) ? previous : next))
             }}
         >
-            {selected && (
+            {/* Preview used to replace this tree and unmount ChatComposer, which owns the draft. */}
+            <View
+                style={[s.fill, !!preview && { display: 'none' }]}
+                pointerEvents={preview ? 'none' : 'auto'}
+                accessibilityElementsHidden={!!preview}
+                importantForAccessibility={preview ? 'no-hide-descendants' : 'auto'}
+            >
+                {selected && (
                 <MessagePanel
                     message={selected}
                     {...{ removed, forked, messages, run, request }}
@@ -2553,7 +2550,16 @@ export default function Chat({
                     onCheckUnconfirmed={onCheckUnconfirmed}
                     onSend={handleSend}
                 />
+                </View>
             </View>
+            {preview && (
+                <FilePreview
+                    file={preview}
+                    request={request}
+                    close={() => setPreview(undefined)}
+                    actions={<ShareFile key={preview.id} file={preview} />}
+                />
+            )}
         </View>
     )
 }
