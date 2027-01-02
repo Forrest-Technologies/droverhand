@@ -86,7 +86,12 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0070](0070-a-quiet-routines-card-is-answered-in-the-main-conversation.md) | A quiet routine's card is answered in the main conversation | Proposed in its pull request, amends 0069 |
 | [0071](0071-an-approval-for-fifteen-minutes-outlasts-the-screen-it-was-given-for.md) | An approval for fifteen minutes outlasts the screen it was given for | Accepted; extends 0063 and 0064 |
 | [0072](0072-mem0-is-the-memory-service-that-ships.md) | Mem0 is the memory service that ships | Accepted in the Wave 67 plan |
-| [0073](0073-optional-project-boards.md) | A project can have one shared board | Accepted |
+| [0073](0073-optional-project-boards.md) | A project can have one shared board | Superseded by 0077 |
 | [0074](0074-board-run-ownership.md) | Board work uses ordinary runs | Accepted |
 | [0075](0075-repository-events.md) | Compiled forge adapters supply repository events | Accepted |
 | [0076](0076-the-direct-android-apk-is-signed-with-the-play-upload-key.md) | The direct Android APK is signed with the Play upload key | Accepted; supplements 0045 |
+| [0077](0077-project-board-is-the-four-column-plan.md) | The project board is the four-column plan | Accepted; extends 0016; supersedes 0073 |
+| [0078](0078-dedicated-project-book-repo-identity-and-async-proposals.md) | A project owns a dedicated Book, repository identity stays separate from event binding, and crew proposals stay private until accepted | Accepted; amends 0016 narrowly for member-editable Book pages; extends 0074 and 0075; upholds 0032 and 0033 |
+| [0079](0079-external-build-agents-protocol-and-boundaries.md) | External build agents run behind DroverHand's protocol, outside the bot-runtime boundary | Accepted; delineates from 0037; upholds 0002, 0006, 0040, 0056, and 0074 |
+| [0080](0080-cross-space-focus-and-client-merged-portfolio.md) | Cross-space focus is user-owned, and All-spaces Portfolio is merged in the client | Accepted; upholds 0002, 0003, and 0056 |
+| [0081](0081-projects-hub-visual-departures-from-design-md.md) | Projects may use two narrow visual departures from DESIGN.md | Accepted; narrow exception to DESIGN.md and 0061 |
