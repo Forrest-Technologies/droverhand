@@ -50,7 +50,7 @@ def _app_no_db() -> FastAPI:
 def test_every_v1_openapi_operation_is_registered_on_the_python_server() -> None:
     spec = json.loads(OPENAPI_V1.read_bytes())
     assert spec["openapi"] == "3.2.0"
-    assert spec["info"]["version"] == "1.10.0"
+    assert spec["info"]["version"] == "1.11.0"
 
     contract_ops = {
         (method.upper(), _shape(path))
@@ -484,3 +484,258 @@ def test_your_chats_share_the_optional_thread_marker() -> None:
     summary = spec["components"]["schemas"]["ThreadSummary"]
     assert summary["properties"]["isYours"]["type"] == "boolean"
     assert "isYours" not in summary["required"]
+
+
+def _schema(spec: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    if "$ref" in schema:
+        name = schema["$ref"].rsplit("/", 1)[-1]
+        found = spec["components"]["schemas"][name]
+        assert isinstance(found, dict)
+        return found
+    return schema
+
+
+def _check(spec: dict[str, Any], schema: dict[str, Any], value: object, path: str) -> None:
+    schema = _schema(spec, schema)
+    if "anyOf" in schema:
+        errors: list[str] = []
+        for option in schema["anyOf"]:
+            try:
+                _check(spec, option, value, path)
+                return
+            except AssertionError as exc:
+                errors.append(str(exc))
+        raise AssertionError(path + ": " + "; ".join(errors))
+    if "oneOf" in schema:
+        matched = 0
+        errors = []
+        for option in schema["oneOf"]:
+            try:
+                _check(spec, option, value, path)
+                matched += 1
+            except AssertionError as exc:
+                errors.append(str(exc))
+        assert matched == 1, path + ": " + "; ".join(errors)
+        return
+    if value is None:
+        types = schema.get("type")
+        allowed = types if isinstance(types, list) else [types]
+        assert (
+            "null" in allowed
+            or schema.get("enum") == [None]
+            or (isinstance(schema.get("enum"), list) and None in schema["enum"])
+        ), path
+        return
+    if "enum" in schema:
+        assert value in schema["enum"], path
+    types = schema.get("type")
+    if types:
+        allowed = types if isinstance(types, list) else [types]
+        kind = {
+            str: "string",
+            int: "integer",
+            float: "number",
+            bool: "boolean",
+            list: "array",
+            dict: "object",
+        }[type(value)]
+        assert kind in allowed or (kind == "integer" and "number" in allowed), path
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _check(spec, schema.get("items", {}), item, f"{path}[{index}]")
+    if isinstance(value, dict):
+        for field in schema.get("required", []):
+            assert field in value, f"{path} missing {field}"
+        for field, child in value.items():
+            if field in schema.get("properties", {}):
+                _check(spec, schema["properties"][field], child, f"{path}.{field}")
+
+
+def test_stage_1a_payloads_match_v1() -> None:
+    spec = json.loads(OPENAPI_V1.read_bytes())
+    schemas = spec["components"]["schemas"]
+    planned = {
+        "number": 1,
+        "revision": 1,
+        "title": "Plan",
+        "stage": "planned",
+        "blocked": "",
+        "memberId": None,
+        "botId": None,
+        "resumeStage": None,
+        "needsReview": False,
+        "reviewUserId": None,
+        "reviewRequestedAt": None,
+        "reviewRequestedBy": None,
+        "hasLiveRun": False,
+        "liveRunId": None,
+        "liveThreadId": None,
+        "assigneeUnavailable": False,
+        "body": "",
+        "summary": "",
+        "parents": [],
+        "comments": [],
+        "more": False,
+    }
+    blocked = {**planned, "stage": "blocked", "blocked": "Wait", "resumeStage": "planned"}
+    complete = {**planned, "stage": "complete", "summary": "Shipped"}
+    _check(spec, schemas["ProjectBoardCardView"], planned, "planned")
+    _check(spec, schemas["ProjectBoardCardView"], blocked, "blocked")
+    _check(spec, schemas["ProjectBoardCardView"], complete, "complete")
+    _check(
+        spec,
+        schemas["ProjectBoardNewCard"],
+        {"requestId": str(uuid4()), "title": "Hold", "body": "", "blocked": "Wait"},
+        "new-blocked",
+    )
+    _check(
+        spec,
+        schemas["FileWorkResult"],
+        {
+            "capture": {
+                "id": str(uuid4()),
+                "body": "Note",
+                "source": "chat",
+                "sourceRef": str(uuid4()),
+                "isIdea": False,
+                "filedAt": None,
+                "filedProjectId": None,
+                "filedNumber": None,
+                "discardedAt": None,
+                "createdAt": "2027-01-02T00:00:00+00:00",
+            }
+        },
+        "capture-branch",
+    )
+    _check(spec, schemas["FileWorkResult"], {"card": planned}, "card-branch")
+    assert planned["memberId"] is None and planned["botId"] is None
+    assert planned["resumeStage"] is None
+    _check(
+        spec,
+        schemas["ProjectsDesk"],
+        {
+            "needsYou": [],
+            "myWork": [],
+            "inFlight": [],
+            "closedCount": 0,
+            "closedProjects": [],
+            "captures": [],
+            "quietDays": 7,
+            "repositoriesAllowed": False,
+        },
+        "desk",
+    )
+    _check(
+        spec,
+        schemas["ProjectBoardBoardView"],
+        {
+            "repositoriesAllowed": True,
+            "members": [],
+            "cards": [],
+            "droppedCount": 0,
+            "closedAt": None,
+        },
+        "board",
+    )
+    _check(
+        spec,
+        schemas["BoardGitSource"],
+        {
+            "id": str(uuid4()),
+            "name": "github/sample",
+            "finishMerge": False,
+            "reviewBotId": None,
+            "automationEnabled": False,
+        },
+        "source",
+    )
+
+
+@pytest.mark.asyncio
+async def test_stage_1a_http_responses_match_v1(app_pool: DatabasePool) -> None:
+    spec = json.loads(OPENAPI_V1.read_bytes())
+    schemas = spec["components"]["schemas"]
+    owner = await Accounts(app_pool).create_first(
+        "owner@contracts.test", "Owner", secrets.token_urlsafe(24)
+    )
+    tickets = Tickets([Fernet.generate_key()])
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        base_url="https://localhost",
+        headers={"authorization": "Bearer " + tickets.issue("access", owner)},
+    ) as client:
+        space = (await client.get("/api/session")).json()["spaces"][0]["id"]
+        project = (
+            (await client.post(f"/api/spaces/{space}/projects", json={"name": "Hub"}))
+            .raise_for_status()
+            .json()["id"]
+        )
+        model, bot = uuid4(), uuid4()
+        from drover.data import TenantContext, TenantScope
+
+        async with TenantScope(
+            app_pool.raw_pool, TenantContext(UUID(space), owner.user_id)
+        ).begin() as work:
+            await work.connection.execute(
+                """INSERT INTO model_connections(id,space_id,name,kind,auth_kind,credential_scope,status)
+                   VALUES($1,$2,'Sample','openai','none','space','ready')""",
+                model,
+                UUID(space),
+            )
+            await work.connection.execute(
+                """INSERT INTO bots(id,space_id,name,handle,description_for_bots,instructions,
+                   model_connection_id,model,sandbox_policy,sandbox_settings,status,depth,created_by_user_id)
+                   VALUES($1,$2,'Writer','writer','','',$3,'model','private','{}','active',0,$4)""",
+                bot,
+                UUID(space),
+                model,
+                owner.user_id,
+            )
+            await work.commit()
+        thread = (
+            (
+                await client.post(
+                    f"/api/spaces/{space}/bots/{bot}/threads", json={"title": "Private"}
+                )
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        captured = (
+            (
+                await client.post(
+                    f"/api/spaces/{space}/threads/{thread}/file-work",
+                    json={"requestId": str(uuid4()), "body": "Private note"},
+                )
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert set(captured) == {"capture"}
+        _check(spec, schemas["FileWorkResult"], captured, "http-capture")
+        filed = (
+            (
+                await client.post(
+                    f"/api/spaces/{space}/threads/{thread}/file-work",
+                    json={
+                        "requestId": str(uuid4()),
+                        "body": "Ship notes",
+                        "projectId": project,
+                        "title": "Launch notes",
+                    },
+                )
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert set(filed) == {"card"}
+        assert filed["card"]["memberId"] is None
+        assert filed["card"]["botId"] is None
+        assert filed["card"]["resumeStage"] is None
+        _check(spec, schemas["FileWorkResult"], filed, "http-card")
+        desk = (await client.get(f"/api/spaces/{space}/projects/desk")).raise_for_status().json()
+        _check(spec, schemas["ProjectsDesk"], desk, "http-desk")
+        settings = (
+            (await client.get(f"/api/spaces/{space}/projects/settings")).raise_for_status().json()
+        )
+        _check(spec, schemas["ProjectSettings"], settings, "http-settings")

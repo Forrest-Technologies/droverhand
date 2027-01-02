@@ -32,7 +32,7 @@ MATRIX = (
     ("AllowGitHostEvents", "false", "false"),
     ("MaxBoardRepositories", "25", "5"),
     ("MaxBoardEvents", "25000", "2500"),
-    ("AllowProjectBoards", "false", "false"),
+    ("AllowProjectBoards", "true", "false"),
     ("MaxBoardCardsPerProject", "500", "100"),
     ("AllowPrivateAddresses", "true", "false"),
     ("MaxModelListBytes", "8388608", "2097152"),

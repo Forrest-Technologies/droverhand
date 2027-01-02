@@ -367,7 +367,11 @@ async def test_child_board_grants_need_policy_and_keep_approval(
         "instructions": "Plan work.",
         "tools": ["board.report"],
     }
-    assert (await _call(app_pool, seed, claim, "crew.add", args)).is_error
+    off = Policy.resolve(overrides={"AllowProjectBoards": "false"})
+    async with TenantScope(
+        app_pool.raw_pool, TenantContext(seed.space, claim.user)
+    ).begin() as work:
+        assert (await crew_change(work, app_pool, claim, off, "crew.add", args)).is_error
     policy = Policy.resolve(overrides={"AllowProjectBoards": "true"})
     scope = TenantScope(app_pool.raw_pool, TenantContext(seed.space, claim.user))
     async with scope.begin() as work:

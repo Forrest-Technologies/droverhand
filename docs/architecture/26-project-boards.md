@@ -1,23 +1,32 @@
 # 26. Project boards
 
-This is the design for optional shared work in Projects. The [tracker](../capabilities.md) records delivery.
-[Project ownership](../adr/0016-projects-group-conversations-and-share-context.md) and
+This is the design for shared work in Projects. The [tracker](../capabilities.md) records delivery.
+[Project ownership](../adr/0016-projects-group-conversations-and-share-context.md),
+[the four-column plan](../adr/0077-project-board-is-the-four-column-plan.md) and
 [personal plans](../adr/0068-one-lead-for-each-person.md) keep their audiences.
 
 ## Plan work together
 
-A space owner or admin enables a board on a project within the deployment and space limits.
-Both AllowProjectBoards and AllowGitHostEvents start off. Hosted deployments keep them off.
-After all replicas are upgraded, self-hosted operators can set
-`Drover__Policy__Rules__AllowProjectBoards=true` on workers first and then APIs
-(`DROVER_PROJECT_BOARDS=true` in Compose). Repository events require a separate opt-in
-with `Drover__Policy__Rules__AllowGitHostEvents=true` (`DROVER_GIT_HOST_EVENTS=true`
-in Compose). Leave both off throughout the rolling upgrade. With either off, the server
-does not initialize forge adapters or schedule repository polling.
-Each project starts without a board. Disabling one freezes its data and prevents reads, writes and
-new attempts. Re-enabling requires fresh automation consent. Project deletion must explicitly include
-the board even when disabled. Conversations survive. Shared cards never expose private thread or run
-identifiers, titles, transcripts or tool results. A person may explicitly publish a summary.
+When `AllowProjectBoards` and `allow_project_boards` are both on, Projects opens on the desk and a
+project that has never had a board, or whose board is on, uses that board as the plan.
+`showProjectBoards` stays on the wire and no longer hides the board or gates tools.
+A fresh self-hosted install starts with AllowProjectBoards on. Hosted deployments keep it off.
+AllowGitHostEvents starts off. Repository events require a separate opt-in with
+`Drover__Policy__Rules__AllowGitHostEvents=true` (`DROVER_GIT_HOST_EVENTS=true` in Compose).
+A self-hosted operator can turn boards off with `Drover__Policy__Rules__AllowProjectBoards=false`
+(`DROVER_PROJECT_BOARDS=false` in Compose). Leave repository events off throughout a rolling
+upgrade. With boards off, Projects stays the name list and a project opens on Chats. Desk,
+captures, settings, and close routes fail closed with `404` and `boards_disabled`. Board card
+routes in `boards.py` return `404` when the board is missing or disabled, and `403` when a
+named reviewer or space admin must decide. With repository events off, the server does
+not initialize forge adapters or schedule repository polling.
+`board_enabled` stays tri-state: null when a project never had a board, false when an admin
+disabled one, and true when it is on. Disabling one freezes its data and prevents reads, writes
+and new attempts. Re-enabling requires fresh automation consent. Closing a project sets
+`closed_at`, freezes board writes, and stops repository automation until a fresh opt-in after
+reopen. Project deletion must explicitly include the board whenever `board_number` is greater
+than 0. Conversations survive. Shared cards never expose private thread
+or run identifiers, titles, transcripts or tool results. A person may explicitly publish a summary.
 
 Every member can add a card, edit it, comment, assign a member or an available project bot, and
 move work. A card has one assignee at most. Its key is unique inside its project and never recycled.
@@ -26,18 +35,19 @@ Each move has a named keyboard action. A stale change asks the person to reload 
 
 | State | Meaning |
 | --- | --- |
-| Backlog | Work under discussion. Only here can a card have unfinished prerequisites. |
-| Ready | Prerequisites are met. A person can request work by the assigned bot. |
-| In progress | Someone has started work. Keep attempts separate from the card. |
-| Review | The result awaits a decision. Requesting changes sends work back to Ready. |
-| Done | A summary records the outcome. Keep later failures as linked follow-ups. |
+| Planned | Work that is named and not started. Only here can a card have unfinished prerequisites. |
+| Working | Someone has started. A live bot run stays attached here. |
+| Blocked | Work that cannot move. A reason and `resume_stage` are required. |
+| Complete | A summary records the outcome. Keep later failures as linked follow-ups. |
 
-A blocker is a reason on an open card. Clear it before advancing. Dropped cards leave the active
-board and remain in history. Done and dropped cards cannot be moved. Reject cycles, cross-project
-links and dropping a prerequisite still needed by open work. Meeting the final prerequisite never
-starts work on its own. Serialize dependency edits and moves within a project, check revisions under
-the lock and commit any summary with its move. Retry creation with the same request id to recover
-the original card. Bound card counts, text and history reads.
+Review is a named person's decision (`needs_review` and `review_user_id`), not a column. Dropped
+cards leave the active board and remain in history. Complete and dropped cards cannot be moved.
+A generic column change cannot leave Blocked; Unblock returns the card to `resume_stage`.
+Reject cycles, cross-project links and dropping a prerequisite still needed by open work.
+Meeting the final prerequisite never starts work on its own. Serialize dependency edits and moves
+within a project, check revisions under the lock and commit any summary with its move. Retry
+creation with the same request id to recover the original card. Bound card counts, text and
+history reads.
 
 All board tables are space-owned with forced row-level security, composite space keys and isolation
 seeders. Include project identity in references between cards. The API and tools share server-side
@@ -45,14 +55,14 @@ validation inside a tenant scope. No scope spans a model, tool or host call.
 
 ## Ask a bot to work
 
-[Board tools](../adr/0073-optional-project-boards.md) follow the existing catalog, effective grants,
+[Board tools](../adr/0077-project-board-is-the-four-column-plan.md) follow the existing catalog, effective grants,
 call gate, approval and event stream. No automatic grants. Tools use the pinned project and respect
 its bot selection. A bot may plan work for a strict descendant only within its authority. Editing
 an assignment or a column alone cannot spend another person's budget. An explicit human request
-to start Ready work binds the principal, card revision and assignee. Dispatch is optional.
+to start Planned work binds the principal, card revision and assignee. Dispatch is optional.
 
 [Dispatch](../adr/0074-board-run-ownership.md) checks active membership, project access, grants,
-limits, blockers and prerequisites again before queueing. A missing grant leaves work Ready with
+limits, blockers and prerequisites again before queueing. A missing grant leaves work Planned with
 an explanation. Create the attempt and ordinary private project run atomically, without posting a synthetic
 human message or enrolling a lead. Pin its original project and principal. Track consent separately
 from the card revision so the dispatch move and progress reports preserve it. Recheck consent,
@@ -85,10 +95,10 @@ Use delivery ids for transport replay and a unique binding, object, revision and
 semantic deduplication across channels. Reject stale transitions and count events against space
 limits. Never let an old event act on a replacement binding.
 
-Record links first. An open pull request may move active work to Review. A merge may finish
-reviewed work only with separate admin opt-in, a confirmed current head, authenticated merge
-and a recorded summary. Record failed checks on active cards and link
-a follow-up to completed work once per failure. No event grants tools or runs a prompt directly.
+Record links first. An open confirmed pull request on Working sets `needs_review` for the member
+who confirmed the link. A merge may finish reviewed work only with separate admin opt-in, a
+confirmed current head, authenticated merge, `needs_review`, and a recorded summary. Record
+failed checks on active cards and link a Planned follow-up to completed work once per failure. No event grants tools or runs a prompt directly.
 Optional review of a new pull request requires a named consenting admin and eligible bot, checked
 again at dispatch. Deduplicate by binding and pull request, even across updates. Treat the run
 and all descendants as tainted from creation. Force approval of each write regardless of grants.
@@ -133,6 +143,20 @@ repository bindings and prior automation consent before reactivation.
 A single process restart cannot provide continuous availability. Use overlapping healthy
 replicas with draining, or schedule a maintenance window for a single-instance installation.
 
+### Four-column stage cutover
+
+The Project Work Layer migration rewrites `backlog`, `ready`, `review` and `done` into
+`planned`, `working`, `blocked`, `complete` and `dropped`. Drain board workers before that
+migration: stop new dispatch, wait until no board run is `queued`, `running` or `waiting`,
+then apply `20270102120000_ProjectWorkLayer` in one transaction that drops and restores
+`FORCE ROW LEVEL SECURITY`. Installed clients that still send a legacy stage receive `400`
+asking them to update. After the cutover, repository automation stays off on disabled or
+closed projects until an admin opts in again. Previous builds reject
+`20270102120000_ProjectWorkLayer` via `data/migrations.py` (`MigrationVerdict.AHEAD`) and
+`schema/__init__.py`. Rollback after that migration requires restoring the rehearsed
+pre-maintenance PostgreSQL backup, or deploying an explicitly compatible or forward build.
+Do not mix old workers with rewritten stages.
+
 ## Delivery order
 
 Each [tracking issue](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+label:%22area:+boards%22)
@@ -143,22 +167,30 @@ change to develop after its prerequisite lands.
 
 ## Human board API
 
-In Projects → Details → Show optional tools, choose Show project boards. This personal
-preference starts off for every membership, including existing owners. PUT
-`/api/spaces/{spaceId}/projects/board-preference` saves the choice for this space across devices.
-Hiding boards changes visibility only. It leaves shared data, access rights and previously
-authorized automation intact. Project removal always warns about existing history.
+When boards are allowed, Projects opens on the desk: Needs you, My work, In flight, captures,
+and closed projects. PUT `/api/spaces/{spaceId}/projects/board-preference` still saves the old
+personal preference for compatibility. The new desk ignores it as a visibility gate.
 
-Project summaries carry `showProjectBoards`, `boardsAllowed` and nullable `boardEnabled`. Null means there is no
-board. The switch lives on the project row so a project read needs no extra database trip.
-A manager uses Details to enable or disable the board. Deleting a project that has ever had
-one requires `includeBoard=true` after confirmation.
+Project summaries carry `showProjectBoards`, `boardsAllowed`, nullable `boardEnabled`,
+`hasBoardHistory`, and when boards are allowed `closedAt` and derived `status`. Null
+`boardEnabled` means the project never had a board and still uses one while boards are allowed.
+A manager uses Details to enable or disable the board, close or reopen the project, and set up
+repositories. Deleting a project whose `board_number` is greater than 0 requires
+`includeBoard=true` after confirmation.
 
 Under `/api/spaces/{spaceId}/projects/{projectId}/board`, PUT sets the switch and GET returns
-the member choices and card summaries. POST to `cards` takes a request UUID scoped to this
-creator and project. Read or replace a card at `cards/{number}` with GET or PUT. A replacement
-requires the current revision. POST to `cards/{number}/comments` appends a shared comment.
-GET returns the newest 50 comments. Pass the last comment id as `before` to read older ones.
+the member choices, card summaries, dropped count and closed time. POST to `cards` takes a
+request UUID scoped to this creator and project and creates a Planned card, or a Blocked card
+when `blocked` is a non-empty reason. Read or replace a
+card at `cards/{number}` with GET or PUT. A replacement requires the current revision. POST to
+`cards/{number}/comments` appends a shared comment. POST to `cards/{number}/unblock` returns a
+blocked card to `resume_stage`. POST to `cards/{number}/review` records Accept or Request
+changes from the named reviewer. GET returns the newest 50 comments. Pass the last comment id
+as `before` to read older ones.
+
+`GET /projects/desk`, `GET/POST /captures`, capture file and discard, and
+`POST /threads/{threadId}/file-work` stay private to the caller. Filing publishes a Planned card
+and never copies a private thread link onto that card.
 
 The project counter counts history too. MaxBoardCardsPerProject defaults to 500 for self-hosting
 and 100 on the hosted preset, where boards are disabled. The space can lower the limit through
@@ -166,7 +198,7 @@ and 100 on the hosted preset, where boards are disabled. The space can lower the
 
 ## Dispatch contract
 
-A member presses Start bot on a saved Ready card. The normal card PUT accepts `startBot=true`
+A member presses Start bot on a saved Planned card. The normal card PUT accepts `startBot=true`
 only when every submitted field still matches the stored revision. Queueing writes a private
 thread, a run, its first event and an audit entry in the same transaction as the move. The run
 carries the project, number, consent revision and retry count. A unique partial index admits
@@ -174,7 +206,7 @@ one active run per card. No message is attributed to the person. The worker supp
 to the card and keeps the project, bot and space instructions.
 
 These runs offer only granted board tools. Both `board.read` and `board.report` are required.
-Optional `board.plan` proposes a new backlog card, which may name a strict descendant.
+Optional `board.plan` proposes a new Planned card, which may name a strict descendant.
 A report asks the requesting member to share a blocker, review comment or completion summary.
 An accepted report consumes permission to write. The worker can finish a private reply.
 Changing the assignee, instructions, hierarchy, grants or project can stop a pending run.
@@ -183,12 +215,12 @@ only before the first tool call. No attempt grants or selects a tool for another
 
 ## Repository setup
 
-The board response carries `repositoriesAllowed`. View repositories shows the latest 100 facts.
+The board response carries `repositoriesAllowed`. Details → Repositories shows the latest 100 facts.
 An admin chooses a shared app installation in Git accounts and a repository, then decides
 whether merging a confirmed head should finish a reviewed card. Disconnecting removes its
 local links and activity. Disabling a board keeps the history but clears confirmations and merge
 consent. Reconnect to change the merge policy. The server accepts a link only for a current open
-pull request. Confirming it moves In progress to Review. An older merge cannot supersede a newer edit.
+pull request. Confirming it marks Working work as needing review. An older merge cannot supersede a newer edit.
 
 The first adapter uses the configured GitHub app. Give it read access to metadata, contents,
 pull requests and checks. For prompt delivery point the app at `POST /api/forge/github`, select

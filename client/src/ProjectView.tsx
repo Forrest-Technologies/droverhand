@@ -1,4 +1,5 @@
-import ProjectBoard from './ProjectBoard'
+import BoardRepositories from './BoardRepositories'
+import ProjectBoard, { type Board } from './ProjectBoard'
 import SectionPane from './SectionPane'
 import { Pending } from './Feedback'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -18,7 +19,7 @@ import FilePreview from './FilePreview'
 import { useEditorExit, type Guard } from './useEditorExit'
 import { useBackAction } from './bridge'
 import { Confirmation, DiscardChanges } from './AutomationControls'
-import { bytes, downloadFile, projectChanges, projectChatBots, removeConfirmed } from './project'
+import { bytes, downloadFile, projectBoardOpen, projectChanges, projectChatBots, projectLanding, removeConfirmed } from './project'
 import { ProjectKnowledge, ProjectKnowledgeChoice } from './ProjectKnowledge'
 import { useRowFocus } from './useRowFocus'
 
@@ -32,9 +33,14 @@ type Props = {
     opening?: { id: string }
     request: Request
     manage: boolean
+    userId?: string
     back: () => void
     removed: (name: string) => void
     show: (thread: Thread, crew: Bot[]) => void
+    openingCard?: number
+    openingRepos?: boolean
+    openingEvent?: string
+    openingThread?: string
 }
 type Section = 'Board' | 'Chats' | 'Files' | 'Details'
 type FileEntry = { file: StoredFile; uploadedAt: string }
@@ -48,9 +54,14 @@ export default function ProjectView({
     opening,
     request,
     manage,
+    userId,
     back,
     removed,
     show,
+    openingCard,
+    openingRepos,
+    openingEvent,
+    openingThread,
 }: Props) {
     const c = useTheme()
     const [tab, select] = useState<Section>('Chats')
@@ -73,6 +84,14 @@ export default function ProjectView({
     const [removal, review] = useState<{ project: Project; file?: StoredFile }>()
     const [downloading, setDownloading] = useState<string>()
     const [notice, report] = useState('')
+    const [closing, setClosing] = useState<{ openCards: number; needsYou: number; liveBoardRuns: number }>()
+    const [cancelRuns, setCancelRuns] = useState(false)
+    const [repositories, setRepositories] = useState(false)
+    const [repositoriesAllowed, setRepositoriesAllowed] = useState(false)
+    const [board, setBoard] = useState<Board>()
+    const [boardError, setBoardError] = useState('')
+    const [landDest, setLandDest] = useState<{ card: number; threadId?: string; eventId?: string }>()
+    const [activeEvent, setActiveEvent] = useState<string | undefined>(openingEvent)
     const active = useRef<AbortController | null>(null)
     useLayoutEffect(() => () => active.current?.abort(), [request])
 
@@ -81,22 +100,40 @@ export default function ProjectView({
         report('')
         setLoading(true)
         setError('')
+        setBoardError('')
         Promise.all([
             request<Project>('getProject', scope),
             request<Bot[]>('bots'),
             request<Thread[]>('project', scope),
             request<FileEntry[]>('projectFiles', scope),
         ])
-            .then(([current, bots, list, entries]) => {
+            .then(async ([current, bots, list, entries]) => {
                 if (current.id !== project.id) throw new Error('The project changed. Refresh Projects.')
+                let cards = 0
+                let repos = false
+                let loadedBoard: Board | undefined
+                let loadedBoardError = ''
+                if (projectBoardOpen(current)) {
+                    try {
+                        loadedBoard = await request<Board>('projectBoard', scope)
+                        cards = loadedBoard.cards.filter(card => card.stage !== 'dropped').length
+                        repos = !!loadedBoard.repositoriesAllowed
+                    } catch (reason) {
+                        cards = 0
+                        loadedBoardError = failure(reason)
+                    }
+                }
+                setRepositoriesAllowed(repos)
                 if (mounted) {
+                    setBoard(loadedBoard)
+                    setBoardError(loadedBoardError)
                     setLoaded({ id: project.id, request, retry })
-                    if (!current.boardsAllowed || !current.showProjectBoards || !current.boardEnabled)
-                        select(section => section === 'Board' ? 'Details' : section)
                     set(current)
                     setCrew(bots)
                     setThreads(list)
                     setFiles(entries)
+                    if (!opening && !openingRepos && !openingCard)
+                        select(projectLanding(current, cards, list.length))
                 }
             })
             .catch((e) => {
@@ -115,6 +152,9 @@ export default function ProjectView({
     const fileRows = useMemo(() => files.map(entry => ({ ...entry, key: entry.file.id })), [files])
     const { list, land, hold } = useRowFocus(fileRows)
     const landed = useRef<{ id: string }>(undefined)
+    const landedCard = useRef<number>(undefined)
+    const landedRepos = useRef(false)
+    const boardVisit = useRef(false)
     // A project that opens for a file has a fresh list. Later the list can be older than the search that found the file.
     const checked = useRef(opening)
     useEffect(() => {
@@ -132,6 +172,19 @@ export default function ProjectView({
         else return
         landed.current = opening
     }, [ready, loading, opening, tab, file])
+    useEffect(() => {
+        if (!ready || loading) return
+        if (openingRepos && !landedRepos.current) {
+            landedRepos.current = true
+            setActiveEvent(openingEvent)
+            select('Details')
+            setRepositories(true)
+        } else if (!openingRepos && openingCard && landedCard.current !== openingCard) {
+            landedCard.current = openingCard
+            setLandDest({ card: openingCard, threadId: openingThread, eventId: openingEvent })
+            select('Board')
+        }
+    }, [ready, loading, openingRepos, openingCard, openingThread, openingEvent])
     async function work(task: (signal: AbortSignal) => Promise<void>) {
         if (active.current || !ready || loading) return
         const controller = new AbortController()
@@ -162,7 +215,7 @@ export default function ProjectView({
         if (target && !files.some((entry) => entry.file === target)) return
         work(async (signal) => {
             try {
-                await removeConfirmed(request, project.id, target, signal, item.boardEnabled != null)
+                await removeConfirmed(request, project.id, target, signal, !!item.hasBoardHistory)
                 if (signal.aborted) return
                 if (!target) return removed(item.name)
                 setFiles((rows) => rows.filter((entry) => entry.file.id !== target.id))
@@ -243,23 +296,66 @@ export default function ProjectView({
             setError('')
         } else back()
     }
-    const [options, showOptions] = useState(false)
-    const visible = ready && item.boardsAllowed && item.showProjectBoards === true
-    const boardOn = visible && item.boardEnabled
-    function changeVisibility() {
-        work(async signal => {
-            const result = await request<{ enabled: boolean }>('setBoardPreference', { enabled: !visible })
-            if (!signal.aborted) set({ ...item, showProjectBoards: result.enabled })
-        })
-    }
-    const tabs: Section[] = boardOn ? ['Chats', 'Board', 'Files', 'Details'] : ['Chats', 'Files', 'Details']
+    const boardOn = ready && projectBoardOpen(item)
+    useEffect(() => {
+        if (!ready || loading || tab !== 'Board' || !boardOn) return
+        if (!boardVisit.current) {
+            boardVisit.current = true
+            return
+        }
+        let current = true
+        request<Board>('projectBoard', scope).then(result => {
+            if (!current) return
+            setBoard(result)
+            setBoardError('')
+            setRepositoriesAllowed(!!result.repositoriesAllowed)
+        }).catch(reason => { if (current) setError(failure(reason)) })
+        return () => { current = false }
+    }, [tab, ready, loading, boardOn, request, project.id])
+    const tabs: Section[] = boardOn ? ['Board', 'Chats', 'Files', 'Details'] : ['Chats', 'Files', 'Details']
+    const history = !!item.hasBoardHistory
     const available = projectChatBots(item, crew)
     function configureBoard() {
         work(async signal => {
             const result = await request<{ enabled: boolean }>('configureBoard', { ...scope, enabled: !boardOn })
             if (signal.aborted) return
             set({ ...item, boardEnabled: result.enabled })
-            if (result.enabled) select('Board')
+            if (result.enabled) {
+                const loadedBoard = await request<Board>('projectBoard', scope)
+                if (signal.aborted) return
+                setBoard(loadedBoard)
+                setBoardError('')
+                setRepositoriesAllowed(!!loadedBoard.repositoriesAllowed)
+                select('Board')
+            } else {
+                setBoard(undefined)
+                setBoardError('')
+                setRepositoriesAllowed(false)
+                select(section => section === 'Board' ? 'Chats' : section)
+            }
+        })
+    }
+    function previewClose() {
+        work(async () => {
+            const preview = await request<{ openCards: number; needsYou: number; liveBoardRuns: number }>(
+                'closeProjectPreview', scope)
+            setCancelRuns(false)
+            setClosing(preview)
+        })
+    }
+    function closeProject() {
+        work(async signal => {
+            const result = await request<Project>('closeProject', { ...scope, body: { cancelRuns } })
+            if (!signal.aborted) {
+                set(result)
+                setClosing(undefined)
+            }
+        })
+    }
+    function reopenProject() {
+        work(async signal => {
+            const result = await request<Project>('reopenProject', scope)
+            if (!signal.aborted) set(result)
         })
     }
     const [question, ask] = useState(false)
@@ -345,6 +441,29 @@ export default function ProjectView({
             </View>
             <View style={[s.fill, s.workspace]}>
                 {feedback}
+                {ready && !!item.closedAt && (
+                    <View accessibilityLiveRegion="polite" style={s.panel}>
+                        <T>This project is closed. The board is read-only.</T>
+                    </View>
+                )}
+                {closing && (
+                    <Confirmation
+                        title={'Close “' + item.name + '”?'}
+                        summary={
+                            closing.openCards + ' open items, ' + closing.needsYou + ' waiting on you, and ' +
+                            closing.liveBoardRuns + ' live board runs. Ordinary chats keep working.'
+                        }
+                        action="Close project"
+                        busy={busy}
+                        cancel={() => setClosing(undefined)}
+                        confirm={closeProject}
+                    >
+                        {closing.liveBoardRuns > 0 && (
+                            <Button title={cancelRuns ? 'Keep live runs' : 'Cancel live board runs'}
+                                press={() => setCancelRuns(!cancelRuns)} />
+                        )}
+                    </Confirmation>
+                )}
                 {removal && (
                     <Confirmation
                         title={'Remove “' + (removal.file?.name ?? item.name) + '”?'}
@@ -353,7 +472,7 @@ export default function ProjectView({
                                 ? 'This permanently deletes the shared file (' + bytes(removal.file.size) +
                                   ') from “' + item.name + '” for everyone. Other files and conversations stay.'
                                 : 'Conversations stay in Chats without this project. This permanently deletes all project files and any sandbox secrets saved for this project.' +
-                                  (item.boardEnabled != null ? ' It also deletes the board, all cards and their history.' : '')
+                                  (history ? ' It also deletes the board, all cards and their history.' : '')
                         }
                         action={removal.file ? 'Remove file' : 'Remove project'}
                         danger
@@ -521,7 +640,24 @@ export default function ProjectView({
                                 }
                             />
                         ) : tab === 'Board' && boardOn ? (
-                            <ProjectBoard manage={manage} key={loaded.retry} project={item.id} bots={available} request={request} />
+                            <ProjectBoard manage={manage} key={loaded.retry} project={item.id} bots={available}
+                                request={request} userId={userId} closed={!!item.closedAt}
+                                openCard={landDest?.card}
+                                onCardClosed={() => setLandDest(undefined)}
+                                initialBoard={board}
+                                initialBoardError={boardError}
+                                stoppedThreadId={landDest?.threadId}
+                                eventId={landDest?.eventId}
+                                reviewLinks={() => {
+                                    setActiveEvent(landDest?.eventId)
+                                    setLandDest(undefined)
+                                    select('Details')
+                                    setRepositories(true)
+                                }}
+                                openRun={async thread => {
+                                    const found = await request<Thread>('thread', { thread })
+                                    show(found, crew)
+                                }} />
                         ) : tab === 'Files' ? (
                             <FlatList
                                 {...list}
@@ -598,25 +734,26 @@ export default function ProjectView({
                                 {item.knowledgeBaseId !== undefined && (
                                     <ProjectKnowledge project={item} bots={crew} request={request} open={openKnowledge} />
                                 )}
-                                {ready && item.boardsAllowed && (
-                                    <>
-                                        <Button title={options ? 'Hide optional tools' : 'Show optional tools'}
-                                            style={s.listAction} press={() => showOptions(!options)} />
-                                        {options && (
-                                            <>
-                                                <T>Show project boards and their bot tools for you in this space.
-                                                    Hiding them keeps shared boards and automation running.</T>
-                                                <Button title={visible ? 'Hide project boards' : 'Show project boards'}
-                                                    disabled={busy || loading} style={s.listAction} press={changeVisibility} />
-                                            </>
-                                        )}
-                                    </>
-                                )}
-                                {manage && visible && (
+                                {manage && item.boardsAllowed && !item.closedAt && (
                                     <Button title={boardOn ? 'Disable board' : 'Enable board'} disabled={busy || loading}
                                         style={s.listAction} press={configureBoard} />
                                 )}
+                                {repositoriesAllowed && !item.closedAt && item.boardEnabled !== false && (
+                                    <Button title="Repositories" style={s.listAction} disabled={busy || loading}
+                                        press={() => setRepositories(true)} />
+                                )}
+                                {manage && item.boardsAllowed && item.boardEnabled !== false && !item.closedAt && (
+                                    <Button title="Close project" style={s.listAction} disabled={busy || loading}
+                                        press={previewClose} />
+                                )}
+                                {manage && item.boardsAllowed && item.boardEnabled !== false && !!item.closedAt && (
+                                    <Button title="Reopen project" style={s.listAction} disabled={busy || loading}
+                                        press={reopenProject} />
+                                )}
                                 {manage && removeButton()}
+                                {repositories && <BoardRepositories {...{ request, project: item.id, manage, bots: available }}
+                                    eventId={activeEvent}
+                                    close={() => { setRepositories(false); setActiveEvent(undefined); reload(n => n + 1) }} />}
                             </ScrollView>
                         )}
                     </SectionPane>

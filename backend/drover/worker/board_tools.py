@@ -97,14 +97,29 @@ async def call_board(
                     )
                 return ToolOutcome({"number": created.number})
             report = Report.model_validate(request.arguments)
-            fields = card.model_dump(exclude={"number", "comments", "more"})
+            fields = card.model_dump(
+                exclude={
+                    "number",
+                    "comments",
+                    "more",
+                    "hasLiveRun",
+                    "liveRunId",
+                    "liveThreadId",
+                    "assigneeUnavailable",
+                    "reviewRequestedAt",
+                    "reviewRequestedBy",
+                    "resumeStage",
+                }
+            )
             if report.action == "block":
-                fields["blocked"] = report.text
+                fields.update(stage="blocked", blocked=report.text)
             elif report.action == "review":
-                fields["stage"] = "review"
+                fields.update(needsReview=True, reviewUserId=claim.user)
                 await board.comment(number, Comment(body=report.text))
             else:
-                fields.update(stage="done", summary=report.text)
+                fields.update(
+                    stage="complete", summary=report.text, needsReview=False, reviewUserId=None
+                )
             updated = await board.edit(number, CardEdit.model_validate(fields), reporting=True)
             await db.execute("UPDATE runs SET board_reported=true WHERE id=$1", claim.run)
             return ToolOutcome({"number": number, "stage": updated.stage})

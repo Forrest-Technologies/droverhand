@@ -169,7 +169,7 @@ test('queued messages can only steer their own named run', () => {
     }
 })
 
-import { projectChanges, bytes } from '../src/project.ts'
+import { projectBoardOpen, projectChanges, projectLanding, bytes } from '../src/project.ts'
 test('project edits preserve omitted fields and distinguish clearing from omission', () => {
     const before = {
         name: 'Desk',
@@ -189,6 +189,18 @@ test('project edits preserve omitted fields and distinguish clearing from omissi
         { knowledgeBaseId: null })
     assert.equal(bytes(1), '1 byte')
     assert.equal(bytes(2048), '2.0 KB')
+})
+
+test('project landing follows boards, cards, and chats', () => {
+    const open = { boardsAllowed: true, boardEnabled: null }
+    assert.equal(projectBoardOpen(open), true)
+    assert.equal(projectBoardOpen({ boardsAllowed: true, boardEnabled: false }), false)
+    assert.equal(projectBoardOpen({ boardsAllowed: false, boardEnabled: true }), false)
+    assert.equal(projectLanding(open, 1, 0), 'Board')
+    assert.equal(projectLanding(open, 0, 2), 'Chats')
+    assert.equal(projectLanding(open, 0, 0), 'Board')
+    assert.equal(projectLanding({ boardsAllowed: false }, 0, 1), 'Chats')
+    assert.equal(projectLanding({ boardsAllowed: true, boardEnabled: false }, 3, 1), 'Chats')
 })
 
 import { activityTime } from '../src/chatIndex.ts'

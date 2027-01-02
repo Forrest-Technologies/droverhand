@@ -258,9 +258,17 @@ def command_routes(
                 raise Problem(404)
             if run["principal_user_id"] != user and not admin:
                 raise Problem(403)
-            await request_cancel(pool, work, run, visible=thread is not None)
+            settle = await request_cancel(pool, work, run, visible=thread is not None)
             found = await Runs.read(work, user, run_id, admin=admin)
             await work.commit()
+        if settle:
+            from drover.board_runs import stopped
+
+            async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as follow:
+                fresh = await follow.connection.fetchrow("SELECT * FROM runs WHERE id=$1", run_id)
+                if fresh:
+                    await stopped(follow, fresh, nowait=False)
+                await follow.commit()
         return shown(found)
 
     @router.post("/runs/{run_id:uuid}/retry", status_code=202)

@@ -648,6 +648,16 @@ SEEDERS: Mapping[str, Seeder] = {
         A, lambda seed: {"lead_bot_id": seed.parent("bots")}, one_person=True
     ),
     "person_plans": Seeder(A, lambda seed: {}, one_person=True),
+    "work_captures": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "body": "Sample capture",
+            "request_id": uuid7(),
+            "shaped_project_id": seed.parent("projects"),
+        },
+        one_person=True,
+    ),
     "watched_sources": Seeder(
         A,
         # A person has one row of each kind, and the suite gives one person two rows.

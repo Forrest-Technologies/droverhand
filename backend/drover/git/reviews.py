@@ -11,6 +11,7 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.limits import _lower
 from drover.policy import Policy
+from drover.work import touch_project
 
 
 async def consenting_member(
@@ -99,15 +100,19 @@ async def consider(
     body = f"Repository {source['name']}\nHead {event['head']}"
     if event["card"]:
         body += f"\nUnconfirmed reference to P-{event['card']}"
+    reviewer = await db.fetchval("SELECT sys.current_user_id()")
     await db.execute(
-        """INSERT INTO board_cards(space_id,project_id,number,request_id,creator,title,body,stage,bot_id)
-        VALUES(sys.current_space(),$1,$2,$3,sys.current_user_id(),$4,$5,'working',$6)""",
+        """INSERT INTO board_cards(space_id,project_id,number,request_id,creator,title,body,stage,bot_id,
+            needs_review,review_user_id,review_requested_at,review_requested_by)
+        VALUES(sys.current_space(),$1,$2,$3,$4,$5,$6,'working',$7,true,$4,now(),$4)""",
         project,
         number,
         uuid7(),
+        reviewer,
         f"Review pull request #{event['object_key']}",
         body,
         bot,
     )
     await db.execute("UPDATE board_events SET review_number=$2 WHERE id=$1", event["id"], number)
+    await touch_project(work, project)
     await board_runs.queue(work, project, number, 1, bot, review=True)

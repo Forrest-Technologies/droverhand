@@ -110,6 +110,9 @@ export type Project = {
     showProjectBoards?: boolean
     boardsAllowed?: boolean
     boardEnabled?: boolean | null
+    hasBoardHistory?: boolean
+    closedAt?: string | null
+    status?: string | null
     id: string
     botIds?: string[]
     name: string

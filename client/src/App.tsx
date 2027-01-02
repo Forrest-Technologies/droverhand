@@ -67,6 +67,7 @@ import FirstAccount from './FirstAccount'
 import { Connect, ServerChoice } from './ServerChoice'
 import FirstBot from './FirstBot'
 import ProjectView from './ProjectView'
+import ProjectsDesk from './ProjectsDesk'
 import { useConversationSearch } from './useConversationSearch'
 import type { ProjectHit } from './search'
 import KnowledgeScreen, { type KnowledgePlace } from './KnowledgeScreen'
@@ -582,7 +583,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         else revealPlace()
     }, [nav.current, nav.expanded, compact, wide])
     const [projects, setProjects] = useState<Project[]>([])
+    const [desk, setDesk] = useState(false)
     const [project, setProject] = useState<Project>()
+    const [projectDest, setProjectDest] = useState<{ card?: number; repos?: boolean; eventId?: string; threadId?: string }>()
     // A new object for each request to show a file, so that the same file can be asked for again.
     const [projectFile, setProjectFile] = useState<{ id: string }>()
     const search = useConversationSearch(request)
@@ -688,6 +691,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setPicker(undefined)
         setProject(undefined)
         setProjectFile(undefined)
+        setProjectDest(undefined)
         setCreating(false)
         setName('')
         setFocus(undefined)
@@ -721,6 +725,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             }, !!target?.view)
         }
         if (next === 'Chats') {
+            request('projectSettings').then(() => setDesk(true)).catch(() => setDesk(false))
             const target: Screen = incoming?.tab === 'Chats' ? incoming : { tab: 'Chats' }
             const started = readNumber.current
             work(() => linkedChat(target, request), result => {
@@ -751,6 +756,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
         if (next === 'Projects') work<Project[]>(() => request('projects'), rows => {
             setProjects(rows)
+            request('projectSettings').then(() => setDesk(true)).catch(() => setDesk(false))
             if (incoming?.tab !== 'Projects' || !incoming.project) return
             const found = rows.find(p => p.id === incoming.project)
             if (found) {
@@ -978,7 +984,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             setSavingPin(false)
         }
     }
-    function botMenu(bot: Bot, chat: string) {
+    function botMenu(bot: Bot, chat: string, extra?: MenuItem[]) {
         function records(tab: RecordsTab) {
             side(bot, tab)
             setShortcutChat(chat)
@@ -1001,13 +1007,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             { title: 'Files', mark: 'File', press: () => records('Files') },
             { title: 'Memory', mark: 'Personal', press: () => records('Memory') },
         )
+        if (extra?.length) items.push(...extra)
         return <Menu title={'Bot menu for ' + bot.name} mark="Menu" items={items} />
     }
     const returnToChat = shortcutChat ? () => load('Chats', { tab: 'Chats', thread: shortcutChat }) : undefined
-    function explore(p: Project, file?: string) {
-        visit(projectPath(p.id, file))
+    function explore(p: Project, file?: string | { card?: number; repos?: boolean; threadId?: string; eventId?: string }) {
+        const dest = file && typeof file === 'object' ? file : undefined
+        const opening = typeof file === 'string' ? file : undefined
+        visit(projectPath(p.id, opening))
         setProject(p)
-        setProjectFile(file ? { id: file } : undefined)
+        setProjectFile(opening ? { id: opening } : undefined)
+        setProjectDest(dest)
         setCreating(false)
         setName('')
     }
@@ -1258,7 +1268,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     {space.name}
                 </T>
             </View>
-            {!picker && tab === 'Projects' && canManage && (
+            {!picker && tab === 'Projects' && canManage && !desk && (
                 <Button title="New" disabled={loading} press={() => setCreating(true)} />
             )}
             {tab !== 'Settings' && (
@@ -1327,6 +1337,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             }}
         />
     ) : tab === 'Projects' ? (
+        desk ? (
+            <ProjectsDesk request={request} projects={projects} manage={canManage} removed={removedProject}
+                explore={explore} openThread={show} create={() => setCreating(true)} boards={setDesk} />
+        ) : (
         <FlatList
             data={projects}
             contentContainerStyle={s.page}
@@ -1345,6 +1359,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 !loading && !error ? <T>Create a project to group related chats.</T> : undefined
             }
         />
+        )
     ) : tab === 'Crew' ? (
         <Crew
             openSource={({ threadId, messageId }) => openMessage({ thread: threadId, id: messageId })}
@@ -1620,7 +1635,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     openKnowledge={base => openKnowledge({ base })}
                                     project={project}
                                     opening={projectFile}
+                                    openingCard={projectDest?.card}
+                                    openingRepos={projectDest?.repos}
+                                    openingEvent={projectDest?.eventId}
+                                    openingThread={projectDest?.threadId}
                                     manage={canManage}
+                                    userId={person.userId}
                                     request={request}
                                     back={() => load('Projects')}
                                     show={(thread, crew) => {
@@ -1662,6 +1682,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         {...{ thread, bot, bots, setBots, request, focus, updated, inboxVersion, shortcuts, wanted }}
                                         took={() => want(undefined)}
                                         manage={canManage}
+                                        boardsAllowed={desk}
                                         memory={bot && (canManage ? { title: 'Memory settings for ' + bot.name, open: () => {
                                             load('Crew')
                                             configure({ view: 'edit', bot, behavior: true })
@@ -1671,7 +1692,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                             configure({ view: 'edit', bot, model: true })
                                         } : undefined}
                                         back={() => load('Chats')}
-                                        botMenu={bot && botMenu(bot, thread.id)}
+                                        botMenu={bot && ((extra?: MenuItem[]) => botMenu(bot, thread.id, extra))}
                                         openSkill={openSkills}
                                         openBot={open}
                                         openWaiting={() => setWaiting(true)}

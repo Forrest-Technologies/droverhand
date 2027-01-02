@@ -1104,7 +1104,16 @@ class Bots:
             if bot is None:
                 await work.commit()
                 return None
-            await sync_builtins_if_changed(work, access.space_id)
+            settings = await work.connection.fetchval(
+                "SELECT settings FROM spaces WHERE id=sys.current_space()"
+            )
+            from drover.projects import boards_allowed
+
+            await sync_builtins_if_changed(
+                work,
+                access.space_id,
+                boards=bool(settings and boards_allowed(self.policy, settings)),
+            )
             if self.sandbox:
                 await ensure_sandbox_tools(work, access.space_id, self.sandbox, self.policy)
             await ensure_search_tool(work, access.space_id, web_search_configured())
@@ -1441,9 +1450,8 @@ class Bots:
                AND c.status IS DISTINCT FROM 'disabled'
                AND NOT (t.source_kind='builtin' AND t.name='local.pilot')
                AND (t.source_kind<>'builtin' OR t.name NOT LIKE 'board.%' OR
-                    ($3 AND EXISTS (SELECT FROM memberships m JOIN spaces s ON s.id=m.space_id
-                        WHERE m.user_id=sys.current_user_id() AND m.space_id=sys.current_space()
-                        AND m.show_project_boards
+                    ($3 AND EXISTS (SELECT FROM spaces s
+                        WHERE s.id=sys.current_space()
                         AND coalesce(s.settings->'allow_project_boards','true'::jsonb)='true'::jsonb)))
              ORDER BY t.source_kind, t.name, t.id
             """,

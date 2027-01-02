@@ -68,10 +68,10 @@ async def session(app_pool: DatabasePool) -> AsyncIterator[httpx.AsyncClient]:
         assert (
             await client.put("board", json={"enabled": True}, headers={"authorization": bearer})
         ).status_code == 403
-        assert (await client.get("board")).status_code == 404
+        (await client.get("board")).raise_for_status()
         pref = f"https://localhost{url}/board-preference"
         assert not (await client.get("")).json()["showProjectBoards"]
-        assert (await client.put("board", json={"enabled": True})).status_code == 403
+        (await client.put("board", json={"enabled": True})).raise_for_status()
         (await client.put(pref, json={"enabled": True})).raise_for_status()
         assert (await client.get("")).json()["showProjectBoards"]
         (await client.put("board", json={"enabled": True})).raise_for_status()
@@ -81,13 +81,26 @@ async def session(app_pool: DatabasePool) -> AsyncIterator[httpx.AsyncClient]:
         assert (await client.get("")).json()["showProjectBoards"]
         (await client.put(pref, json={"enabled": False})).raise_for_status()
         hidden = (await client.get("")).json()
-        assert not hidden["showProjectBoards"] and hidden["boardEnabled"]
+        assert not hidden["showProjectBoards"]
+        (await client.get("board")).raise_for_status()
         (await client.put(pref, json={"enabled": True})).raise_for_status()
         yield client
 
 
 def edit(card: dict[str, object], **changes: object) -> dict[str, object]:
-    return {k: v for k, v in card.items() if k not in {"number", "comments", "more"}} | changes
+    skip = {
+        "number",
+        "comments",
+        "more",
+        "hasLiveRun",
+        "liveRunId",
+        "liveThreadId",
+        "assigneeUnavailable",
+        "reviewRequestedAt",
+        "reviewRequestedBy",
+        "resumeStage",
+    }
+    return {k: v for k, v in card.items() if k not in skip} | changes
 
 
 async def test_board_members_and_history(session: httpx.AsyncClient) -> None:
@@ -104,17 +117,23 @@ async def test_board_members_and_history(session: httpx.AsyncClient) -> None:
     for invalid in [
         {"memberId": str(uuid4())},
         {"botId": str(uuid4())},
-        {"stage": "done"},
+        {"stage": "complete"},
         {"title": "  "},
         {"title": "bad\x00text"},
         {"summary": "Hidden"},
     ]:
         assert (await c.put(path, json=edit(card, **invalid))).status_code == 400
-    change = edit(card, memberId=board["members"][0]["id"], blocked="Awaiting logs")
+    change = edit(
+        card, memberId=board["members"][0]["id"], stage="blocked", blocked="Awaiting logs"
+    )
     blocked = (await c.put(path, json=change)).raise_for_status().json()
     assert (await c.put(path, json=change)).status_code == 409
-    assert (await c.put(path, json=edit(blocked, stage="ready"))).status_code == 409
-    cleared = (await c.put(path, json=edit(blocked, blocked=""))).raise_for_status().json()
+    assert (await c.put(path, json=edit(blocked, stage="planned"))).status_code == 409
+    cleared = (
+        (await c.post(path + "/unblock", json={"revision": blocked["revision"]}))
+        .raise_for_status()
+        .json()
+    )
     comment = (
         (await c.post(path + "/comments", json={"body": "Logs arrived"}))
         .raise_for_status()
@@ -123,12 +142,12 @@ async def test_board_members_and_history(session: httpx.AsyncClient) -> None:
     assert comment["author"] == "Member" and comment["body"] == "Logs arrived"
     assert (await c.get(path, params={"before": comment["id"]})).json()["comments"] == []
     done = (
-        (await c.put(path, json=edit(cleared, stage="done", summary="Verified")))
+        (await c.put(path, json=edit(cleared, stage="complete", summary="Verified")))
         .raise_for_status()
         .json()
     )
     assert done["summary"] == "Verified"
-    assert (await c.put(path, json=edit(done, stage="ready"))).status_code == 409
+    assert (await c.put(path, json=edit(done, stage="planned"))).status_code == 409
 
 
 async def test_graph_is_serialized_and_capped(session: httpx.AsyncClient) -> None:
@@ -156,15 +175,15 @@ async def test_graph_is_serialized_and_capped(session: httpx.AsyncClient) -> Non
     child = next(r.json() for r in results if r.status_code == 200)
     parent = child["parents"][0]
     path = "board/cards/" + str(child["number"])
-    assert (await c.put(path, json=edit(child, stage="ready"))).status_code == 409
+    assert (await c.put(path, json=edit(child, stage="working"))).status_code == 409
     parent_path = f"board/cards/{parent}"
     assert (
         await c.put(parent_path, json=edit(cards[parent - 1], stage="dropped"))
     ).status_code == 409
     (
-        await c.put(parent_path, json=edit(cards[parent - 1], stage="done", summary="Checked"))
+        await c.put(parent_path, json=edit(cards[parent - 1], stage="complete", summary="Checked"))
     ).raise_for_status()
-    (await c.put(path, json=edit(child, stage="ready"))).raise_for_status()
+    (await c.put(path, json=edit(child, stage="working"))).raise_for_status()
 
 
 async def test_board_disable_policy_and_explicit_removal(app_pool: DatabasePool) -> None:
@@ -180,11 +199,14 @@ async def test_board_disable_policy_and_explicit_removal(app_pool: DatabasePool)
         space = (await c.get("/api/session")).json()["spaces"][0]["id"]
         url = f"/api/spaces/{space}/projects"
         url += "/" + (await c.post(url, json={"name": "Sample"})).json()["id"]
-        (
-            await c.put(f"/api/spaces/{space}/projects/board-preference", json={"enabled": True})
-        ).raise_for_status()
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+            transport=httpx.ASGITransport(
+                app=create_app(
+                    app_pool,
+                    tickets,
+                    policy=Policy.resolve(overrides={"AllowProjectBoards": "false"}),
+                )
+            ),
             base_url=c.base_url,
             headers=headers,
         ) as off:
@@ -276,16 +298,11 @@ async def dispatch(
             .raise_for_status()
             .json()["id"]
         )
-        (await c.put(projects + "/board-preference", json={"enabled": True})).raise_for_status()
         board = f"{projects}/{project}/board"
-        (await c.put(board, json={"enabled": True})).raise_for_status()
         tools = f"/api/spaces/{space}/bots/{allowed}/tools"
-        pref = projects + "/board-preference"
-        for visible in (False, True):
-            (await c.put(pref, json={"enabled": visible})).raise_for_status()
-            entries = (await c.get(tools)).raise_for_status().json()
-            names = {t["name"] for t in entries if t["name"].startswith("board.")}
-            assert names == ({"board.read", "board.report", "board.plan"} if visible else set())
+        entries = (await c.get(tools)).raise_for_status().json()
+        names = {t["name"] for t in entries if t["name"].startswith("board.")}
+        assert names == {"board.read", "board.report", "board.plan"}
         card = (
             (await c.post(board + "/cards", json={"title": "Sample", "requestId": str(uuid4())}))
             .raise_for_status()
@@ -300,7 +317,7 @@ async def dispatch(
         ).raise_for_status().json()["botId"] == str(allowed)
         url = board + "/cards/1"
         ready = (
-            (await c.put(url, json=edit((await c.get(url)).json(), stage="ready")))
+            (await c.put(url, json=edit((await c.get(url)).json(), stage="planned")))
             .raise_for_status()
             .json()
         )
@@ -348,7 +365,8 @@ async def test_revoke_dispatch(app_pool: DatabasePool, dispatch: Dispatch) -> No
         assert not await work.connection.fetchval(
             "SELECT true FROM messages WHERE thread_id=$1", claim.thread
         )
-        assert str(claim.run) not in str(working) and str(claim.thread) not in str(working)
+        assert working["hasLiveRun"] and working["liveRunId"] == str(claim.run)
+        assert working["liveThreadId"] == str(claim.thread)
         assert await work.connection.fetchval(
             "SELECT true FROM audit_log WHERE action='board.requested' AND actor_id=$1",
             claim.user,
@@ -377,7 +395,8 @@ async def test_revoke_dispatch(app_pool: DatabasePool, dispatch: Dispatch) -> No
         )
         assert not await governor.grants(work)
         assert (await claim.lock(work))["cancel_requested_at"]
-    (await c.put(url, json=edit(working, stage="ready"))).raise_for_status()
+        await work.commit()
+    (await c.put(url, json=edit(working, stage="planned"))).raise_for_status()
     async with claim.begin(app_pool) as work:
         assert (await claim.lock(work))["cancel_requested_at"]
         assert not await governor.grants(work)
@@ -472,7 +491,7 @@ async def test_board_run_lifecycle(
         assert not await claim_next(app_pool)
         return
     if scenario == "disable":
-        (await c.put(board, json={"enabled": False})).raise_for_status()
+        (await c.put(board, json={"enabled": False, "cancelRuns": True})).raise_for_status()
         (await c.put(board, json={"enabled": True})).raise_for_status()
         assert (await c.get(url)).json()["blocked"]
         assert (
@@ -510,7 +529,8 @@ async def test_board_run_lifecycle(
         return
     assert not outcome.is_error, outcome
     shared = (await c.get(url)).json()
-    assert shared["stage"] == "review" and shared["comments"][0]["body"] == "Ready to inspect"
+    assert shared["needsReview"] and shared["stage"] == "working"
+    assert shared["comments"][0]["body"] == "Ready to inspect"
     async with resumed.begin(app_pool) as work:
         assert await current(work, await resumed.lock(work), BOARDS)
         assert not await gate.grants(work)
