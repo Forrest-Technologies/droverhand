@@ -1794,12 +1794,10 @@
             const main = document.querySelector('main'),
                 dialog = document.querySelector('dialog');
             const esc = (s) =>
-                String(s)
-                    .replaceAll('&', '&amp;')
-                    .replaceAll('<', '&lt;')
-                    .replaceAll('>', '&gt;')
-                    .replaceAll('"', '&quot;')
-                    .replaceAll("'", '&#39;');
+                String(s).replace(
+                    /[&<>"']/g,
+                    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
+                );
             const join = (array, fn) => array.map(fn).join('');
             const button = (text, action, cls = 'ghost', attr = '') =>
                 `<button type="button" data-act="${action}" class="${cls}" ${attr}>${text}</button>`;
@@ -2443,8 +2441,8 @@
             const visible = (q) =>
                 (scope === spaces[0] || scope === q.space) && !(partial && q.space === 'Client work');
             const active = (q) => visible(q) && q.phase !== 'Closed';
-            const identity = (q) => `<span><strong>${esc(q.name)}</strong><small>${q.space}</small></span>`;
-            const titleOf = (q) => esc(q.name) + ' in ' + q.space;
+            const identity = (q) => `<span><strong>${esc(q.name)}</strong><small>${esc(q.space)}</small></span>`;
+            const titleOf = (q) => esc(q.name) + ' in ' + esc(q.space);
             const workKey = (q, w) => 'work:' + q.id + ':' + w.id;
             const starving = (q) =>
                 !q.focus &&
@@ -2592,7 +2590,7 @@
                         .concat(builders ? [builders + (builders === 1 ? ' builder' : ' builders')] : [])
                         .join(', ');
                 return button(
-                    `<span class="bar"><strong class="large">${esc(q.name)}</strong>${badge(q.phase)}</span><span class="bar"><small>${q.space}</small>${live ? badge(live + ' live', 'live') : ''}</span><span class="tight"><b>${esc(m?.title || 'No current milestone')}</b>${meter(q, m)}</span><span class="foot">${signal(q)}</span>`,
+                    `<span class="bar"><strong class="large">${esc(q.name)}</strong>${badge(q.phase)}</span><span class="bar"><small>${esc(q.space)}</small>${live ? badge(live + ' live', 'live') : ''}</span><span class="tight"><b>${esc(m?.title || 'No current milestone')}</b>${meter(q, m)}</span><span class="foot">${signal(q)}</span>`,
                     'project:' + q.id,
                     'focus',
                 );
@@ -2750,7 +2748,7 @@
                         if (w.run)
                             add(
                                 'bot:' + q.space + ':' + w.botId,
-                                q.space + ' / ' + w.owner + ' is in demand',
+                                esc(q.space) + ' / ' + esc(w.owner) + ' is in demand',
                                 { q, w },
                             );
                     }
@@ -2781,7 +2779,7 @@
             }
             function ideaRow(x) {
                 const i = captures.indexOf(x);
-                return `<div class="bar rule idea"><div><b>${esc(x.text)}</b><small>Private in ${x.space}</small></div><div class="cluster">${link('File as work', 'fileIdea:' + i)}${link('Shape this idea', 'idea:' + i)}${button('Discard', 'discard:' + i, 'ghost danger')}</div></div>`;
+                return `<div class="bar rule idea"><div><b>${esc(x.text)}</b><small>Private in ${esc(x.space)}</small></div><div class="cluster">${link('File as work', 'fileIdea:' + i)}${link('Shape this idea', 'idea:' + i)}${button('Discard', 'discard:' + i, 'ghost danger')}</div></div>`;
             }
             function portfolio(list) {
                 if (partial && scope === 'Client work') return '';
@@ -2791,7 +2789,7 @@
                         .filter(starving)
                         .map(
                             (q) =>
-                                `<div class="alert bar rule"><div><strong class="warn">Starving</strong> ${esc(q.name)}<small>${q.space} / No shared changes for ${q.quiet} days</small></div><div class="cluster">${link('Focus', 'star:' + q.id)}${button('Pause', 'pause:' + q.id)}${button('Snooze 7d', 'snooze:' + q.id)}</div></div>`,
+                                `<div class="alert bar rule"><div><strong class="warn">Starving</strong> ${esc(q.name)}<small>${esc(q.space)} / No shared changes for ${q.quiet} days</small></div><div class="cluster">${link('Focus', 'star:' + q.id)}${button('Pause', 'pause:' + q.id)}${button('Snooze 7d', 'snooze:' + q.id)}</div></div>`,
                         ),
                     ...collisions(list),
                 ];
@@ -2875,7 +2873,7 @@
                 return `<div class="horizon">${join(lanes, (lane, i) => `<section class="lane stack"><h2>${['Now', 'Next', 'Later'][i]}</h2>${join(lane.sort(byDate), ({ q, m, earlier }) => button(`<span class="bar">${identity(q)}${badge(m.date || 'No target')}</span><span class="name">${esc(m.title)}</span>${earlier ? badge('Earlier open', 'warn') : ''}${launch(q) === m ? badge('Launch') : ''}${meter(q, m)}`, 'target:' + q.id + ':' + m.id, 'plain stack')) || '<p>No milestones here.</p>'}</section>`)}</div>
  ${paused.length ? `<section><h2>Revisit &amp; paused</h2>${join(paused.sort(byDate), ({ q }) => titleRow(esc(q.name), q.revisit ? 'Revisit ' + q.revisit : 'No revisit date', 'project:' + q.id, 'Paused'))}</section>` : ''}
  ${conflict.length ? `<section><h2>Collisions</h2>${capped('horizon', conflict, 3, 2)}</section>` : ''}
- ${empty.length ? `<section><h2>No milestones yet</h2>${join(empty, (q) => titleRow(esc(q.name), q.space, 'project:' + q.id, 'Plan'))}</section>` : ''}${off()}`;
+ ${empty.length ? `<section><h2>No milestones yet</h2>${join(empty, (q) => titleRow(esc(q.name), esc(q.space), 'project:' + q.id, 'Plan'))}</section>` : ''}${off()}`;
             }
 
             function checks(m) {
@@ -3059,13 +3057,13 @@
                           ? join(p.decisions, (_, i) => decisionLink(i)) ||
                             '<p>Record an answer as a decision to keep it here.</p>'
                           : `${p.doc ? `<section>${`<h3>Recovery policy</h3><p>${esc(p.doc)}</p><small>Version ${p.docVersion}</small>${pinned().pin === p.docVersion ? badge('Criterion confirmed', 'ok') : link('Updated since confirmed — View diff', 'diff')}${link('Edit page', 'native')}`}</section>` : ''}${p.path ? `<section><h3>Repository docs</h3>${docLink()}</section>` : ''}${!p.doc && !p.path ? '<p>No documents linked yet.</p>' : ''}`;
-                return `<div class="group doc"><div class="bar"><h2 class="title">Book</h2><nav aria-label="Book pages">${join(['Brief', 'Decisions', 'Docs'], (v) => tab(v, 'go:' + v, v === view))}</nav></div><article class="stack"><h2>${view}</h2><small>Shared in ${p.space}</small>${body}</article></div>`;
+                return `<div class="group doc"><div class="bar"><h2 class="title">Book</h2><nav aria-label="Book pages">${join(['Brief', 'Decisions', 'Docs'], (v) => tab(v, 'go:' + v, v === view))}</nav></div><article class="stack"><h2>${view}</h2><small>Shared in ${esc(p.space)}</small>${body}</article></div>`;
             }
             const chats = (includePackets = true) =>
                 join(p.chats, ([title, _, shared], i) =>
                     titleRow(
                         esc(title),
-                        shared ? 'Shared in ' + p.space : 'Private chat',
+                        shared ? 'Shared in ' + esc(p.space) : 'Private chat',
                         'chat:' + p.id + ':' + i,
                         'Chats',
                     ),
@@ -3162,8 +3160,10 @@
                        <small>${esc(p.name)} from ${target.base}. ${target.subscription ? 'Cloud branch.' : target.custom ? 'Custom mapping verified.' : 'Mapped tools verified.'} Billed externally.</small>`;
                 $('buildOptions').hidden = !!target.pending;
                 $('treeChoice').hidden = !!target.subscription;
-                $('model').innerHTML = opt(target.models, $('model').value);
-                $('runtime').innerHTML = opt(target.modes, $('runtime').value);
+                const modelChoice = target.models.find((m) => m === $('model').value) || target.models[0];
+                const modeChoice = target.modes.find((m) => m === $('runtime').value) || target.modes[0];
+                $('model').innerHTML = opt(target.models, modelChoice);
+                $('runtime').innerHTML = opt(target.modes, modeChoice);
                 showSettings();
                 $('launchBuild').disabled = !!(target.pending || deferred);
             }
@@ -3204,6 +3204,8 @@
                     proposal.entries[0].accepted = true;
                 }
                 const tree = !target.subscription && $('tree').checked;
+                const modelName = target.models.find((m) => m === $('model').value) || target.models[0];
+                const modeName = target.modes.find((m) => m === $('runtime').value) || target.modes[0];
                 setBuild(w, {
                     target,
                     branch,
@@ -3211,7 +3213,7 @@
                     prompt,
                     status: 'running',
                     lines: [
-                        `Started from ${target.base} with ${$('model').value} (${$('runtime').value}).`,
+                        `Started from ${target.base} with ${modelName} (${modeName}).`,
                         'Reading the handoff and checking the branch.',
                     ],
                 });
@@ -3395,7 +3397,7 @@
                 sheet(
                     'Preflight',
                     `<h3>${x ? 'Shape this idea' : 'Adopt ' + esc(p.name)}</h3>
- ${x ? `<p>${esc(x.text)}</p>${field('ideaName', 'Project name', x.name)}<small>Everyone in ${x.space} sees the name. Your note stays private until you share it in the Brief.</small>` : `<small>Private chat. Only accepted changes are shared in ${p.space}.</small>`}
+ ${x ? `<p>${esc(x.text)}</p>${field('ideaName', 'Project name', x.name)}<small>Everyone in ${esc(x.space)} sees the name. Your note stays private until you share it in the Brief.</small>` : `<small>Private chat. Only accepted changes are shared in ${esc(p.space)}.</small>`}
  <label>Lead bot<select id="lead"><option>Scout</option><option>Researcher</option></select></label>
  <div id="grant" role="status" class="stack"></div>
  <div class="confirm">${button('Continue', 'begin', 'primary', 'id="begin"')}</div>`,
@@ -3619,17 +3621,17 @@
             function packetEntry(x, i) {
                 const locked = x.accepted || x.refused;
                 if (locked)
-                    return `<details><summary>${x.title} — ${x.accepted ? 'Accepted' : 'Refused'}</summary><p>${esc(x.text)}</p>${x.m ? `<p>${esc(x.m.outcome)}</p>${join(x.m.items, (w) => `<p>${esc(w.title)}</p>`)}` : ''}</details>`;
+                    return `<details><summary>${esc(x.title)} — ${x.accepted ? 'Accepted' : 'Refused'}</summary><p>${esc(x.text)}</p>${x.m ? `<p>${esc(x.m.outcome)}</p>${join(x.m.items, (w) => `<p>${esc(w.title)}</p>`)}` : ''}</details>`;
                 return `<section class="entry" aria-labelledby="heading${i}" id="entry${i}" tabindex="-1">
- <div class="bar"><h3 id="heading${i}">${x.stale ? x.title : `<label class="choice"><input type="checkbox" aria-label="Include ${x.title}" data-include="${i}" ${x.off ? '' : 'checked'}>${x.title}</label>`}</h3>
- <div class="cluster">${x.stale ? '' : button('Edit', 'edit:' + i, 'link', `aria-label="Edit ${x.title}"`)}${button('Refuse', 'refuse:' + i, 'ghost danger', `aria-label="Refuse ${x.title}"`)}</div></div>
- ${x.stale ? `<div class="tight"><strong class="warn">Needs fresh review</strong><p>${packet.changed}</p>${link('Review change', 'rebase:' + i)}</div>` : ''}
+ <div class="bar"><h3 id="heading${i}">${x.stale ? esc(x.title) : `<label class="choice"><input type="checkbox" aria-label="Include ${esc(x.title)}" data-include="${i}" ${x.off ? '' : 'checked'}>${esc(x.title)}</label>`}</h3>
+ <div class="cluster">${x.stale ? '' : button('Edit', 'edit:' + i, 'link', `aria-label="Edit ${esc(x.title)}"`)}${button('Refuse', 'refuse:' + i, 'ghost danger', `aria-label="Refuse ${esc(x.title)}"`)}</div></div>
+ ${x.stale ? `<div class="tight"><strong class="warn">Needs fresh review</strong><p>${esc(packet.changed)}</p>${link('Review change', 'rebase:' + i)}</div>` : ''}
  ${packet.type === 'Book' ? `<del>${esc(pageText(p, packet))}</del>` : ''}
  <ins class="${x.off ? 'muted' : ''}">${esc(x.text)}</ins>
  ${x.detail ? `<small>${esc(x.detail)}</small>` : ''}
  ${x.m && x.requires !== undefined ? `<small>Requires ${esc(packet.entries[x.requires].text)}</small>` : ''}
  ${x.m ? `<p>${esc(x.m.outcome)}</p><small>${x.m.checks.map((c) => esc(c.title)).join(' / ')}</small><ol>${join(x.m.items, (w, n) => `<li>${esc(w.title)}<small>${w.question ? 'Question' : 'Work'}, ${sizes[w.size]}${n ? ', after item ' + n : ''}</small></li>`)}</ol>` : ''}
- ${x.objection ? `<p class="violet">${x.objection}</p>` : ''}</section>`;
+ ${x.objection ? `<p class="violet">${esc(x.objection)}</p>` : ''}</section>`;
             }
             function packetFooter(k, count, accept) {
                 const outstanding = k.entries.filter((x) => !x.accepted && !x.refused);
@@ -3696,7 +3698,7 @@
  ${!k.closed ? `<label>Reply to Scout<textarea id="reply">${esc(k.reply)}</textarea></label><div>${button('Send', 'send', 'send')}</div>` : link('Open Book', 'go:Brief')}</section>
  <article class="packet stack" id="packet" tabindex="-1"><h2>${title}</h2><div><b>Drafted by Scout</b><small class="violet">${adopt ? 'Research by Researcher. Risk check by Critic.' : 'Risk check by Atlas.'}</small></div>
  ${k.taint ? '<p class="warn">Includes external text. Bulk acceptance keeps the source warning on the Brief.</p>' : ''}
- ${k.closed ? '' : `<small>Share selected changes in ${p.space}. Uncheck to defer. Refuse dismisses a change privately.</small>`}
+ ${k.closed ? '' : `<small>Share selected changes in ${esc(p.space)}. Uncheck to defer. Refuse dismisses a change privately.</small>`}
  <div>${join(k.entries, packetEntry)}</div>
  ${k === policy && !k.closed ? `<label class="choice"><input id="pin" type="checkbox" ${k.pin ? 'checked' : ''}>Confirm criterion “Recovery policy confirmed” with this edit</label>` : ''}
  ${k.closed ? '' : packetFooter(k, count, accept)}</article></div>
@@ -3921,7 +3923,7 @@
                     Chats: () => '<h2>Chats</h2>' + chats(),
                     Files: () => '<h2>Files</h2>' + files(),
                 };
-                return `<div class="shell"><aside class="side stack"><div>${link(icon('back') + lastHome, 'back')}</div><div class="identity tight"><h1>${esc(p.name)}</h1><small>${p.space}</small></div>
+                return `<div class="shell"><aside class="side stack"><div>${link(icon('back') + lastHome, 'back')}</div><div class="identity tight"><h1>${esc(p.name)}</h1><small>${esc(p.space)}</small></div>
  ${p.phase === 'Closed' ? '' : `<nav aria-label="Project">${join(tabs, (t) => tab(t, 'go:' + ({ Plan: 'Outline', Book: 'Brief' }[t] || t), t === section, icon(t)))}</nav>`}</aside><section>${render[view]()}</section></div>`;
             }
             function paint(move = true) {
@@ -4057,7 +4059,7 @@
                     case 'pause':
                         sheet(
                             'Pause ' + q.name + '?',
-                            `<p>This pauses work for everyone in ${q.space}. Live runs and external builds continue. Resume from Overview.</p>${field('pauseReason', 'Reason')}${button('Pause for everyone', 'confirmPause:' + i, 'primary')}`,
+                            `<p>This pauses work for everyone in ${esc(q.space)}. Live runs and external builds continue. Resume from Overview.</p>${field('pauseReason', 'Reason')}${button('Pause for everyone', 'confirmPause:' + i, 'primary')}`,
                         );
                         break;
                     case 'confirmPause': {
@@ -4088,7 +4090,9 @@
                     case 'saveIdea': {
                         const text = read('ideaText');
                         if (!text) return;
-                        const idea = { text, name: text.slice(0, 50), space: $('ideaSpace').value };
+                        const selectedSpace =
+                            spaces.slice(1).find((s) => s === $('ideaSpace').value) || 'Personal';
+                        const idea = { text, name: text.slice(0, 50), space: selectedSpace };
                         captures.unshift(idea);
                         if (!visible(idea)) scope = idea.space;
                         if (!partial) {
@@ -4176,7 +4180,9 @@
                         $('destinationPreview').innerHTML = externalPreview(selected);
                         break;
                     case 'prPreview':
-                        $('pull').innerHTML = $('pull').innerHTML ? '' : externalPreview(selected, true);
+                        $('pull').innerHTML = $('pull').childElementCount
+                            ? ''
+                            : externalPreview(selected, true);
                         break;
                     case 'compose':
                         if ($('publication')) session(selected).draft = $('publication').value;
@@ -4272,7 +4278,7 @@
                         const tests = gates();
                         sheet(
                             'Move to ' + nextPhase() + '?',
-                            `<p>Shared in ${p.space}. History records every bypassed check.</p><div>${join(tests, ([t, ok]) => check(t, ok))}</div>${tests.some((t) => !t[1]) ? field('why', 'Reason for bypassing open checks') : ''}${button('Move to ' + nextPhase(), 'advance', 'primary')}`,
+                            `<p>Shared in ${esc(p.space)}. History records every bypassed check.</p><div>${join(tests, ([t, ok]) => check(t, ok))}</div>${tests.some((t) => !t[1]) ? field('why', 'Reason for bypassing open checks') : ''}${button('Move to ' + nextPhase(), 'advance', 'primary')}`,
                         );
                         break;
                     }
@@ -4367,7 +4373,7 @@
                         const run = q.runs.find((r) => r.chat === +sub);
                         sheet(
                             title,
-                            `<small>${shared ? 'Shared in ' + p.space : 'Private project chat'}</small>${run ? `<div class="line actor"><span class="live">${bot(true)} ${run.to || run.bot} is working</span>${run.to ? `<span class="violet">Delegated by ${run.bot}</span>` : ''}</div>` : ''}<p class="lead">${esc(message)}</p>${shared ? `<p>Scout can only propose changes in private. The new chat will reference this discussion.</p>${button('Continue privately to propose', 'private', 'primary')}` : ''}`,
+                            `<small>${shared ? 'Shared in ' + esc(p.space) : 'Private project chat'}</small>${run ? `<div class="line actor"><span class="live">${bot(true)} ${run.to || run.bot} is working</span>${run.to ? `<span class="violet">Delegated by ${run.bot}</span>` : ''}</div>` : ''}<p class="lead">${esc(message)}</p>${shared ? `<p>Scout can only propose changes in private. The new chat will reference this discussion.</p>${button('Continue privately to propose', 'private', 'primary')}` : ''}`,
                         );
                         break;
                     }
@@ -4487,7 +4493,7 @@
                     case 'rebase':
                         sheet(
                             'Review change',
-                            `<p>${packet.changed}</p><del>${esc(x.m.outcome)}</del><ins>${esc(x.m.outcome)} ${p.capture === seed ? 'Measure blade allowance for each saw.' : 'Include the revised input.'}</ins>${button('Use revised outcome', 'revised:' + i, 'primary')}`,
+                            `<p>${esc(packet.changed)}</p><del>${esc(x.m.outcome)}</del><ins>${esc(x.m.outcome)} ${p.capture === seed ? 'Measure blade allowance for each saw.' : 'Include the revised input.'}</ins>${button('Use revised outcome', 'revised:' + i, 'primary')}`,
                         );
                         break;
                     case 'revised':
@@ -4550,7 +4556,7 @@
                 if (t.id === 'lead') grantCheck();
                 if (t.id === 'pin') packet.pin = t.checked;
                 if (t.id === 'scope') {
-                    scope = t.value;
+                    scope = spaces.find((s) => s === t.value) || spaces[0];
                     expanded.clear();
                     paint(false);
                     $('scope').focus();
