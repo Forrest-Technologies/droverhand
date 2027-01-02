@@ -496,6 +496,58 @@ async def test_live_network_changes_recreate_container_and_keep_home_volume() ->
     assert gate.volume is original_volume
 
 
+async def test_network_change_rebuild_drops_compose_image_labels() -> None:
+    class RecordingGate(TransitionGate):
+        def __init__(self) -> None:
+            super().__init__()
+            self.creates: list[Mapping[str, object]] = []
+
+        async def request(
+            self, method: str, path: str, body: Mapping[str, object] | None = None
+        ) -> EngineReply:
+            if method == "POST" and "/containers/create?name=" in path and body is not None:
+                self.creates.append(body)
+            return await super().request(method, path, body)
+
+    gate = RecordingGate()
+    provider = DockerSandboxProvider(
+        gate, DockerSettings(desktop_image="", egress_port=8080), lambda _: "token"
+    )
+    assert await provider.settle()
+    key = uuid4()
+    handle = await provider.create(Spec(uuid4(), uuid4(), key, "off", (), None, False, 2, 512, 300))
+    name = handle.provider_id
+    labels = gate.containers[name]["Config"]["Labels"]
+    assert isinstance(labels, dict)
+    labels.update(
+        {
+            "com.docker.compose.project": "drover",
+            "com.docker.compose.service": "sandbox-image",
+            "com.docker.compose.version": "5.8.1",
+        }
+    )
+    host = gate.containers[name]["HostConfig"]
+    assert isinstance(host, dict)
+    host["Runtime"] = "runc"
+    policy = host.get("RestartPolicy")
+    if isinstance(policy, dict):
+        policy["MaximumRetryCount"] = 0
+
+    await provider.set_network_policy(handle, "allowlist", ("example.test",))
+
+    rebuilt = gate.creates[-1]
+    rebuilt_labels = rebuilt["Labels"]
+    assert isinstance(rebuilt_labels, dict)
+    assert rebuilt_labels
+    assert all(isinstance(label, str) and label.startswith("drover.") for label in rebuilt_labels)
+    assert "com.docker.compose.project" not in rebuilt_labels
+    encoded = json.dumps(rebuilt, separators=(",", ":")).encode()
+    assert bodies.container_create(encoded, name, GateSettings()) is None
+    kept = gate.containers[name]["Config"]["Labels"]
+    assert isinstance(kept, dict)
+    assert kept["drover.key"] == str(key)
+
+
 async def test_refused_container_create_removes_its_owned_volume() -> None:
     gate = RefusingCreateGate()
     provider = DockerSandboxProvider(gate, DockerSettings(desktop_image=""))
