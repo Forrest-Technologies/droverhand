@@ -3340,7 +3340,7 @@
   {
     "name": "board.plan",
     "title": "Create a shared card",
-    "description": "Propose a backlog card for everyone in the project. Optionally assign a strict descendant by bot id. This never starts work.",
+    "description": "Propose a Planned card for everyone in the project. Optionally assign a strict descendant by bot id. This never starts work.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -3367,6 +3367,6 @@
     "sensitivity": "Write",
     "defaultAllow": false,
     "topAsk": false,
-    "definitionHash": "18B78DE3786CE0545E11285ACFE887D9A4CF2F348BFACC9D1947CA93A4F568BD"
+    "definitionHash": "7E28E9FF74530852DDCB80BE12F35A3CD5FB387BDC446113FB07871BA677B992"
   }
 ]

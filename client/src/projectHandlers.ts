@@ -40,6 +40,7 @@ export const projectActions = [
     'project',
     'getProject',
     'boardRepositories', 'connectBoardRepository', 'removeBoardRepository', 'confirmBoardPull',
+    'enableBoardRepository',
     'projectBoard',
     'setBoardPreference',
     'configureBoard',
@@ -47,10 +48,23 @@ export const projectActions = [
     'readBoardCard',
     'editBoardCard',
     'commentOnBoardCard',
+    'unblockBoardCard',
+    'reviewBoardCard',
     'createProject',
     'editProject',
     'projectFiles',
     'uploadProjectFile',
+    'projectsDesk',
+    'projectSettings',
+    'saveProjectSettings',
+    'closeProjectPreview',
+    'closeProject',
+    'reopenProject',
+    'captures',
+    'createCapture',
+    'fileCapture',
+    'discardCapture',
+    'fileWorkFromChat',
 ] as const
 
 export const projectJsonActions = [
@@ -58,6 +72,7 @@ export const projectJsonActions = [
     'project',
     'getProject',
     'boardRepositories', 'connectBoardRepository', 'removeBoardRepository', 'confirmBoardPull',
+    'enableBoardRepository',
     'projectBoard',
     'setBoardPreference',
     'configureBoard',
@@ -65,9 +80,22 @@ export const projectJsonActions = [
     'readBoardCard',
     'editBoardCard',
     'commentOnBoardCard',
+    'unblockBoardCard',
+    'reviewBoardCard',
     'createProject',
     'editProject',
     'projectFiles',
+    'projectsDesk',
+    'projectSettings',
+    'saveProjectSettings',
+    'closeProjectPreview',
+    'closeProject',
+    'reopenProject',
+    'captures',
+    'createCapture',
+    'fileCapture',
+    'discardCapture',
+    'fileWorkFromChat',
 ] as const
 
 export async function handleProjects(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
@@ -82,10 +110,12 @@ export async function handleProjects(http: ScopedHttp, action: string, args: Rec
         return call(http, 'PUT', projectsPath(http, '/board-preference'), { enabled: args.enabled })
     if (action === 'boardRepositories' || action.endsWith('BoardRepository') || action === 'confirmBoardPull') {
         const path = projectsPath(http, '/' + projectIdOf(args) + '/board/repositories')
-        if (action === 'boardRepositories') return call(http, 'GET', path)
+        if (action === 'boardRepositories')
+            return call(http, 'GET', path + (args.eventId ? '?eventId=' + encodeURIComponent(String(args.eventId)) : ''))
         if (action === 'connectBoardRepository') return call(http, 'POST', path, args.body)
         const source = path + '/' + encodeURIComponent(String(args.source))
         if (action === 'removeBoardRepository') return call(http, 'DELETE', source)
+        if (action === 'enableBoardRepository') return call(http, 'POST', source + '/enable', args.body ?? { finishMerge: false })
         return call(http, 'POST', source + '/confirm/' + encodeURIComponent(String(args.event)))
     }
     if (action === 'projectBoard' || action === 'configureBoard' || action.endsWith('BoardCard')) {
@@ -100,6 +130,30 @@ export async function handleProjects(http: ScopedHttp, action: string, args: Rec
             (args.before ? '?before=' + encodeURIComponent(String(args.before)) : ''))
         if (action === 'editBoardCard') return call(http, 'PUT', card, args.body)
         if (action === 'commentOnBoardCard') return call(http, 'POST', card + '/comments', args.body)
+        if (action === 'unblockBoardCard') return call(http, 'POST', card + '/unblock', args.body)
+        if (action === 'reviewBoardCard') return call(http, 'POST', card + '/review', args.body)
+    }
+    if (action === 'projectsDesk') return call(http, 'GET', projectsPath(http, '/desk'))
+    if (action === 'projectSettings') return call(http, 'GET', projectsPath(http, '/settings'))
+    if (action === 'saveProjectSettings') return call(http, 'PUT', projectsPath(http, '/settings'), args.body)
+    if (action === 'closeProjectPreview')
+        return call(http, 'GET', projectsPath(http, `/${encodeURIComponent(projectIdOf(args))}/close-preview`))
+    if (action === 'closeProject')
+        return call(http, 'POST', projectsPath(http, `/${encodeURIComponent(projectIdOf(args))}/close`), args.body ?? { cancelRuns: false })
+    if (action === 'reopenProject')
+        return call(http, 'POST', projectsPath(http, `/${encodeURIComponent(projectIdOf(args))}/reopen`))
+    if (action === 'captures') return call(http, 'GET', `/api/spaces/${encodeURIComponent(http.spaceId)}/captures`)
+    if (action === 'createCapture') return call(http, 'POST', `/api/spaces/${encodeURIComponent(http.spaceId)}/captures`, args.body)
+    if (action === 'fileCapture' || action === 'discardCapture') {
+        const capture = typeof args.capture === 'string' ? args.capture : ''
+        if (!capture) throw new ProjectProblem('Choose a capture.')
+        const path = `/api/spaces/${encodeURIComponent(http.spaceId)}/captures/${encodeURIComponent(capture)}`
+        return call(http, 'POST', path + (action === 'fileCapture' ? '/file' : '/discard'), action === 'fileCapture' ? args.body : undefined)
+    }
+    if (action === 'fileWorkFromChat') {
+        const thread = typeof args.thread === 'string' ? args.thread : ''
+        if (!thread) throw new ProjectProblem('Choose a chat.')
+        return call(http, 'POST', `/api/spaces/${encodeURIComponent(http.spaceId)}/threads/${encodeURIComponent(thread)}/file-work`, args.body)
     }
     if (action === 'project') {
         const projectId = projectIdOf(args)
@@ -187,9 +241,13 @@ async function call(http: ScopedHttp, method: string, path: string, body?: unkno
     try {
         const result = await http.request(method, path, body)
         if (result.status === 0 || result.status >= 400) {
-            if (path.includes('/board') && result.value && typeof result.value === 'object' &&
+            if (result.value && typeof result.value === 'object' &&
                 'title' in result.value && typeof result.value.title === 'string')
-                throw new ProjectProblem(result.value.title)
+                throw new ProjectProblem(
+                    result.value.title,
+                    result.status,
+                    'code' in result.value && typeof result.value.code === 'string' ? result.value.code : '',
+                )
             throw new ApiError(result.status, `The server refused the request (${result.status}).`)
         }
         return result.value

@@ -302,7 +302,11 @@ async def test_boards_expand_a_populated_database_without_activating_work(
     from drover.data.migrations import BOARD_ADDITIONS
     from drover.worker.ledger import claim_next
 
-    previous = tuple(step for step in schema._PYTHON_STEPS if step.name not in BOARD_ADDITIONS)
+    previous = tuple(
+        step
+        for step in schema._PYTHON_STEPS
+        if step.name not in BOARD_ADDITIONS and step.name != "20270102120000_ProjectWorkLayer"
+    )
     assert BOARD_ADDITIONS <= set(PYTHON_MIGRATIONS)
     async with _empty_database() as db:
         with monkeypatch.context() as before:
@@ -336,8 +340,12 @@ async def test_boards_expand_a_populated_database_without_activating_work(
             seed.owner,
         )
         await db.execute("SET ROLE drover_owner")
-        await migrate(db)
-        await migrate(db)
+        boards_only = tuple(
+            step for step in schema._PYTHON_STEPS if step.name != "20270102120000_ProjectWorkLayer"
+        )
+        with monkeypatch.context() as boards:
+            boards.setattr(schema, "_PYTHON_STEPS", boards_only)
+            await migrate(db)
         await db.execute("RESET ROLE")
         with monkeypatch.context() as window:
             window.setenv("DROVER_BOARD_UPGRADE", "1")
@@ -345,6 +353,10 @@ async def test_boards_expand_a_populated_database_without_activating_work(
                 db, MIGRATION_IDS[-1], python=tuple(step.name for step in previous)
             )
             assert bridge.verdict is MigrationVerdict.UP_TO_DATE
+        await db.execute("SET ROLE drover_owner")
+        await migrate(db)
+        await migrate(db)
+        await db.execute("RESET ROLE")
         state = await read_migration_state(db, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS)
         assert state.verdict is MigrationVerdict.UP_TO_DATE
         assert await db.fetchval(
@@ -437,3 +449,246 @@ async def test_preview_keeps_board_data_without_opting_members_in(
         project,
         source,
     )
+
+
+async def test_project_work_layer_rewrites_populated_boards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from test_crew_postgres import _seed
+
+    previous = tuple(
+        step for step in schema._PYTHON_STEPS if step.name != "20270102120000_ProjectWorkLayer"
+    )
+    async with _empty_database() as db:
+        with monkeypatch.context() as before:
+            before.setattr(schema, "_PYTHON_STEPS", previous)
+            await migrate(db)
+        await db.execute("RESET ROLE")
+        seed = await _seed(db)
+        opened, disabled, quiet = uuid4(), uuid4(), uuid4()
+        older = datetime.now(UTC) - timedelta(days=3)
+        newer = datetime.now(UTC) - timedelta(hours=2)
+        await db.execute(
+            """INSERT INTO projects(id,space_id,name,instructions,board_enabled,board_number,created_at)
+               VALUES($1,$3,'Open','',true,10,$4),($2,$3,'Off','',false,1,$4),
+                     ($5,$3,'Quiet','',NULL,0,$4)""",
+            opened,
+            disabled,
+            seed.space,
+            older,
+            quiet,
+        )
+        stages = ("backlog", "ready", "working", "review", "done", "dropped")
+        for index, stage in enumerate(stages, start=1):
+            blocked = "Waiting" if stage in {"backlog", "working"} else ""
+            summary = "Shipped" if stage == "done" else ""
+            await db.execute(
+                """INSERT INTO board_cards(space_id,project_id,number,request_id,creator,title,
+                       stage,blocked,summary,updated_at)
+                   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+                seed.space,
+                opened,
+                index,
+                uuid4(),
+                seed.owner,
+                stage,
+                stage,
+                blocked,
+                summary,
+                newer,
+            )
+        await db.execute(
+            """INSERT INTO board_cards(space_id,project_id,number,request_id,creator,title,stage)
+               VALUES($1,$2,1,$3,$4,'Kept','ready')""",
+            seed.space,
+            disabled,
+            uuid4(),
+            seed.owner,
+        )
+        await db.execute(
+            """INSERT INTO board_comments(space_id,project_id,number,id,author,body,created_at)
+               VALUES($1,$2,1,$3,$4,'Note',$5)""",
+            seed.space,
+            opened,
+            uuid4(),
+            seed.owner,
+            newer,
+        )
+        departed, gone = uuid4(), uuid4()
+        await db.execute(
+            """INSERT INTO users(id,user_name,normalized_user_name,email,normalized_email,email_confirmed,
+               security_stamp,concurrency_stamp,phone_number_confirmed,two_factor_enabled,lockout_enabled,access_failed_count)
+               VALUES($1,'gone','GONE','gone@crew.test','GONE@CREW.TEST',true,$2,$3,false,false,false,0)""",
+            departed,
+            uuid4().hex,
+            uuid4().hex,
+        )
+        await db.execute(
+            "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+            gone,
+            seed.space,
+            departed,
+        )
+        for number, creator, stage in (
+            (7, seed.member, "review"),
+            (8, seed.owner, "review"),
+            (9, seed.member, "review"),
+            (10, departed, "review"),
+        ):
+            await db.execute(
+                """INSERT INTO board_cards(space_id,project_id,number,request_id,creator,title,stage,updated_at)
+                   VALUES($1,$2,$3,$4,$5,$6,$7,$8)""",
+                seed.space,
+                opened,
+                number,
+                uuid4(),
+                creator,
+                f"Review {number}",
+                stage,
+                newer,
+            )
+        run_thread, live_thread = uuid4(), uuid4()
+        await db.execute(
+            """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,project_id)
+               VALUES($1,$3,$4,$5,$4,'chat',$6),($2,$3,$4,$5,$4,'chat',$6)""",
+            run_thread,
+            live_thread,
+            seed.space,
+            seed.member,
+            seed.caller,
+            opened,
+        )
+        run_id, live_id = uuid4(), uuid4()
+        await db.execute(
+            """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+               depth,status,tainted,attempt,last_event_seq,requires_call_approval,board_project_id,board_number,board_revision)
+               VALUES($1,$3,$4,$5,$6,'message',$1,0,'completed',true,0,1,true,$7,7,1),
+                     ($2,$3,$8,$5,$6,'message',$2,0,'running',true,0,1,true,$7,4,1)""",
+            run_id,
+            live_id,
+            seed.space,
+            run_thread,
+            seed.caller,
+            seed.member,
+            opened,
+            live_thread,
+        )
+        await db.execute(
+            """INSERT INTO board_comments(space_id,project_id,number,id,author,body,created_at)
+               VALUES($1,$2,8,$3,$4,'Looks good',$5)""",
+            seed.space,
+            opened,
+            uuid4(),
+            seed.member,
+            newer,
+        )
+        await db.execute(
+            """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+               VALUES($1,$2,'user',$3,'project.created','project',$4,'{}'),
+                     ($5,$2,'user',$6,'project.updated','project',$4,'{}'),
+                     ($7,$2,'user',$6,'board.requested','project',$4,'{}')""",
+            uuid4(),
+            seed.space,
+            seed.owner,
+            opened,
+            uuid4(),
+            seed.member,
+            uuid4(),
+        )
+        call = uuid4()
+        await db.execute(
+            """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
+               arguments,status,is_error,model_call_id,approval_request_id,tool_definition_hash)
+               VALUES($1,$2,$3,$4,$5,$6,'board.report','{}','pending_approval',false,'review','request','board')""",
+            call,
+            seed.space,
+            seed.member,
+            live_id,
+            live_thread,
+            seed.tool,
+        )
+        await db.execute("DELETE FROM memberships WHERE id=$1", gone)
+        private, shared, stored = uuid4(), uuid4(), uuid4()
+        private_moved = datetime.now(UTC)
+        await db.execute(
+            """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,project_id,last_activity_at)
+               VALUES($1,$3,$4,$5,$4,'chat',$6,$7),($2,$3,sys.everyone(),$5,$4,'chat',$6,$8)""",
+            private,
+            shared,
+            seed.space,
+            seed.owner,
+            seed.caller,
+            opened,
+            private_moved,
+            newer,
+        )
+        await db.execute("SET session_replication_role = replica")
+        await db.execute(
+            """INSERT INTO files(id,space_id,audience_user_id,storage_key,name,content_type,size,sha256,
+                   created_at,project_id,series_id)
+               VALUES($1,$2,sys.everyone(),$3,'notes.txt','text/plain',4,$4,$5,$6,$1)""",
+            stored,
+            seed.space,
+            f"{seed.space.hex}/{stored.hex}",
+            "a" * 64,
+            newer,
+            opened,
+        )
+        await db.execute("RESET session_replication_role")
+        await db.execute("SET ROLE drover_owner")
+        await migrate(db)
+        await migrate(db)
+        await db.execute("RESET ROLE")
+        rows = {
+            row["number"]: row
+            for row in await db.fetch(
+                "SELECT * FROM board_cards WHERE project_id=$1 ORDER BY number", opened
+            )
+        }
+        assert rows[1]["stage"] == "blocked" and rows[1]["resume_stage"] == "planned"
+        assert rows[2]["stage"] == "planned" and rows[2]["blocked"] == ""
+        assert rows[3]["stage"] == "blocked" and rows[3]["resume_stage"] == "working"
+        assert rows[4]["stage"] == "working" and rows[4]["needs_review"]
+        assert rows[4]["review_user_id"] == seed.member
+        assert rows[5]["stage"] == "complete" and rows[5]["summary"] == "Shipped"
+        assert rows[6]["stage"] == "dropped" and rows[6]["summary"] == ""
+        assert rows[7]["review_user_id"] == seed.member
+        assert rows[8]["review_user_id"] == seed.member
+        assert rows[9]["review_user_id"] == seed.member
+        assert rows[10]["review_user_id"] == seed.owner
+        kept = await db.fetchrow("SELECT * FROM board_cards WHERE project_id=$1", disabled)
+        assert kept is not None and kept["stage"] == "planned"
+        assert (
+            await db.fetchval("SELECT board_enabled FROM projects WHERE id=$1", disabled) is False
+        )
+        moved = await db.fetchval("SELECT last_moved_at FROM projects WHERE id=$1", opened)
+        assert moved >= newer
+        assert moved < private_moved
+        quiet_moved = await db.fetchval("SELECT last_moved_at FROM projects WHERE id=$1", quiet)
+        created = await db.fetchval("SELECT created_at FROM projects WHERE id=$1", quiet)
+        assert quiet_moved == created
+        forced = await db.fetch(
+            """SELECT relname, relforcerowsecurity FROM pg_class
+               WHERE relname = ANY($1::text[])""",
+            [
+                "projects",
+                "board_cards",
+                "board_comments",
+                "board_links",
+                "files",
+                "threads",
+                "memberships",
+                "audit_log",
+                "board_events",
+                "board_sources",
+                "runs",
+                "bots",
+                "work_captures",
+            ],
+        )
+        assert forced and all(row["relforcerowsecurity"] for row in forced)
+        assert not await db.fetchval(
+            "SELECT EXISTS(SELECT FROM board_cards WHERE needs_review AND review_user_id IS NULL)"
+        )

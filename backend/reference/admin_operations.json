@@ -9,10 +9,12 @@
  "CheckGitToken": 403,
  "ClearModelSettings": 403,
  "CloseBotSandboxTerminal": 403,
+ "CloseProject": 403,
  "ConfigureProjectBoard": 403,
  "ConfirmToolReview": 403,
  "ConfirmToolReviews": 403,
  "ConnectBoardRepository": 403,
+ "EnableBoardRepository": 403,
  "ConnectExtension": 403,
  "ConnectGitAccount": 403,
  "ConnectPhoneConnection": 403,
@@ -88,6 +90,7 @@
  "PreviewBotDefaultsSave": 403,
  "PreviewBotImport": 403,
  "PreviewBotTemplate": 403,
+ "PreviewCloseProject": 403,
  "PreviewExtension": 403,
  "ReadBotRuleSentence": 403,
  "RebuildBotSandbox": 403,
@@ -107,6 +110,7 @@
  "RemoveSpaceRule": 403,
  "RemoveToolConnection": 403,
  "RemoveUnkeptBotPicture": 403,
+ "ReopenProject": 403,
  "ReplaceBotScheduleCallSecret": 404,
  "ReplaceDecisionModelKey": 403,
  "ReplaceModelKey": 403,
@@ -159,5 +163,6 @@
  "UpdateToolConnection": 403,
  "UploadBotPicture": 403,
  "UploadBotSheet": 403,
- "UploadProjectFile": 403
+ "UploadProjectFile": 403,
+ "WriteProjectSettings": 403
 }

@@ -17,9 +17,13 @@ export type ProjectFileEntry = {
 }
 
 export class ProjectProblem extends Error {
-    constructor(message: string) {
+    readonly status: number
+    readonly code: string
+    constructor(message: string, status = 0, code = '') {
         super(message)
         this.name = 'ProjectProblem'
+        this.status = status
+        this.code = code
     }
 }
 
@@ -86,6 +90,9 @@ export function readProject(value: unknown): Project {
     if (typeof record.boardsAllowed === 'boolean') project.boardsAllowed = record.boardsAllowed
     if (typeof record.boardEnabled === 'boolean' || record.boardEnabled === null)
         project.boardEnabled = record.boardEnabled
+    if (typeof record.hasBoardHistory === 'boolean') project.hasBoardHistory = record.hasBoardHistory
+    if (typeof record.closedAt === 'string' || record.closedAt === null) project.closedAt = record.closedAt
+    if (typeof record.status === 'string' || record.status === null) project.status = record.status
     const botIds = readBotIds(record.botIds)
     if (botIds) project.botIds = botIds
     if (record.knowledgeBaseId !== undefined)

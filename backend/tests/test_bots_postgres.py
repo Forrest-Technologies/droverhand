@@ -451,9 +451,11 @@ async def test_production_http_bot_editor_routes_match_contracts(
         )
         assert tools.status_code == 200
         listed = {item["name"]: item for item in tools.json()}
-        assert set(listed) == {t.name for t in builtins() if t.name != "local.pilot"} | {
-            "connected.read"
-        }
+        assert set(listed) == {
+            t.name
+            for t in builtins(boards=DEFAULT.enabled("AllowProjectBoards"))
+            if t.name != "local.pilot"
+        } | {"connected.read"}
         assert listed["connected.read"]["toolId"] == str(seed.connected_tool_id)
         assert str(seed.builtin_tool_id) in {item["toolId"] for item in listed.values()}
         assert listed["local.browser"]["grant"] == "off"

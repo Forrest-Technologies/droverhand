@@ -144,10 +144,17 @@ LEFT JOIN (SELECT parent_id, array_agg(id ORDER BY created_at,id) AS versions
 # with the first brief $16 in it) is taken once, until a device or the person gave one. The lead then
 # introduces itself with the next delivery, after the answer to this message had time to arrive.
 _POSTED = """
-WITH touched AS (
+WITH moved AS (
     UPDATE threads SET last_activity_at=clock_timestamp(),
       title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(nullif(title,''),nullif($3,'')) END
-    WHERE id=$1 RETURNING id),
+    WHERE id=$1 RETURNING id, project_id, audience_user_id),
+  target AS (
+    SELECT p.id FROM projects p JOIN moved t
+      ON p.id=t.project_id AND t.audience_user_id=sys.everyone()
+    FOR NO KEY UPDATE OF p SKIP LOCKED),
+  touched AS (
+    UPDATE projects SET last_moved_at=now() WHERE id IN (SELECT id FROM target)
+    RETURNING id),
   enrolled AS (
     INSERT INTO person_initiative(space_id,audience_user_id,lead_bot_id,next_check_at,quiet_hours,
       next_brief_at,zone_known,next_outreach_at)
@@ -175,8 +182,11 @@ WITH touched AS (
   keyed AS (
     INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,payload_hash,
       message_id,run_id)
-    SELECT $4,$5,id,$9,$10,$11,$12 FROM touched WHERE $9::uuid IS NOT NULL)
-SELECT pg_notify($13,$14)
+    SELECT $4,$5,id,$9,$10,$11,$12 FROM moved WHERE $9::uuid IS NOT NULL)
+SELECT (SELECT project_id FROM moved) AS project_id,
+       (SELECT audience_user_id FROM moved) AS audience_user_id,
+       (SELECT id FROM touched) AS touched_project_id,
+       pg_notify($13,$14)
 """
 
 # How far back a page looks for the person's message that opens it.
@@ -506,7 +516,9 @@ class Threads:
         async with self.scope.begin() as work:
             db = work.connection
             row = await db.fetchrow(
-                "SELECT bot_id,owner_user_id FROM threads WHERE id=$1 AND bot_id<>space_id", thread
+                """SELECT bot_id,owner_user_id,project_id,audience_user_id FROM threads
+                   WHERE id=$1 AND bot_id<>space_id""",
+                thread,
             )
             if not row:
                 raise Problem(404)
@@ -531,8 +543,31 @@ class Threads:
             changed = await db.fetchrow(_FIELDS, thread, None, None)
             if not changed:
                 raise Problem(404)
+            missed: list[UUID] = []
+            if row["audience_user_id"] == UUID(int=0):
+                affected = sorted({p for p in (row["project_id"], project) if p})
+                if affected:
+                    touched = {
+                        r["id"]
+                        for r in await db.fetch(
+                            """WITH target AS (
+                                SELECT id FROM projects WHERE id=ANY($1::uuid[])
+                                ORDER BY id FOR NO KEY UPDATE SKIP LOCKED
+                            ) UPDATE projects SET last_moved_at=now()
+                              WHERE id IN (SELECT id FROM target) RETURNING id""",
+                            affected,
+                        )
+                    }
+                    missed = [p for p in affected if p not in touched]
             await work.commit()
-            return summary(changed)
+        if missed:
+            async with self.scope.begin() as work:
+                await work.connection.execute(
+                    "UPDATE projects SET last_moved_at=now() WHERE id=ANY($1::uuid[])",
+                    missed,
+                )
+                await work.commit()
+        return summary(changed)
 
     async def list_threads(
         self, thread: UUID | None = None, bot: UUID | None = None, project: UUID | None = None
@@ -602,6 +637,10 @@ class Threads:
             row = await db.fetchrow(_FIELDS, thread, None, None) if thread else None
             if not row:
                 raise Problem(404)
+            from drover.work import touch_shared_thread
+
+            if row["audience_user_id"].int == 0:
+                await touch_shared_thread(work, row["id"])
             await work.commit()
             return summary(row, created=not main, detail=main)
 
@@ -873,6 +912,7 @@ class Threads:
         if request_key is not None and payload_hash is None:
             raise RuntimeError("A request identity needs its payload hash")
         replayed: tuple[asyncpg.Record, UUID, bool, bool, int] | None = None
+        posted: asyncpg.Record | None = None
         async with self.scope.begin() as work:
             db = work.connection
             row = await db.fetchrow("SELECT * FROM threads WHERE id=$1 FOR UPDATE", thread)
@@ -987,7 +1027,7 @@ class Threads:
                 run = active["id"] if active else await self.queue(work, row, message)
                 # Naming a personal chat later compares the resolved names in the message.
                 title = direct_text(parts) if refs and row["bot_id"] == self.space else text.strip()
-                await db.execute(
+                posted = await db.fetchrow(
                     _POSTED,
                     thread,
                     bool(active),
@@ -1015,6 +1055,17 @@ class Threads:
                 )
                 view = await Runs.read(work, self.user, run) if summary else None
                 await work.commit()
+        if posted is not None:
+            from drover.work import touch_contended_project
+
+            await touch_contended_project(
+                self.pool,
+                self.space,
+                self.user,
+                posted["project_id"],
+                posted["audience_user_id"],
+                posted["touched_project_id"],
+            )
         if replayed is not None:
             replay_stored, replay_run, replay_steer, replay_can_steer, last_event_seq = replayed
             found = (

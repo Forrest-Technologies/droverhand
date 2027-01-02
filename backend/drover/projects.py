@@ -30,10 +30,44 @@ class ProjectChange(BaseModel):
 class BoardSetting(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool = Field(strict=True)
+    cancelRuns: bool = Field(default=False, strict=True)
 
 
 class Membership(BaseModel):
     projectId: UUID | None = None
+
+
+class CloseProject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cancelRuns: bool = Field(default=False, strict=True)
+
+
+class ProjectSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    projectQuietDays: int = Field(ge=1, le=90, strict=True)
+
+
+class ClosePreview(BaseModel):
+    openCards: int
+    needsYou: int
+    liveBoardRuns: int
+
+
+class ProjectSummary(BaseModel):
+    id: UUID
+    name: str
+    showProjectBoards: bool
+    boardEnabled: bool | None
+    boardsAllowed: bool
+    hasBoardHistory: bool
+    description: str
+    instructions: str
+    botIds: list[UUID] | None
+    knowledgeBaseId: UUID | None
+    createdAt: str
+    updatedAt: str
+    closedAt: str | None = None
+    status: str | None = None
 
 
 def boards_allowed(policy: Policy, settings: str) -> bool:
@@ -50,13 +84,27 @@ def view(row: asyncpg.Record, policy: Policy) -> dict[str, object]:
         "showProjectBoards": row.get("show_boards") is True,
         "boardEnabled": row["board_enabled"],
         "boardsAllowed": boards_allowed(policy, row.get("space_settings", "{}")),
+        "hasBoardHistory": bool(row.get("board_number") or 0) > 0,
         "description": row["description"],
         "instructions": row["instructions"],
         "botIds": row["bot_ids"] or None,
         "knowledgeBaseId": row["knowledge_base_id"],
         "createdAt": format_offset(row["created_at"]),
         "updatedAt": format_offset(row["updated_at"]),
+        **(
+            {
+                "closedAt": format_offset(row["closed_at"]) if row.get("closed_at") else None,
+                "status": row.get("status"),
+            }
+            if boards_allowed(policy, row.get("space_settings", "{}"))
+            else {}
+        ),
     }
+
+
+def quiet_days(settings: str) -> int:
+    value = json.loads(settings).get("project_quiet_days", 7)
+    return value if isinstance(value, int) and 1 <= value <= 90 else 7
 
 
 def snapshot(row: asyncpg.Record | None) -> dict[str, object] | None:
@@ -119,9 +167,9 @@ async def remove_project(
         )
         if not old:
             return False
-        if old["board_enabled"] is not None and not include_board:
+        if old["board_number"] > 0 and not include_board:
             raise Problem(409, "Confirm removal of the project board and its history.")
-        if old["board_enabled"]:
+        if old["board_enabled"] is not False:
             from drover.board_runs import revoke
 
             await revoke(work, project)
@@ -181,7 +229,34 @@ def project_routes(
             if updated is None:
                 raise Problem(404)
             await work.commit()
-            return BoardSetting(enabled=updated)
+            return BoardSetting(enabled=updated, cancelRuns=False)
+
+    @router.get("/projects/settings")
+    async def read_settings(request: Request, space_id: UUID) -> ProjectSettings:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            from drover.work import require_boards
+
+            settings = await require_boards(work, policy)
+            return ProjectSettings(projectQuietDays=quiet_days(settings or "{}"))
+
+    @router.put("/projects/settings")
+    async def write_settings(
+        request: Request, space_id: UUID, body: ProjectSettings
+    ) -> ProjectSettings:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            from drover.work import require_boards
+
+            await require_boards(work, policy)
+            await require_admin(work, space_id, user)
+            await work.connection.execute(
+                """UPDATE spaces SET settings=jsonb_set(settings,'{project_quiet_days}',to_jsonb($1::int))
+                   WHERE id=sys.current_space()""",
+                body.projectQuietDays,
+            )
+            await work.commit()
+            return body
 
     @router.get("/projects")
     async def projects(request: Request, space_id: UUID) -> list[dict[str, object]]:
@@ -190,9 +265,23 @@ def project_routes(
             return [
                 view(r, policy)
                 for r in await work.connection.fetch(
-                    """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                    """SELECT p.*, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
                       (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
-                          AND user_id=sys.current_user_id()) AS show_boards FROM projects ORDER BY updated_at DESC,id DESC"""
+                          AND user_id=sys.current_user_id()) AS show_boards,
+                      CASE WHEN p.closed_at IS NOT NULL THEN 'closed'
+                           WHEN p.board_enabled IS FALSE THEN NULL
+                           WHEN EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id AND c.stage='blocked')
+                             THEN 'blocked'
+                           WHEN EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id AND c.stage='working')
+                             THEN 'working'
+                           WHEN NOT EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id)
+                             THEN 'no_work_yet'
+                           WHEN NOT EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id
+                             AND c.stage NOT IN ('complete','dropped')) THEN 'all_complete'
+                           WHEN NOT EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id
+                             AND c.stage NOT IN ('planned','complete','dropped')) THEN 'planned'
+                           ELSE 'working' END AS status
+                      FROM projects p ORDER BY p.updated_at DESC,p.id DESC"""
                     if offered
                     else "SELECT * FROM projects ORDER BY updated_at DESC,id DESC"
                 )
@@ -203,9 +292,23 @@ def project_routes(
         user = await access(request, space_id)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             row = await work.connection.fetchrow(
-                """SELECT *, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                """SELECT p.*, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
                       (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
-                          AND user_id=sys.current_user_id()) AS show_boards FROM projects WHERE id=$1"""
+                          AND user_id=sys.current_user_id()) AS show_boards,
+                      CASE WHEN p.closed_at IS NOT NULL THEN 'closed'
+                           WHEN p.board_enabled IS FALSE THEN NULL
+                           WHEN EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id AND c.stage='blocked')
+                             THEN 'blocked'
+                           WHEN EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id AND c.stage='working')
+                             THEN 'working'
+                           WHEN NOT EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id)
+                             THEN 'no_work_yet'
+                           WHEN NOT EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id
+                             AND c.stage NOT IN ('complete','dropped')) THEN 'all_complete'
+                           WHEN NOT EXISTS (SELECT FROM board_cards c WHERE c.project_id=p.id
+                             AND c.stage NOT IN ('planned','complete','dropped')) THEN 'planned'
+                           ELSE 'working' END AS status
+                      FROM projects p WHERE p.id=$1"""
                 if offered
                 else "SELECT * FROM projects WHERE id=$1",
                 project_id,
@@ -326,7 +429,7 @@ def project_routes(
                 )
             if not new:
                 raise Problem(409)
-            if old and old["board_enabled"]:
+            if old and old["board_enabled"] is not False:
                 from drover.board_runs import revoke
 
                 await revoke(work, project)
@@ -365,5 +468,141 @@ def project_routes(
         await cleanup_pending_project_files(pool, settings, space_id, user, project_id)
         if not removed:
             raise Problem(404)
+
+    @router.get("/projects/{project_id:uuid}/close-preview")
+    async def close_preview(request: Request, space_id: UUID, project_id: UUID) -> ClosePreview:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            from drover.desk import collect_needs_you
+            from drover.work import require_boards
+
+            settings = await require_boards(work, policy)
+            await require_admin(work, space_id, user)
+            row = await work.connection.fetchrow(
+                "SELECT board_enabled FROM projects WHERE id=$1", project_id
+            )
+            if not row or row["board_enabled"] is False:
+                raise Problem(404)
+            open_cards = await work.connection.fetchval(
+                """SELECT count(*) FROM board_cards WHERE project_id=$1
+                   AND stage NOT IN ('complete','dropped')""",
+                project_id,
+            )
+            needs = await collect_needs_you(
+                work, space_id, user, True, policy, settings, project_id=project_id
+            )
+            live = await work.connection.fetchval(
+                """SELECT count(*) FROM runs WHERE board_project_id=$1 AND board_number IS NOT NULL
+                   AND status IN ('queued','running','waiting') AND cancel_requested_at IS NULL""",
+                project_id,
+            )
+            return ClosePreview(
+                openCards=int(open_cards or 0),
+                needsYou=len(needs),
+                liveBoardRuns=int(live or 0),
+            )
+
+    @router.post("/projects/{project_id:uuid}/close")
+    async def close_project(
+        request: Request, space_id: UUID, project_id: UUID, body: CloseProject
+    ) -> ProjectSummary:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            from drover.work import require_boards
+
+            await require_boards(work, policy)
+            await require_admin(work, space_id, user)
+            db = work.connection
+            row = await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project_id)
+            if not row or row["board_enabled"] is False:
+                raise Problem(404)
+            if row["closed_at"] is not None:
+                fresh = await db.fetchrow(
+                    """SELECT p.*, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                          (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                              AND user_id=sys.current_user_id()) AS show_boards FROM projects p WHERE p.id=$1""",
+                    project_id,
+                )
+                return ProjectSummary.model_validate(view(fresh or row, policy))
+            live = await db.fetchval(
+                """SELECT count(*) FROM runs WHERE board_project_id=$1 AND board_number IS NOT NULL
+                   AND status IN ('queued','running','waiting') AND cancel_requested_at IS NULL""",
+                project_id,
+            )
+            if live and not body.cancelRuns:
+                raise Problem(409, "Cancel live board runs before closing this project.")
+            if live:
+                from drover.board_runs import revoke
+
+                await revoke(work, project_id)
+            await db.execute(
+                "UPDATE projects SET closed_at=now() WHERE id=$1 AND closed_at IS NULL",
+                project_id,
+            )
+            await db.execute(
+                """UPDATE board_events SET confirmed=false,confirmed_by=NULL WHERE source_id IN
+                   (SELECT id FROM board_sources WHERE project_id=$1)""",
+                project_id,
+            )
+            await db.execute(
+                """UPDATE board_sources SET automation_enabled=false,finish_merge=false,
+                       review_bot=NULL,review_member=NULL
+                   WHERE project_id=$1""",
+                project_id,
+            )
+            await db.execute(
+                """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                   VALUES($1,$2,'user',$3,'project.closed','project',$4,'{}')""",
+                uuid7(),
+                space_id,
+                user,
+                project_id,
+            )
+            fresh = await db.fetchrow(
+                """SELECT p.*, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects p WHERE p.id=$1""",
+                project_id,
+            )
+            await work.commit()
+            return ProjectSummary.model_validate(view(fresh or row, policy))
+
+    @router.post("/projects/{project_id:uuid}/reopen")
+    async def reopen_project(request: Request, space_id: UUID, project_id: UUID) -> ProjectSummary:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            from drover.work import require_boards
+
+            await require_boards(work, policy)
+            await require_admin(work, space_id, user)
+            db = work.connection
+            row = await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project_id)
+            if not row or row["board_enabled"] is False:
+                raise Problem(404)
+            if row["closed_at"] is None:
+                fresh = await db.fetchrow(
+                    """SELECT p.*, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                          (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                              AND user_id=sys.current_user_id()) AS show_boards FROM projects p WHERE p.id=$1""",
+                    project_id,
+                )
+                return ProjectSummary.model_validate(view(fresh or row, policy))
+            await db.execute("UPDATE projects SET closed_at=NULL WHERE id=$1", project_id)
+            await db.execute(
+                """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                   VALUES($1,$2,'user',$3,'project.reopened','project',$4,'{}')""",
+                uuid7(),
+                space_id,
+                user,
+                project_id,
+            )
+            fresh = await db.fetchrow(
+                """SELECT p.*, (SELECT settings FROM spaces WHERE id=sys.current_space()) AS space_settings,
+                      (SELECT show_project_boards FROM memberships WHERE space_id=sys.current_space()
+                          AND user_id=sys.current_user_id()) AS show_boards FROM projects p WHERE p.id=$1""",
+                project_id,
+            )
+            await work.commit()
+            return ProjectSummary.model_validate(view(fresh or row, policy))
 
     return router

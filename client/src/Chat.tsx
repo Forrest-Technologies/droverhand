@@ -4,6 +4,7 @@ import type { CellRendererProps } from '@react-native/virtualized-lists'
 import type { AgentCard, CardAnswer } from './agentCards'
 import { useBackAction } from './bridge'
 import ChatComposer, { type AttachedDraft, type ComposerHandle, type UnconfirmedSend } from './ChatComposer'
+import ChatWork from './ChatWork'
 import ChatLiveFooter from './ChatLiveFooter'
 import ChatMessageItem, {
     type CardActionState,
@@ -33,7 +34,7 @@ import {
 import type { Draft } from './composerReferences'
 import { useContextMeter } from './ContextMeter'
 import { Confirmation } from './AutomationControls'
-import { Menu } from './KnowledgePieces'
+import { Menu, type MenuItem } from './KnowledgePieces'
 import ConversationCall from './ConversationCall'
 import {
     applyDecision,
@@ -163,7 +164,7 @@ type Props = {
     setBots: (bots: Bot[]) => void
     request: Request
     back: () => void
-    botMenu: React.ReactNode
+    botMenu: React.ReactNode | ((extra?: MenuItem[]) => React.ReactNode)
     updated: (t: Thread, started?: number) => void
     inboxVersion?: () => number
     spaceId: string
@@ -182,6 +183,7 @@ type Props = {
     memory?: { title: string; open: () => void }
     manage?: boolean
     chooseImageReader?: () => void
+    boardsAllowed?: boolean
 }
 
 export default function Chat({
@@ -221,8 +223,11 @@ export default function Chat({
     memory,
     manage = false,
     chooseImageReader,
+    boardsAllowed = false,
 }: Props) {
     const c = useTheme()
+    const boards = boardsAllowed
+    const [filing, setFiling] = useState<'capture' | 'project'>()
     const { width, fontScale } = useWindowDimensions()
     const { scrolling: reading } = prefs
     const desktop = c.desktop
@@ -2000,12 +2005,25 @@ export default function Chat({
             >
                 <Icon name="Search" color={c.sub} />
             </Button>}
-            {thread.isYours && id ? (
-                <Menu title="Chat actions" items={[{
-                    title: 'Delete chat', mark: 'Trash', danger: true, disabled: !!run || sending || fileBusy,
-                    press: () => { setDeleteError(''); setDeleting(true) },
-                }]} />
-            ) : botMenu}
+            {id && thread.isYours ? (
+                <Menu title="Chat actions" items={[
+                    ...(boards ? [
+                        { title: 'Add to project', mark: 'Plus' as const, press: () => setFiling('project') },
+                        { title: 'Capture', mark: 'Plus' as const, press: () => setFiling('capture') },
+                    ] : []),
+                    {
+                        title: 'Delete chat', mark: 'Trash' as const, danger: true, disabled: !!run || sending || fileBusy,
+                        press: () => { setDeleteError(''); setDeleting(true) },
+                    },
+                ]} />
+            ) : typeof botMenu === 'function'
+                ? botMenu(id && boards ? [
+                    { title: 'Add to project', mark: 'Plus' as const, press: () => setFiling('project') },
+                    { title: 'Capture', mark: 'Plus' as const, press: () => setFiling('capture') },
+                ] : undefined)
+                : botMenu}
+            {filing && id && <ChatWork request={request} thread={id}
+                projectId={thread.projectId} mode={filing} close={() => setFiling(undefined)} />}
             {!!id && !uncertainDecision && (
                 <Button
                     ref={(node) => {

@@ -22,6 +22,8 @@ import {
     projectActions,
     projectJsonActions,
 } from '../src/projectHandlers.ts'
+import { readFileSync } from 'node:fs'
+import { fileWorkPayload } from '../src/fileWorkPayload.ts'
 import { createAttachmentGateway } from '../src/sessionGateway.ts'
 import { createBoundedAttachmentFetch } from '../src/attachmentFetch.ts'
 
@@ -584,16 +586,16 @@ test('board operations stay in the selected project and never take another route
         },
     }
     const args = { project: ids.project, number: 8, body: { title: 'Sample release' } }
-    for (const action of ['projectBoard', 'configureBoard', 'createBoardCard', 'readBoardCard', 'editBoardCard', 'commentOnBoardCard'])
+    for (const action of ['projectBoard', 'configureBoard', 'createBoardCard', 'readBoardCard', 'editBoardCard', 'commentOnBoardCard', 'unblockBoardCard', 'reviewBoardCard'])
         await handleProjects(http, action, { ...args, enabled: true })
     const base = '/api/spaces/' + ids.space + '/projects/' + ids.project + '/board'
     assert.deepEqual(calls.map(row => row.method + ' ' + row.path.slice(base.length)),
-        ['GET ', 'PUT ', 'POST /cards', 'GET /cards/8', 'PUT /cards/8', 'POST /cards/8/comments'])
+        ['GET ', 'PUT ', 'POST /cards', 'GET /cards/8', 'PUT /cards/8', 'POST /cards/8/comments', 'POST /cards/8/unblock', 'POST /cards/8/review'])
     assert.ok(calls.every(row => row.path.startsWith(base)))
     assert.deepEqual(calls[1].body, { enabled: true })
     assert.deepEqual(calls[4].body, args.body)
     await assert.rejects(handleProjects(http, 'readBoardCard', { ...args, number: '../other' }), /Choose a card/)
-    assert.equal(calls.length, 6)
+    assert.equal(calls.length, 8)
     assert.equal(readProject(project({ boardEnabled: false })).boardEnabled, false)
     assert.equal(readProject(project({})).showProjectBoards, undefined)
     assert.equal(readProject(project({ showProjectBoards: 'true' })).showProjectBoards, undefined)
@@ -601,5 +603,68 @@ test('board operations stay in the selected project and never take another route
     await handleProjects(http, 'setBoardPreference', { enabled: false, project: ids.project })
     assert.deepEqual(calls.at(-1), {
         method: 'PUT', path: '/api/spaces/' + ids.space + '/projects/board-preference', body: { enabled: false },
+    })
+})
+
+test('desk, capture, close, and review actions stay on the selected space', async () => {
+    const calls = []
+    const http = {
+        spaceId: ids.space,
+        async request(method, path, body) {
+            calls.push({ method, path, body })
+            return { status: 200, value: { ok: true } }
+        },
+    }
+    await handleProjects(http, 'projectsDesk')
+    await handleProjects(http, 'captures')
+    await handleProjects(http, 'createCapture', { body: { body: 'Note', requestId: ids.file } })
+    await handleProjects(http, 'fileCapture', { capture: ids.file, body: { projectId: ids.project } })
+    await handleProjects(http, 'discardCapture', { capture: ids.file })
+    await handleProjects(http, 'fileWorkFromChat', { thread: ids.thread, body: { body: 'From chat' } })
+    await handleProjects(http, 'closeProjectPreview', { project: ids.project })
+    await handleProjects(http, 'closeProject', { project: ids.project, body: { cancelRuns: true } })
+    await handleProjects(http, 'reopenProject', { project: ids.project })
+    await handleProjects(http, 'projectSettings')
+    await handleProjects(http, 'saveProjectSettings', { body: { projectQuietDays: 7 } })
+    assert.deepEqual(calls.map(row => row.method + ' ' + row.path), [
+        'GET /api/spaces/' + ids.space + '/projects/desk',
+        'GET /api/spaces/' + ids.space + '/captures',
+        'POST /api/spaces/' + ids.space + '/captures',
+        'POST /api/spaces/' + ids.space + '/captures/' + ids.file + '/file',
+        'POST /api/spaces/' + ids.space + '/captures/' + ids.file + '/discard',
+        'POST /api/spaces/' + ids.space + '/threads/' + ids.thread + '/file-work',
+        'GET /api/spaces/' + ids.space + '/projects/' + ids.project + '/close-preview',
+        'POST /api/spaces/' + ids.space + '/projects/' + ids.project + '/close',
+        'POST /api/spaces/' + ids.space + '/projects/' + ids.project + '/reopen',
+        'GET /api/spaces/' + ids.space + '/projects/settings',
+        'PUT /api/spaces/' + ids.space + '/projects/settings',
+    ])
+    const denied = {
+        spaceId: ids.space,
+        async request() {
+            return { status: 404, value: { title: 'Project boards are off in this space.', code: 'boards_disabled' } }
+        },
+    }
+    await assert.rejects(handleProjects(denied, 'projectsDesk'), error =>
+        error instanceof ProjectProblem && error.code === 'boards_disabled')
+})
+
+test('filing a chat never copies the private conversation title', () => {
+    const privateTitle = 'Secret launch notes 1844'
+    const chatWork = readFileSync(new URL('../src/ChatWork.tsx', import.meta.url), 'utf8')
+    const chat = readFileSync(new URL('../src/Chat.tsx', import.meta.url), 'utf8')
+    assert.match(chatWork, /const \[body, write\] = useState\(''\)/)
+    assert.match(chatWork, /maxLength=\{4000\}/)
+    assert.equal(/\btitle\?:/.test(chatWork), false)
+    assert.equal(chatWork.includes(privateTitle), false)
+    assert.match(chat, /<ChatWork request=\{request\} thread=\{id\}\s+projectId=\{thread\.projectId\} mode=\{filing\}/)
+    assert.equal(/<ChatWork[^>]*title=/.test(chat), false)
+    const capture = fileWorkPayload(ids.file, 'Remember the notes')
+    const filed = fileWorkPayload(ids.file, 'Remember the notes', { id: ids.project, title: 'Launch notes' })
+    const submitted = [capture, filed].map(payload => JSON.stringify(payload)).join('\n')
+    assert.equal(submitted.includes(privateTitle), false)
+    assert.deepEqual(capture, { requestId: ids.file, body: 'Remember the notes' })
+    assert.deepEqual(filed, {
+        requestId: ids.file, body: 'Remember the notes', projectId: ids.project, title: 'Launch notes',
     })
 })

@@ -25,6 +25,7 @@ from drover.boards import board_routes
 from drover.bots import bot_routes
 from drover.bots.defaults import default_routes
 from drover.bots.looks import look_routes
+from drover.captures import capture_routes
 from drover.connectors import ScreenPreviews, connector_routes
 from drover.connectors.auth import ConnectorAuthentication
 from drover.connectors.pictures import serve_pictures
@@ -37,6 +38,7 @@ from drover.data import (
 )
 from drover.data.pool import PoolBusyError
 from drover.decisions.routes import decision_routes
+from drover.desk import desk_routes
 from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
 from drover.files.storage_routes import storage_routes
@@ -364,6 +366,8 @@ def create_app(
     app.include_router(default_routes(auth, pool, policy))
     app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider, memory))
     app.include_router(look_routes(auth, pool, files, policy, vault))
+    app.include_router(desk_routes(auth, pool, policy))
+    app.include_router(capture_routes(auth, pool, policy))
     app.include_router(project_routes(auth, pool, files, policy))
     app.include_router(board_routes(auth, pool, policy))
     app.include_router(repository_routes(auth, pool, policy))

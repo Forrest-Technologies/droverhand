@@ -13,13 +13,14 @@ from drover.worker.ledger import Claim, notify, roll_up_usage
 
 async def request_cancel(
     pool: DatabasePool, work: TenantWork, run: asyncpg.Record, *, visible: bool = True
-) -> None:
+) -> bool:
     """RunService.Cancel: the run and its branch are asked to stop. A queued or waiting root is
     ended on the spot only when its thread can be read here (``visible``); otherwise its worker
-    ends it, as any run asked to stop."""
+    ends it, as any run asked to stop. Returns whether board settlement still needs a retry."""
     if run["status"] in ("completed", "failed", "cancelled"):
-        return
+        return False
     db = work.connection
+    needs_board_settle = False
     # The branch's rows are locked shallowest first, then by id: the order the root's own end
     # takes them in (Runner._finish), so a cancel of a branch and the end of its tree never wait
     # on each other in a circle. One statement.
@@ -46,8 +47,10 @@ async def request_cancel(
         if run["board_number"] is not None:
             from drover.board_runs import stopped
 
-            await stopped(work, run)
+            if not await stopped(work, run):
+                needs_board_settle = True
     await db.execute("SELECT pg_notify('drover_runs','')")
+    return needs_board_settle
 
 
 async def expire(work: TenantWork, runs: list[UUID], *, child: bool = False) -> None:

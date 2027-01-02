@@ -73,6 +73,7 @@ _LOG = logging.getLogger(__name__)
 class Problem(Exception):
     status: int
     title: str = ""
+    code: str = ""
 
 
 class Stopping:
@@ -136,6 +137,7 @@ def problem_reply(request: Request, error: Exception) -> Response:
             "status": error.status,
             "title": error.title or HTTPStatus(error.status).phrase,
             **({"type": _PROBLEM_TYPES[error.status]} if error.status in _PROBLEM_TYPES else {}),
+            **({"code": error.code} if error.code else {}),
         },
         status_code=error.status,
         media_type="application/problem+json",

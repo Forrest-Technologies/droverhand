@@ -23,6 +23,7 @@ from drover.ids import uuid7
 from drover.limits import _lower
 from drover.policy import Policy
 from drover.projects import require_admin
+from drover.work import touch_project
 
 
 class Binding(Input):
@@ -37,6 +38,12 @@ class Source(BaseModel):
     id: UUID
     name: str
     finishMerge: bool
+    automationEnabled: bool
+
+
+class EnableSource(Input):
+    finishMerge: bool = Field(default=False, strict=True)
+    reviewBotId: UUID | None = None
 
 
 class Activity(BaseModel):
@@ -48,6 +55,7 @@ class Activity(BaseModel):
     card: int | None
     confirmed: bool
     followup: int | None
+    confirmable: bool
 
 
 class InstalledRepository(BaseModel):
@@ -73,7 +81,8 @@ async def _load(
 ) -> asyncpg.Record | None:
     row = await work.connection.fetchrow(
         """SELECT b.*,s.settings FROM board_sources b
-        JOIN projects p ON p.id=b.project_id AND p.board_enabled
+        JOIN projects p ON p.id=b.project_id AND p.board_enabled IS DISTINCT FROM false
+            AND p.closed_at IS NULL AND b.automation_enabled
         JOIN spaces s ON s.id=b.space_id
         WHERE b.id=$1 AND (b.account_id IS NULL OR EXISTS (
             SELECT FROM git_accounts a WHERE a.id=b.account_id AND a.host=b.host AND a.external_id=b.installation
@@ -111,7 +120,7 @@ async def _react(
     )
     if not card or card["blocked"] or card["stage"] == "dropped":
         return
-    if event["kind"] == "failed" and card["stage"] == "done":
+    if event["kind"] == "failed" and card["stage"] == "complete":
         if (
             event["happened"] <= card["updated_at"]
             or event["followup"]
@@ -144,37 +153,57 @@ async def _react(
                 f"Investigate failed check for P-{number}",
             )
             await db.execute("UPDATE board_events SET followup=$2 WHERE id=$1", event["id"], n)
+            await touch_project(work, project)
         return
     if not event["confirmed"] or event["kind"] not in {"open", "merged"}:
         return
     if await db.fetchval(
         """SELECT true FROM board_events WHERE source_id=$1 AND object_key=$2 AND id<>$3
-        AND kind IN ('open','closed','merged') AND (happened>$4 OR (happened=$4 AND kind<>'open'))""",
+        AND kind IN ('open','closed','merged') AND (happened, id) > ($4, $3)""",
         source["id"],
         event["object_key"],
         event["id"],
         event["happened"],
     ):
         return
-    summary = ""
+    summary = card["summary"]
     if event["kind"] == "merged" and event["happened"] <= card["updated_at"]:
         return
     if event["kind"] == "open" and card["stage"] == "working":
-        stage = "review"
-    elif event["kind"] == "merged" and source["finish_merge"] and card["stage"] == "review":
-        stage = "done"
+        if card["needs_review"]:
+            return
+        reviewer = event["confirmed_by"] or await db.fetchval("SELECT sys.current_user_id()")
+        if not reviewer:
+            return
+        await db.execute(
+            """UPDATE board_cards SET needs_review=true,review_user_id=$3,
+            review_requested_at=now(),review_requested_by=$3,revision=revision+1,updated_at=now()
+            WHERE project_id=$1 AND number=$2 AND NOT needs_review""",
+            project,
+            number,
+            reviewer,
+        )
+        await touch_project(work, project)
+        return
+    if (
+        event["kind"] == "merged"
+        and source["finish_merge"]
+        and card["stage"] == "working"
+        and card["needs_review"]
+    ):
         summary = f"Merged pull request {event['object_key']} in {source['host']}/{source['name']}."
     else:
         return
     await board_runs.revoke(work, project, number)
     await db.execute(
-        """UPDATE board_cards SET stage=$3,summary=$4,revision=revision+1,updated_at=now()
+        """UPDATE board_cards SET stage='complete',summary=$3,needs_review=false,review_user_id=NULL,
+        review_requested_at=NULL,review_requested_by=NULL,revision=revision+1,updated_at=now()
         WHERE project_id=$1 AND number=$2""",
         project,
         number,
-        stage,
         summary,
     )
+    await touch_project(work, project)
 
 
 async def record(
@@ -228,8 +257,10 @@ async def record(
             elif change.card:
                 matches = await db.fetch(
                     """SELECT b.id FROM board_sources b JOIN board_cards c
-                    ON c.project_id=b.project_id JOIN projects p ON p.id=b.project_id AND p.board_enabled
-                    WHERE b.host=$1 AND b.installation=$2 AND b.repository=$3 AND c.number=$4""",
+                    ON c.project_id=b.project_id JOIN projects p ON p.id=b.project_id
+                    AND p.board_enabled IS DISTINCT FROM false AND p.closed_at IS NULL
+                    WHERE b.host=$1 AND b.installation=$2 AND b.repository=$3 AND c.number=$4
+                    AND b.automation_enabled""",
                     source["host"],
                     source["installation"],
                     source["repository"],
@@ -392,23 +423,50 @@ def routes(
         return Response(status_code=204)
 
     @router.get(root)
-    async def read(request: Request, space_id: UUID, project_id: UUID) -> Repositories:
+    async def read(
+        request: Request, space_id: UUID, project_id: UUID, eventId: UUID | None = None
+    ) -> Repositories:
         identity, role = await auth.require_member(request, space_id)
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)
         ).begin() as work:
             await lock(work, space_id, identity.user_id, project_id, False)
             sources = await work.connection.fetch(
-                """SELECT id,host||'/'||name AS name,review_bot AS "reviewBotId",finish_merge AS "finishMerge" FROM board_sources
+                """SELECT id,host||'/'||name AS name,review_bot AS "reviewBotId",finish_merge AS "finishMerge",
+                       automation_enabled AS "automationEnabled" FROM board_sources
                 WHERE project_id=$1 ORDER BY name,id""",
                 project_id,
             )
             events = await work.connection.fetch(
-                """SELECT e.id,e.source_id AS "sourceId",kind,object_key AS key,head,card,confirmed,followup
+                """SELECT e.id,e.source_id AS "sourceId",kind,object_key AS key,head,card,confirmed,followup,
+                       (b.automation_enabled AND e.kind='open' AND e.card IS NOT NULL AND NOT e.confirmed
+                        AND e.happened>=b.bound_at
+                        AND NOT EXISTS (
+                             SELECT FROM board_events newer
+                             WHERE newer.source_id=e.source_id AND newer.object_key=e.object_key
+                               AND newer.kind IN ('open','closed','merged') AND newer.id<>e.id
+                               AND (newer.happened, newer.id) > (e.happened, e.id))) AS confirmable
                 FROM board_events e JOIN board_sources b ON b.id=e.source_id WHERE b.project_id=$1
                 ORDER BY happened DESC,e.id DESC LIMIT 100""",
                 project_id,
             )
+            if eventId and all(row["id"] != eventId for row in events):
+                extra = await work.connection.fetchrow(
+                    """SELECT e.id,e.source_id AS "sourceId",kind,object_key AS key,head,card,confirmed,followup,
+                           (b.automation_enabled AND e.kind='open' AND e.card IS NOT NULL AND NOT e.confirmed
+                            AND e.happened>=b.bound_at
+                            AND NOT EXISTS (
+                                 SELECT FROM board_events newer
+                                 WHERE newer.source_id=e.source_id AND newer.object_key=e.object_key
+                                   AND newer.kind IN ('open','closed','merged') AND newer.id<>e.id
+                                   AND (newer.happened, newer.id) > (e.happened, e.id))) AS confirmable
+                    FROM board_events e JOIN board_sources b ON b.id=e.source_id
+                    WHERE b.project_id=$1 AND e.id=$2""",
+                    project_id,
+                    eventId,
+                )
+                if extra:
+                    events = [*events, extra]
             return Repositories(
                 installed=[
                     InstalledRepository(
@@ -486,8 +544,8 @@ def routes(
                         "Choose a project bot with Git read access and permission to read and report on cards.",
                     )
             source = await db.fetchval(
-                """INSERT INTO board_sources(space_id,id,project_id,account_id,host,installation,repository,name,finish_merge,review_member,review_bot)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING id""",
+                """INSERT INTO board_sources(space_id,id,project_id,account_id,host,installation,repository,name,finish_merge,review_member,review_bot,automation_enabled)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true) ON CONFLICT DO NOTHING RETURNING id""",
                 space_id,
                 uuid7(),
                 project_id,
@@ -509,7 +567,93 @@ def routes(
                 name=host + "/" + name,
                 finishMerge=body.finishMerge,
                 reviewBotId=body.reviewBotId,
+                automationEnabled=True,
             )
+
+    @router.post(root + "/{source_id:uuid}/enable")
+    async def enable(
+        request: Request, space_id: UUID, project_id: UUID, source_id: UUID, body: EnableSource
+    ) -> Source:
+        identity, _ = await auth.require_member(request, space_id)
+        async with TenantScope(
+            pool.raw_pool, TenantContext(space_id, identity.user_id)
+        ).begin() as work:
+            await lock(work, space_id, identity.user_id, project_id, True)
+            db = work.connection
+            source = await db.fetchrow(
+                "SELECT * FROM board_sources WHERE id=$1 AND project_id=$2 FOR UPDATE",
+                source_id,
+                project_id,
+            )
+            if not source:
+                raise Problem(404)
+            if source["automation_enabled"]:
+                raise Problem(409, "This repository is already active.")
+            if source["account_id"]:
+                account = await db.fetchrow(
+                    """SELECT host,external_id FROM git_accounts WHERE id=$1 AND token_secret_id IS NULL
+                       AND NOT token_is_personal FOR SHARE""",
+                    source["account_id"],
+                )
+                if (
+                    not account
+                    or account["host"] != source["host"]
+                    or account["external_id"] != source["installation"]
+                ):
+                    raise Problem(404)
+            else:
+                adapter = next(
+                    (
+                        host
+                        for host in feeds.hosts.values()
+                        if host.managed
+                        and host.managed.space == space_id
+                        and str(host.managed.id) == source["installation"]
+                    ),
+                    None,
+                )
+                if not adapter or not adapter.managed or body.reviewBotId:
+                    raise Problem(404)
+                if (
+                    source["space_id"],
+                    source["installation"],
+                    source["repository"],
+                    source["name"],
+                ) != (
+                    adapter.managed.space,
+                    str(adapter.managed.id),
+                    adapter.managed.repository,
+                    adapter.managed.name,
+                ):
+                    raise Problem(404)
+            member = None
+            review_bot = body.reviewBotId
+            if review_bot:
+                member = await consenting_member(
+                    work, project_id, source["account_id"], review_bot, source["name"]
+                )
+                if not member:
+                    raise Problem(
+                        409,
+                        "Choose a project bot with Git read access and permission to read and report on cards.",
+                    )
+            row = await db.fetchrow(
+                """UPDATE board_sources SET automation_enabled=true,bound_at=now(),cursor=1,
+                       finish_merge=$3,review_bot=$4,review_member=$5
+                   WHERE id=$1 AND project_id=$2
+                   RETURNING id,host||'/'||name AS name,review_bot AS "reviewBotId",
+                             finish_merge AS "finishMerge",automation_enabled AS "automationEnabled" """,
+                source_id,
+                project_id,
+                body.finishMerge,
+                review_bot,
+                member,
+            )
+            if not row:
+                raise Problem(404)
+            await audit(work, project_id, "board.automation_enabled", source_id)
+            await work.commit()
+            return Source(**dict(row))
 
     @router.delete(root + "/{source_id:uuid}", status_code=204)
     async def remove(
@@ -543,11 +687,13 @@ def routes(
             if not source or source["project_id"] != project_id:
                 raise Problem(404)
             row = await work.connection.fetchrow(
-                """UPDATE board_events SET confirmed=true WHERE source_id=$1
+                """UPDATE board_events SET confirmed=true,confirmed_by=sys.current_user_id() WHERE source_id=$1
                 AND id=$2 AND kind='open' AND card IS NOT NULL AND NOT confirmed AND happened>=$3
                 AND NOT EXISTS (SELECT FROM board_events newer WHERE newer.source_id=$1
                     AND newer.kind IN ('open','closed','merged') AND newer.object_key=board_events.object_key
-                    AND newer.id<>$2 AND newer.happened>=board_events.happened) RETURNING *""",
+                    AND newer.id<>$2
+                    AND (newer.happened, newer.id) > (board_events.happened, board_events.id))
+                RETURNING *""",
                 source_id,
                 event_id,
                 source["bound_at"],

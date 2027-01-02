@@ -11,6 +11,7 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import Policy
 from drover.projects import boards_allowed
+from drover.work import touch_project
 
 NAMES = frozenset({"board.read", "board.plan", "board.report"})
 _REQUIRED = {
@@ -98,8 +99,16 @@ async def request_work(work: TenantWork, project: UUID, card: asyncpg.Record) ->
     db = work.connection
     number = card["number"]
     bot = card["bot_id"]
-    if not bot or card["stage"] != "ready" or card["blocked"]:
-        raise Problem(409, "Choose an unblocked Ready card assigned to a bot.")
+    if not bot or card["stage"] != "planned" or card["blocked"]:
+        raise Problem(409, "Choose an unblocked Planned card assigned to a bot.")
+    if await db.fetchval(
+        """SELECT true FROM board_links l JOIN board_cards p
+        ON p.project_id=l.project_id AND p.number=l.parent
+        WHERE l.project_id=$1 AND l.child=$2 AND p.stage<>'complete'""",
+        project,
+        number,
+    ):
+        raise Problem(409, "Finish every prerequisite before starting this card.")
     if not await hold_consent(work):
         raise Problem(409, "Board access is changing. Try again.")
     if not await permitted(work, bot):
@@ -117,6 +126,7 @@ async def request_work(work: TenantWork, project: UUID, card: asyncpg.Record) ->
         project,
         number,
     )
+    await touch_project(work, project)
     await queue(work, project, number, card["revision"] + 1, bot)
 
 
@@ -135,13 +145,16 @@ async def revoke(work: TenantWork, project: UUID, number: int | None = None) -> 
     except asyncpg.LockNotAvailableError as exc:
         raise Problem(409, "The bot is updating this card. Try again.") from exc
     if number is None:
-        await work.connection.execute(
-            """UPDATE board_cards c SET blocked='Bot work stopped. Check the card before requesting work again.',
+        updated = await work.connection.execute(
+            """UPDATE board_cards c SET stage='blocked',resume_stage='working',
+            blocked='Bot work stopped. Check the card before requesting work again.',
             revision=revision+1,updated_at=now() FROM runs r WHERE r.board_project_id=$1
             AND r.status IN ('queued','running','waiting') AND c.project_id=$1 AND c.number=r.board_number
-            AND c.revision=r.board_revision AND c.stage='working'""",
+            AND c.revision=r.board_revision AND c.stage='working' AND c.blocked=''""",
             project,
         )
+        if updated != "UPDATE 0":
+            await touch_project(work, project)
     await work.connection.execute(
         """UPDATE runs SET cancel_requested_at=now()
         WHERE board_project_id=$1 AND ($2::int IS NULL OR board_number=$2)
@@ -161,7 +174,8 @@ async def current(work: TenantWork, run: asyncpg.Record, policy: Policy) -> bool
         return False
     settings = await work.connection.fetchval(
         """SELECT s.settings FROM threads t
-        JOIN projects p ON p.id=t.project_id AND p.board_enabled
+        JOIN projects p ON p.id=t.project_id AND p.board_enabled IS DISTINCT FROM false
+            AND p.closed_at IS NULL
         JOIN spaces s ON s.id=p.space_id
         JOIN board_cards c ON c.project_id=p.id AND c.number=$3
         JOIN memberships m ON m.space_id=s.id AND m.user_id=sys.current_user_id()
@@ -207,9 +221,9 @@ async def current(work: TenantWork, run: asyncpg.Record, policy: Policy) -> bool
 
 async def finish(
     work: TenantWork, run: asyncpg.Record, policy: Policy, status: str, reason: str | None
-) -> None:
+) -> bool:
     if status == "waiting" or not run["board_project_id"] or run["board_reported"]:
-        return
+        return True
     db = work.connection
     if (
         status == "failed"
@@ -232,17 +246,48 @@ async def finish(
             run["board_retry"] + 1,
             review=run["board_review"],
         )
-        return
-    await stopped(work, run)
+        return True
+    return await stopped(work, run)
 
 
-async def stopped(work: TenantWork, run: asyncpg.Record) -> None:
-    await work.connection.execute(
-        """UPDATE board_cards SET blocked=$4,revision=revision+1,updated_at=now()
-        WHERE project_id=$1 AND number=$2 AND revision=$3 AND stage='working' AND blocked=''
-        AND EXISTS (SELECT FROM projects WHERE id=$1 AND board_enabled)""",
-        run["board_project_id"],
-        run["board_number"],
-        run["board_revision"],
-        "Bot work stopped. Check the card before requesting work again.",
+async def stopped(work: TenantWork, run: asyncpg.Record, *, nowait: bool = True) -> bool:
+    sql = (
+        """SELECT true FROM projects WHERE id=$1 AND board_enabled IS DISTINCT FROM false
+           AND closed_at IS NULL FOR UPDATE NOWAIT"""
+        if nowait
+        else """SELECT true FROM projects WHERE id=$1 AND board_enabled IS DISTINCT FROM false
+           AND closed_at IS NULL FOR UPDATE"""
     )
+    try:
+        async with work.connection.transaction():
+            locked = await work.connection.fetchval(sql, run["board_project_id"])
+            if not locked:
+                return True
+            await work.connection.fetchval(
+                "SELECT true FROM board_cards WHERE project_id=$1 AND number=$2 FOR NO KEY UPDATE",
+                run["board_project_id"],
+                run["board_number"],
+            )
+            if await work.connection.fetchval(
+                """SELECT true FROM runs WHERE board_project_id=$1 AND board_number=$2
+                   AND id<>$3 AND status IN ('queued','running','waiting')
+                   AND cancel_requested_at IS NULL""",
+                run["board_project_id"],
+                run["board_number"],
+                run["id"],
+            ):
+                return True
+            updated = await work.connection.execute(
+                """UPDATE board_cards SET stage='blocked',resume_stage='working',blocked=$4,
+                revision=revision+1,updated_at=now()
+                WHERE project_id=$1 AND number=$2 AND revision=$3 AND stage='working' AND blocked=''""",
+                run["board_project_id"],
+                run["board_number"],
+                run["board_revision"],
+                "Bot work stopped. Check the card before requesting work again.",
+            )
+            if updated != "UPDATE 0":
+                await touch_project(work, run["board_project_id"])
+            return True
+    except asyncpg.LockNotAvailableError:
+        return False

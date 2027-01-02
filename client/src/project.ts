@@ -1,6 +1,17 @@
 import type { Bot, Project, Request, StoredFile, Thread } from './client'
 import type { ProjectFileDownloadReceipt, RemovedProject, RemovedProjectFile } from './projectRemoval'
 
+export function projectBoardOpen(project: Project) {
+    return !!project.boardsAllowed && project.boardEnabled !== false
+}
+
+export function projectLanding(project: Project, cards: number, chats: number): 'Board' | 'Chats' {
+    if (!projectBoardOpen(project) || project.closedAt) return projectBoardOpen(project) && cards ? 'Board' : 'Chats'
+    if (cards > 0) return 'Board'
+    if (chats > 0) return 'Chats'
+    return 'Board'
+}
+
 export function projectChanges(p: Project, next: Project) {
     const result: Partial<Project> = {}
     if (p.name !== next.name.trim()) result.name = next.name.trim()

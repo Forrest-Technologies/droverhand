@@ -40,6 +40,7 @@ from drover.sandboxes import SandboxBroker
 from drover.schedules.dispatch import push_outreach
 from drover.threads.handoff import append_note
 from drover.threads.service import message_view
+from drover.work import touch_contended_project
 from drover.worker import delegation
 from drover.worker.cancellation import expire, finish_cancelled, place_trigger
 from drover.worker.delivery import append_in_place, place, queue_next
@@ -966,6 +967,7 @@ class Runner:
         error: dict[str, object] | None = None,
     ) -> None:
         """End or pause the run. ``error`` is what a failed run keeps; a limit's is also its reason."""
+        moved: asyncpg.Record | None = None
         async with claim.begin(self.pool) as work:
             await work.connection.fetchval(
                 "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", claim.thread
@@ -1073,7 +1075,7 @@ class Runner:
             quotas = claim.calls.quotas
             if quotas and quotas.windows and quotas.generation:
                 # Publish in the existing round trip, fenced to the login or key that made the call.
-                await work.connection.execute(
+                moved = await work.connection.fetchrow(
                     """WITH shared AS (
                       UPDATE model_connections SET quota_windows=$4::jsonb
                       WHERE id=$2 AND secret_id=$3 AND $5::boolean
@@ -1083,7 +1085,20 @@ class Runner:
                       WHERE model_connection_id=$2 AND quota_generation=$3 AND NOT $5::boolean
                         AND audience_user_id=$6 AND status='active'
                         AND coalesce(quota_windows->>'checkedAt','') < $4::jsonb->>'checkedAt'
-                    ) UPDATE threads SET last_activity_at=now() WHERE id=$1""",
+                    ), moved AS (
+                      UPDATE threads SET last_activity_at=now() WHERE id=$1
+                      RETURNING project_id, audience_user_id
+                    ), target AS (
+                      SELECT p.id FROM projects p JOIN moved t
+                        ON p.id=t.project_id AND t.audience_user_id=sys.everyone()
+                      FOR NO KEY UPDATE OF p SKIP LOCKED
+                    ), touched AS (
+                      UPDATE projects SET last_moved_at=now() WHERE id IN (SELECT id FROM target)
+                      RETURNING id
+                    )
+                    SELECT (SELECT project_id FROM moved) AS project_id,
+                           (SELECT audience_user_id FROM moved) AS audience_user_id,
+                           (SELECT id FROM touched) AS touched_project_id""",
                     claim.thread,
                     quotas.connection,
                     quotas.generation,
@@ -1098,8 +1113,22 @@ class Runner:
                     claim.user,
                 )
             else:
-                await work.connection.execute(
-                    "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
+                moved = await work.connection.fetchrow(
+                    """WITH moved AS (
+                      UPDATE threads SET last_activity_at=now() WHERE id=$1
+                      RETURNING project_id, audience_user_id
+                    ), target AS (
+                      SELECT p.id FROM projects p JOIN moved t
+                        ON p.id=t.project_id AND t.audience_user_id=sys.everyone()
+                      FOR NO KEY UPDATE OF p SKIP LOCKED
+                    ), touched AS (
+                      UPDATE projects SET last_moved_at=now() WHERE id IN (SELECT id FROM target)
+                      RETURNING id
+                    )
+                    SELECT (SELECT project_id FROM moved) AS project_id,
+                           (SELECT audience_user_id FROM moved) AS audience_user_id,
+                           (SELECT id FROM touched) AS touched_project_id""",
+                    claim.thread,
                 )
             if row["parent_run_id"] and status != "waiting":
                 await append_note(work, claim.run)
@@ -1108,8 +1137,9 @@ class Runner:
                 if not claim.root:
                     await place_trigger(work, row)
                     await finish_cancelled(self.pool, work, row, swept)
+            settled = True
             if row["board_number"] is not None:
-                await board_runs.finish(
+                settled = await board_runs.finish(
                     work,
                     row,
                     self.policy,
@@ -1124,6 +1154,23 @@ class Runner:
             told = replace(claim, stream=None, thread=ending.reported_in or claim.thread)
             await notify(work, told, "approval.waiting" if status == "waiting" else "run.finished")
             await work.commit()
+        if moved is not None:
+            await touch_contended_project(
+                self.pool,
+                claim.space,
+                claim.user,
+                moved["project_id"],
+                moved["audience_user_id"],
+                moved["touched_project_id"],
+            )
+        if row["board_number"] is not None and not settled:
+            async with claim.begin(self.pool) as follow:
+                fresh = await follow.connection.fetchrow(
+                    "SELECT * FROM runs WHERE id=$1", claim.run
+                )
+                if fresh:
+                    await board_runs.stopped(follow, fresh, nowait=False)
+                await follow.commit()
         push_outreach(self.push, ending.delivery)
         if (
             self.push

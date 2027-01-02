@@ -475,7 +475,9 @@ class Files:
         back to the space, and a hold that is gone keeps nothing."""
         async with self.scope.begin() as work:
             db = work.connection
-            if not await db.fetchval("SELECT true FROM projects WHERE id=$1 FOR SHARE", project):
+            if not await db.fetchval(
+                "SELECT true FROM projects WHERE id=$1 FOR NO KEY UPDATE", project
+            ):
                 await db.execute(_RELEASE_HOLD, self.space, hold.id)
                 await work.commit()
                 return "not_found"
@@ -508,6 +510,7 @@ class Files:
             )
             if row is None:
                 raise RuntimeError("The stored file row was not returned.")
+            await db.execute("UPDATE projects SET last_moved_at=now() WHERE id=$1", project)
             await work.commit()
             return StoredFile.read(row)
 
@@ -790,9 +793,16 @@ class Files:
 
     async def remove_project(self, project: UUID, file: UUID) -> bool:
         async with self.scope.begin() as work:
+            await work.connection.fetchval(
+                "SELECT true FROM projects WHERE id=$1 FOR UPDATE", project
+            )
             removed = await work.connection.fetchval(
                 "DELETE FROM files WHERE id=$1 AND project_id=$2 RETURNING true", file, project
             )
+            if removed:
+                from drover.work import touch_project
+
+                await touch_project(work, project)
             pending = await work.connection.fetchval(
                 "SELECT true FROM pending_file_deletions WHERE id=$1 AND project_id=$2",
                 file,

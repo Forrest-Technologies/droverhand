@@ -437,6 +437,15 @@ class Runtime:
             looks_back = row["reviews_skills"] or row["dreams"]
             own_words_only = looks_back or is_review(run["trigger"], row["thread_origin"])
             if run["board_number"] is not None:
+                if claim.board_work and self.policy.enabled("AllowProjectBoards"):
+                    from drover.catalog import sync_builtins_if_changed
+                    from drover.projects import boards_allowed
+
+                    settings = await work.connection.fetchval(
+                        "SELECT settings FROM spaces WHERE id=sys.current_space()"
+                    )
+                    if settings and boards_allowed(self.policy, settings):
+                        await sync_builtins_if_changed(work, claim.space, boards=True)
                 if not await board_runs.current(work, run, self.policy):
                     raise Refused(*THREAD_NOT_VISIBLE)
                 own_words_only = True

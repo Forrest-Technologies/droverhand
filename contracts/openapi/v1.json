@@ -497,6 +497,9 @@
               "null"
             ]
           },
+          "confirmable": {
+            "type": "boolean"
+          },
           "confirmed": {
             "type": "boolean"
           },
@@ -532,7 +535,8 @@
           "head",
           "card",
           "confirmed",
-          "followup"
+          "followup",
+          "confirmable"
         ],
         "type": "object"
       },
@@ -563,6 +567,23 @@
           "accountId",
           "repository"
         ],
+        "type": "object"
+      },
+      "BoardGitEnableSource": {
+        "additionalProperties": false,
+        "properties": {
+          "finishMerge": {
+            "default": false,
+            "type": "boolean"
+          },
+          "reviewBotId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "BoardGitInstalledRepository": {
@@ -611,6 +632,9 @@
       },
       "BoardGitSource": {
         "properties": {
+          "automationEnabled": {
+            "type": "boolean"
+          },
           "finishMerge": {
             "type": "boolean"
           },
@@ -633,7 +657,8 @@
           "reviewBotId",
           "id",
           "name",
-          "finishMerge"
+          "finishMerge",
+          "automationEnabled"
         ],
         "type": "object"
       },
@@ -5400,6 +5425,83 @@
         ],
         "type": "object"
       },
+      "FileWorkCapture": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "projectId",
+          "title"
+        ],
+        "type": "object"
+      },
+      "FileWorkFromChat": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "body"
+        ],
+        "type": "object"
+      },
+      "FileWorkResult": {
+        "properties": {
+          "capture": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkCapture"
+              }
+            ]
+          },
+          "card": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectBoardCardView"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "FinishModelSignInRequest": {
         "description": "Input only: the query string the person's device received from the provider's page, or what the person pasted from\nit when the wait is string ModelSignInWaits.Paste. It holds a one-time code.",
         "properties": {
@@ -8475,6 +8577,41 @@
         ],
         "type": "object"
       },
+      "NewWorkCapture": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "isIdea": {
+            "type": "boolean"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "desk",
+              "chat",
+              "brief"
+            ],
+            "type": "string"
+          },
+          "sourceRef": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "requestId",
+          "body"
+        ],
+        "type": "object"
+      },
       "OutputStyleSetting": {
         "description": "The style a person asks every bot that answers them to write in, in any space. Empty text means none: the space's\ndefault applies, if it has one.",
         "properties": {
@@ -9605,6 +9742,10 @@
       "ProjectBoardBoardSetting": {
         "additionalProperties": false,
         "properties": {
+          "cancelRuns": {
+            "default": false,
+            "type": "boolean"
+          },
           "enabled": {
             "type": "boolean"
           }
@@ -9622,6 +9763,15 @@
             },
             "type": "array"
           },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "droppedCount": {
+            "type": "integer"
+          },
           "members": {
             "items": {
               "$ref": "#/components/schemas/ProjectBoardPerson"
@@ -9635,7 +9785,9 @@
         "required": [
           "members",
           "cards",
-          "repositoriesAllowed"
+          "repositoriesAllowed",
+          "droppedCount",
+          "closedAt"
         ],
         "type": "object"
       },
@@ -9662,22 +9814,32 @@
               "null"
             ]
           },
+          "needsReview": {
+            "default": false,
+            "type": "boolean"
+          },
           "parents": {
             "items": {
               "type": "integer"
             },
             "type": "array"
           },
+          "reviewUserId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "revision": {
             "type": "integer"
           },
           "stage": {
             "enum": [
-              "backlog",
-              "ready",
+              "planned",
               "working",
-              "review",
-              "done",
+              "blocked",
+              "complete",
               "dropped"
             ],
             "type": "string"
@@ -9708,10 +9870,30 @@
       },
       "ProjectBoardCardRow": {
         "properties": {
+          "assigneeUnavailable": {
+            "type": "boolean"
+          },
           "blocked": {
             "type": "string"
           },
           "botId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasLiveRun": {
+            "type": "boolean"
+          },
+          "liveRunId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "liveThreadId": {
             "format": "uuid",
             "type": [
               "string",
@@ -9725,19 +9907,52 @@
               "null"
             ]
           },
+          "needsReview": {
+            "type": "boolean"
+          },
           "number": {
             "type": "integer"
+          },
+          "resumeStage": {
+            "enum": [
+              "planned",
+              "working",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewRequestedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewRequestedBy": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewUserId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "revision": {
             "type": "integer"
           },
           "stage": {
             "enum": [
-              "backlog",
-              "ready",
+              "planned",
               "working",
-              "review",
-              "done",
+              "blocked",
+              "complete",
               "dropped"
             ],
             "type": "string"
@@ -9759,6 +9974,9 @@
       },
       "ProjectBoardCardView": {
         "properties": {
+          "assigneeUnavailable": {
+            "type": "boolean"
+          },
           "blocked": {
             "type": "string"
           },
@@ -9778,6 +9996,23 @@
             },
             "type": "array"
           },
+          "hasLiveRun": {
+            "type": "boolean"
+          },
+          "liveRunId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "liveThreadId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "memberId": {
             "format": "uuid",
             "type": [
@@ -9786,6 +10021,9 @@
             ]
           },
           "more": {
+            "type": "boolean"
+          },
+          "needsReview": {
             "type": "boolean"
           },
           "number": {
@@ -9797,16 +10035,46 @@
             },
             "type": "array"
           },
+          "resumeStage": {
+            "enum": [
+              "planned",
+              "working",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewRequestedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewRequestedBy": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewUserId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "revision": {
             "type": "integer"
           },
           "stage": {
             "enum": [
-              "backlog",
-              "ready",
+              "planned",
               "working",
-              "review",
-              "done",
+              "blocked",
+              "complete",
               "dropped"
             ],
             "type": "string"
@@ -9849,6 +10117,10 @@
       "ProjectBoardNewCard": {
         "additionalProperties": false,
         "properties": {
+          "blocked": {
+            "default": "",
+            "type": "string"
+          },
           "body": {
             "default": "",
             "type": "string"
@@ -9875,11 +10147,39 @@
           },
           "name": {
             "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "userId",
           "name"
+        ],
+        "type": "object"
+      },
+      "ProjectBoardReview": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "accept",
+              "request_changes"
+            ],
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "decision"
         ],
         "type": "object"
       },
@@ -9905,6 +10205,47 @@
           "body",
           "createdAt"
         ],
+        "type": "object"
+      },
+      "ProjectBoardUnblock": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "ProjectClosePreview": {
+        "properties": {
+          "liveBoardRuns": {
+            "type": "integer"
+          },
+          "needsYou": {
+            "type": "integer"
+          },
+          "openCards": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "openCards",
+          "needsYou",
+          "liveBoardRuns"
+        ],
+        "type": "object"
+      },
+      "ProjectCloseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelRuns": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "ProjectFileHit": {
@@ -9980,6 +10321,18 @@
         ],
         "type": "object"
       },
+      "ProjectSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "projectQuietDays": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projectQuietDays"
+        ],
+        "type": "object"
+      },
       "ProjectSummary": {
         "description": "A project of the current space, with its shared instructions.",
         "properties": {
@@ -10002,6 +10355,13 @@
               "array"
             ]
           },
+          "closedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -10009,6 +10369,9 @@
           "description": {
             "default": "",
             "type": "string"
+          },
+          "hasBoardHistory": {
+            "type": "boolean"
           },
           "id": {
             "format": "uuid",
@@ -10030,6 +10393,12 @@
           "showProjectBoards": {
             "type": "boolean"
           },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
@@ -10041,6 +10410,207 @@
           "instructions",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ProjectsDesk": {
+        "properties": {
+          "captures": {
+            "items": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "body",
+                "source",
+                "createdAt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "closedCount": {
+            "type": "integer"
+          },
+          "closedProjects": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "inFlight": {
+            "items": {
+              "properties": {
+                "blockedCount": {
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "lastMovedAt": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "quiet": {
+                  "type": "boolean"
+                },
+                "status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workingCount": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "status",
+                "workingCount",
+                "blockedCount",
+                "lastMovedAt",
+                "quiet"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "myWork": {
+            "items": {
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "projectName": {
+                  "type": "string"
+                },
+                "stage": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "projectName",
+                "number",
+                "title",
+                "stage"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "needsYou": {
+            "items": {
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "eventId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "projectName": {
+                  "type": "string"
+                },
+                "runId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sourceId": {
+                  "type": "string"
+                },
+                "spaceId": {
+                  "type": "string"
+                },
+                "threadId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "sourceId",
+                "projectId",
+                "projectName",
+                "title",
+                "action",
+                "spaceId"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "quietDays": {
+            "type": "integer"
+          },
+          "repositoriesAllowed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "needsYou",
+          "myWork",
+          "inFlight",
+          "closedCount",
+          "closedProjects",
+          "captures",
+          "quietDays",
+          "repositoriesAllowed"
         ],
         "type": "object"
       },
@@ -16406,6 +16976,76 @@
         ],
         "type": "object"
       },
+      "WorkCapture": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "discardedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filedNumber": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "filedProjectId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "isIdea": {
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "desk",
+              "chat",
+              "brief"
+            ],
+            "type": "string"
+          },
+          "sourceRef": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "body",
+          "source",
+          "sourceRef",
+          "isIdea",
+          "filedAt",
+          "filedProjectId",
+          "filedNumber",
+          "discardedAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "WriteNoteRequest": {
         "description": "The text of a note a person adds or rewrites.",
         "properties": {
@@ -16425,7 +17065,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.10.0"
+    "version": "1.11.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -21773,6 +22413,217 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/captures": {
+      "get": {
+        "operationId": "ListWorkCaptures",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkCapture"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "CreateWorkCapture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkCapture"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkCapture"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/captures/{captureId}/discard": {
+      "post": {
+        "operationId": "DiscardWorkCapture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "captureId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkCapture"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/captures/{captureId}/file": {
+      "post": {
+        "operationId": "FileWorkCapture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "captureId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileWorkCapture"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkCapture"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/chats": {
       "get": {
         "operationId": "ListYourChats",
@@ -25765,6 +26616,143 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/projects/desk": {
+      "get": {
+        "operationId": "ReadProjectsDesk",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectsDesk"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/projects/settings": {
+      "get": {
+        "operationId": "ReadProjectSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "WriteProjectSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/projects/{projectId}": {
       "delete": {
         "operationId": "RemoveProject",
@@ -26261,6 +27249,146 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/projects/{projectId}/board/cards/{number}/review": {
+      "post": {
+        "operationId": "ReviewBoardCard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectBoardReview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectBoardCardView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/projects/{projectId}/board/cards/{number}/unblock": {
+      "post": {
+        "operationId": "UnblockBoardCard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectBoardUnblock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectBoardCardView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/projects/{projectId}/board/repositories": {
       "get": {
         "operationId": "ReadBoardRepositories",
@@ -26278,6 +27406,14 @@
             "in": "path",
             "name": "projectId",
             "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "eventId",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -26490,6 +27626,191 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/projects/{projectId}/board/repositories/{sourceId}/enable": {
+      "post": {
+        "operationId": "EnableBoardRepository",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sourceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardGitEnableSource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardGitSource"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/projects/{projectId}/close": {
+      "post": {
+        "operationId": "CloseProject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSummary"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/projects/{projectId}/close-preview": {
+      "get": {
+        "operationId": "PreviewCloseProject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectClosePreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/projects/{projectId}/files": {
       "get": {
         "operationId": "ListProjectFiles",
@@ -26641,6 +27962,58 @@
         "summary": "A shared project file's content. download=true asks for it as an attachment.",
         "tags": [
           "FileEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/projects/{projectId}/reopen": {
+      "post": {
+        "operationId": "ReopenProject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSummary"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
         ]
       }
     },
@@ -28656,6 +30029,68 @@
         "summary": "The conversation as a file to keep: format=markdown (the default) or format=json, the versioned ConversationExport. Tool calls are listed by name and outcome, files by name and size.",
         "tags": [
           "ThreadEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/threads/{threadId}/file-work": {
+      "post": {
+        "operationId": "FileWorkFromChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileWorkFromChat"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileWorkResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "ProjectEndpoints"
         ]
       }
     },

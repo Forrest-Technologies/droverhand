@@ -229,7 +229,7 @@ async def test_who_is_asking_is_settled_before_what_they_sent(
                 for who, identity, expected in (
                     ("stranger", stranger, 404),
                     ("member", member, admin_only.get(name)),
-                    ("owner", owner, 400),
+                    ("owner", owner, 404 if name == "EditBoardCard" else 400),
                 ):
                     for body in (b"{", b"[1]"):
                         if expected is None:
@@ -239,7 +239,7 @@ async def test_who_is_asking_is_settled_before_what_they_sent(
                         )
                         if response.status_code != expected:
                             wrong.append((who, name, body, response.status_code, expected))
-    assert (checked, admins) == (138, 79)
+        assert (checked, admins) == (146, 82)
     assert not wrong, wrong
     # Nothing a refused or invalid request tried was kept.
     assert await database.fetchval("SELECT count(*) FROM audit_log") == before
