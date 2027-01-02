@@ -850,27 +850,7 @@ class DockerSandboxProvider:
         host = old.get("HostConfig")
         if not isinstance(config, dict) or not isinstance(host, dict):
             raise DockerAdapterError("The sandbox container profile was invalid.")
-        profile_host = {
-            key: host[key]
-            for key in (
-                "Memory",
-                "MemorySwap",
-                "NanoCpus",
-                "PidsLimit",
-                "CapDrop",
-                "SecurityOpt",
-                "ReadonlyRootfs",
-                "Init",
-                "Privileged",
-                "Runtime",
-                "Tmpfs",
-                "Mounts",
-                "RestartPolicy",
-                "ShmSize",
-            )
-            if key in host
-        }
-        profile_host["NetworkMode"] = network or "none"
+        profile_host = self._rebuild_host(host, f"drover-{identifier.hex}", network)
         raw_environment = config.get("Env")
         environment = (
             [
@@ -908,9 +888,47 @@ class DockerSandboxProvider:
             "User": user,
             "Cmd": command,
             "Env": environment,
-            "Labels": labels,
+            "Labels": _owned_labels(labels),
             "HostConfig": profile_host,
         }
+
+    def _rebuild_host(
+        self, host: Mapping[str, Any], name: str, network: str | None
+    ) -> dict[str, object]:
+        """The create profile for a rebuilt container, without inspect-only Docker fields.
+
+        Inspect fills Runtime, RestartPolicy.MaximumRetryCount and similar defaults that the
+        gate refuses. Size, desktop shared memory and the home volume stay as they were.
+        """
+        memory = host.get("Memory")
+        nano = host.get("NanoCpus")
+        pids = host.get("PidsLimit")
+        if type(memory) is not int or type(nano) is not int or type(pids) is not int:
+            raise DockerAdapterError("The sandbox container profile was invalid.")
+        rebuilt: dict[str, object] = {
+            "Memory": memory,
+            "MemorySwap": host["MemorySwap"] if type(host.get("MemorySwap")) is int else memory,
+            "NanoCpus": nano,
+            "PidsLimit": pids,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges"],
+            "ReadonlyRootfs": True,
+            "NetworkMode": network or "none",
+            "Init": True,
+            "Privileged": False,
+            "Tmpfs": {
+                "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777",  # noqa: S108
+                "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            },
+            "Mounts": [{"Type": "volume", "Source": name, "Target": "/home/user"}],
+            "RestartPolicy": {"Name": "no"},
+        }
+        if self._settings.runtime:
+            rebuilt["Runtime"] = self._settings.runtime
+        shm = host.get("ShmSize")
+        if type(shm) is int:
+            rebuilt["ShmSize"] = shm
+        return rebuilt
 
     async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
         remembered = self._seen_running(handle)
@@ -1575,6 +1593,18 @@ def _labels(spec: Spec, token: str) -> dict[str, str]:
         "drover.token": hashlib.sha256(token.encode()).hexdigest(),
         "drover.managed": "true",
     }
+
+
+def _owned_labels(labels: Mapping[str, object]) -> dict[str, str]:
+    """The labels this adapter owns. Image and Compose labels stay on the inspect reply only."""
+    owned = {
+        key: value
+        for key, value in labels.items()
+        if isinstance(key, str) and key.startswith("drover.") and isinstance(value, str)
+    }
+    if not owned:
+        raise DockerAdapterError("The sandbox container profile was invalid.")
+    return owned
 
 
 def _matches(container: Mapping[str, Any], space: UUID, group: UUID, token: str) -> bool:
