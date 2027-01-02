@@ -1794,10 +1794,12 @@
             const main = document.querySelector('main'),
                 dialog = document.querySelector('dialog');
             const esc = (s) =>
-                String(s).replace(
-                    /[&<>"']/g,
-                    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
-                );
+                String(s)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
             const join = (array, fn) => array.map(fn).join('');
             const button = (text, action, cls = 'ghost', attr = '') =>
                 `<button type="button" data-act="${action}" class="${cls}" ${attr}>${text}</button>`;
@@ -3647,7 +3649,7 @@
                         !ready(k.entries[x.requires]),
                 );
                 const guard = child
-                    ? `${child.title} needs “${esc(k.entries[child.requires].text)}”. ${k.entries[child.requires].refused ? 'You refused it. Defer or refuse this dependent change.' : 'Include it or defer the dependent change.'}`
+                    ? `${esc(child.title)} needs “${esc(k.entries[child.requires].text)}”. ${k.entries[child.requires].refused ? 'You refused it. Defer or refuse this dependent change.' : 'Include it or defer the dependent change.'}`
                     : '';
                 const counts =
                     deferred || conflicted || outstanding.length !== k.entries.length
